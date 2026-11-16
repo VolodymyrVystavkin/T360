@@ -15,6 +15,20 @@ client = TestClient(app)
 FIXTURE = Path(__file__).parents[1] / 'fixtures/cad-clearance.dxf'
 
 
+def test_construction_geometry_and_linked_dimensions_are_excluded_from_analysis():
+    sketch = Sketch.model_validate({'units': 'mm', 'entities': [
+        {'id': 'axis', 'type': 'line', 'layer': 'Geometry', 'points': [[0, 0], [100, 0]],
+         'construction': True},
+        {'id': 'edge', 'type': 'line', 'layer': 'Geometry', 'points': [[0, 5], [20, 5]]},
+    ], 'annotations': [
+        {'id': 'axis-dim', 'type': 'horizontal', 'refs': ['axis'], 'measured_value': 100, 'units': 'mm'},
+    ]})
+    result = extract(sketch)
+    assert [f.id for f in result.features] == ['edge:length']
+    assert result.features[0].nominal == 20
+    assert any('construction' in w for w in result.warnings)
+
+
 @pytest.fixture
 def sketch():
     result = read_dxf(FIXTURE.read_text())

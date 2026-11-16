@@ -71,6 +71,51 @@ def test_empty_dxf_reports_no_drawing_entities():
     assert 'no drawing entities' in result['warnings'][0]
 
 
+def test_xy_legacy_defaults_construction_round_trip_and_unsupported_plane():
+    legacy = {'units': 'mm', 'entities': [
+        {'id': 'construction-axis', 'type': 'line', 'points': [[0, 0], [25, 0]],
+         'layer': 'Geometry', 'construction': True},
+    ]}
+    exported = client.post('/api/v1/drawings/export-dxf', json=legacy)
+    assert exported.status_code == 200
+    doc = ezdxf.read(io.StringIO(exported.text))
+    assert not doc.audit().has_errors
+    assert tuple(doc.modelspace().query('LINE')[0].dxf.end) == (25, 0, 0)
+    restored = client.post('/api/v1/drawings/import-dxf', content=exported.text).json()
+    assert restored['plane'] == 'XY'
+    assert restored['entities'][0]['construction'] is True
+    assert restored['entities'][0]['id'] == 'construction-axis'
+    assert restored['entities'][0]['revision'] == 1
+    legacy['plane'] = 'XZ'
+    assert client.post('/api/v1/drawings/export-dxf', json=legacy).status_code == 422
+
+
+def test_export_rejects_degenerate_lines_and_zero_sweep_arcs():
+    for entity in [
+        {'id': 'bad-line', 'type': 'line', 'points': [[2, 3], [2, 3]]},
+        {'id': 'bad-arc', 'type': 'arc', 'points': [[0, 0]], 'radius': 10,
+         'start_angle': 30, 'end_angle': 30},
+    ]:
+        response = client.post('/api/v1/drawings/export-dxf', json={'units': 'mm', 'entities': [entity]})
+        assert response.status_code == 422
+
+
+def test_finished_native_sketch_still_exports_and_invalid_lifecycle_is_rejected():
+    from app.dxf.models import Sketch
+    payload = {'units': 'mm', 'entities': [
+        {'id': 'finished-circle', 'type': 'circle', 'points': [[10, 20]], 'radius': 25},
+    ], 'edit_state': 'finished'}
+    assert Sketch.model_validate(payload).edit_state == 'finished'
+    assert Sketch.model_validate({'entities': []}).edit_state == 'editing'
+    exported = client.post('/api/v1/drawings/export-dxf', json=payload)
+    assert exported.status_code == 200
+    doc = ezdxf.read(io.StringIO(exported.text))
+    assert doc.modelspace().query('CIRCLE')[0].dxf.radius == 25
+    payload['edit_state'] = 'invalid'
+    assert client.post('/api/v1/drawings/export-dxf', json=payload).status_code == 422
+
+
+
 def test_created_polyline_and_arc_round_trip_native_ids_revisions_and_units():
     sketch = {'units': 'in', 'entities': [
         {'id': 'outline-native', 'type': 'polyline', 'points': [[1.25, 2.5], [4.25, 2.5], [4.25, 6.5]],

@@ -82,7 +82,11 @@ describe('DXF sketch editing', () => {
   });
   it('draws in model coordinates independently of screen scale and supports undo/redo', () => {
     let pointer = { x: 120, y: 360 };
-    editor.stage = { getPointerPosition: () => pointer, destroy: () => {} } as Konva.Stage;
+    editor.stage = {
+      getPointerPosition: () => pointer,
+      destroy: () => {},
+      draggable: () => {},
+    } as unknown as Konva.Stage;
     editor.tool = 'line';
     const event = { target: { attrs: {} } } as Konva.KonvaEventObject<MouseEvent>;
     editor.click(event);
@@ -151,10 +155,12 @@ describe('DXF sketch editing', () => {
     expect(editor.sketch.annotations[0].measured_value).toBe(25);
     editor.selected = circle.id;
     editor.remove();
-    expect(editor.sketch.annotations[0].status).toBe('orphan');
-    editor.exportDxf();
-    TestBed.inject(HttpTestingController).expectNone('/api/v1/drawings/export-dxf');
-    expect(editor.message).toContain('orphan');
+    expect(editor.sketch.annotations).toHaveLength(0);
+    editor.undo();
+    expect(editor.sketch.annotations[0].id).toBe(id);
+    expect(editor.sketch.annotations[0].measured_value).toBe(25);
+    editor.redo();
+    expect(editor.sketch.annotations).toHaveLength(0);
   });
   it('persists annotations, layers, manual placement and optional tolerances', () => {
     editor.fit = () => {};

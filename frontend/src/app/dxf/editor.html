@@ -3,7 +3,7 @@
     <div>
       <span class="eyebrow">Precision in every detail</span>
       <h1>
-        DXF editor<span> / </span
+        Sketch<span> / </span
         ><input
           aria-label="Drawing name"
           [(ngModel)]="name"
@@ -51,15 +51,28 @@
     </div>
     <div class="tools">
       <button title="Undo (Ctrl/Cmd+Z)" (click)="undo()" [disabled]="!history.length">↶ Undo</button
-      ><button title="Redo (Ctrl/Cmd+Shift+Z)" (click)="redo()" [disabled]="!future.length">
+      ><button
+        title="Redo (Ctrl/Cmd+Y or Ctrl/Cmd+Shift+Z)"
+        (click)="redo()"
+        [disabled]="!future.length"
+      >
         ↷ Redo</button
       ><button (click)="fit()"><ui-icon name="fit" />Fit drawing</button
       ><button (click)="save()">Save</button><button (click)="restore()">Restore</button>
     </div>
   </div>
+  <sketch-ribbon
+    [state]="ribbonState"
+    (toolChange)="setTool($event)"
+    (arcChange)="chooseArcMethod($event)"
+    (constructionChange)="construction = $event"
+    (gridChange)="grid = $event; render()"
+    (action)="ribbonAction($event)"
+  />
   <div class="annotation-toolbar" aria-label="Dimension tools">
-    <button (click)="autoDimensions()" [disabled]="busy">Auto Dimension · All</button>
-    <button (click)="autoDimensions(true)" [disabled]="busy || !selectionIds.length">
+    <strong>Dimension <small>Reference</small></strong>
+    <button (click)="autoDimensions()" [disabled]="!canEdit">Auto Dimension · All</button>
+    <button (click)="autoDimensions(true)" [disabled]="!canEdit || !selectionIds.length">
       Auto · Selected ({{ selectionIds.length }})
     </button>
     @for (
@@ -72,6 +85,7 @@
       track action[0]
     ) {
       <button
+        [disabled]="!canEdit"
         [class.active]="tool === action[0]"
         [attr.aria-pressed]="tool === action[0]"
         (click)="setTool(action[0])"
@@ -83,6 +97,22 @@
       Annotation Settings
     </button>
   </div>
+  @if (finishErrors.length) {
+    <div class="warnings" role="alert">
+      <strong>Sketch could not be finished</strong>
+      <ul>
+        @for (error of finishErrors; track $index) {
+          <li>{{ error }}</li>
+        }
+      </ul>
+    </div>
+  }
+  @if (finished) {
+    <p class="hint sketch-state" role="status">
+      Finished on XY. Inspect, measure, export or analyze this sketch. Choose Edit Sketch to change
+      geometry.
+    </p>
+  }
   @if (busy) {
     <ui-state
       kind="loading"
@@ -130,7 +160,7 @@
   >
     <aside id="drawing-panel" [hidden]="!leftPanelOpen">
       <div class="panel-title">
-        Draw & inspect
+        Tool input & sketch browser
         <button
           class="icon-button"
           aria-label="Collapse tools and layers"
@@ -139,63 +169,33 @@
           <ui-icon name="left" />
         </button>
       </div>
-      <div class="tool-palette">
-        @for (
-          item of ['select', 'pan', 'line', 'polyline', 'rectangle', 'circle', 'measure'];
-          track item
-        ) {
-          <button
-            [class.active]="tool === item"
-            [attr.aria-pressed]="tool === item"
-            [title]="
-              item === 'select'
-                ? 'Select (Esc)'
-                : item === 'pan'
-                  ? 'Pan: drag the canvas'
-                  : item === 'measure'
-                    ? 'Measure between two points'
-                    : 'Draw ' + item
-            "
-            (click)="setTool(item)"
-          >
-            <ui-icon [name]="item" /><span>{{ item }}</span>
-          </button>
-        }
-        <div class="arc-split">
-          <button
-            type="button"
-            [class.active]="tool === 'arc'"
-            [attr.aria-pressed]="tool === 'arc'"
-            (click)="setTool('arc')"
-            [title]="'Arc: ' + arcMethod"
-          >
-            <ui-icon name="arc" /><span>Arc</span>
-          </button>
-          <button
-            type="button"
-            aria-label="Arc creation methods"
-            [attr.aria-expanded]="arcMenuOpen"
-            (click)="arcMenuOpen = !arcMenuOpen"
-          >
-            ▾
-          </button>
-        </div>
-      </div>
-      @if (arcMenuOpen) {
-        <div class="arc-methods" aria-label="Arc creation methods">
-          @for (method of arcMethods; track method) {
-            <button
-              type="button"
-              [class.active]="arcMethod === method"
-              (click)="chooseArcMethod(method)"
-            >
-              {{ method }}
-            </button>
-          }
-        </div>
-      }
-      @if (tool === 'polyline' || tool === 'arc') {
+      <section class="sketch-summary" aria-label="Current sketch">
+        <strong>{{ name }}</strong>
+        <span
+          >XY · {{ finished ? 'Finished' : 'Editing' }} ·
+          {{ sketch.entities.length }} entities</span
+        >
+      </section>
+      @if (['line', 'rectangle', 'circle', 'measure', 'polyline', 'arc'].includes(tool)) {
         <div class="drawing-input">
+          @if (tool === 'circle') {
+            <label
+              >Size mode<select [(ngModel)]="circleSizeMode">
+                <option value="radius">Radius</option>
+                <option value="diameter">Diameter</option>
+              </select></label
+            >
+            <label
+              >Exact {{ circleSizeMode }} ({{ sketch.units || 'drawing units' }})
+              <input
+                type="number"
+                step="any"
+                [(ngModel)]="circleSize"
+                (keydown.enter)="$event.preventDefault(); finishCircle()"
+              />
+            </label>
+            <button (click)="finishCircle()" [disabled]="!start">Create circle</button>
+          }
           @if (tool === 'arc') {
             <strong>Arc · {{ arcMethod }}</strong>
             @if (scalarArc) {
@@ -253,14 +253,27 @@
               Close polyline
             </button>
           }
-          <button (click)="undoVertex()" [disabled]="!drawingPoints.length">Undo last point</button>
+          <button (click)="undoVertex()" [disabled]="!drawingPoints.length && !start">
+            Undo last point
+          </button>
           <button (click)="setTool('select')">Cancel</button>
         </div>
       }
       <div class="panel-title section">Drawing setup</div>
+      <p class="hint">Sketch plane: XY · 2D only</p>
+      <label class="check">
+        <input type="checkbox" [(ngModel)]="construction" [disabled]="!canEdit" />
+        Create construction geometry
+      </label>
+      <p class="hint">Construction geometry is dashed and excluded from tolerance analysis.</p>
+      <p class="hint">
+        DXF includes construction geometry. Other CAD tools may ignore its T360 construction
+        metadata.
+      </p>
 
       <label
         >Reassign drawing units<select
+          [disabled]="!canEdit"
           [ngModel]="sketch.units || ''"
           (ngModelChange)="changeUnits($event)"
         >
@@ -341,7 +354,7 @@
           placeholder="New layer"
           [(ngModel)]="newLayer"
           maxlength="100"
-        /><button (click)="addLayer()" aria-label="Add layer">+</button>
+        /><button (click)="addLayer()" [disabled]="!canEdit" aria-label="Add layer">+</button>
       </div>
       <details class="entity-explorer">
         <summary>Entity explorer · {{ sketch.entities.length }}</summary>
@@ -376,7 +389,8 @@
     </aside>
     <div class="viewport">
       <div class="canvas-label">
-        <span>XY PLANE</span><span>{{ sketch.entities.length }} ENTITIES</span>
+        <span>XY · {{ finished ? 'FINISHED' : 'EDITING' }}</span
+        ><span>{{ sketch.entities.length }} ENTITIES</span>
       </div>
       <div
         #canvas
@@ -413,186 +427,195 @@
           <ui-icon name="right" />
         </button>
       </div>
-      @if (currentAnnotation; as a) {
-        <div class="entity-type">{{ a.type }} dimension</div>
-        <p class="hint">{{ a.id }} · {{ a.mode }} · revision {{ a.revision }}</p>
-        <label
-          >Dimension type<select [ngModel]="a.type" (ngModelChange)="changeDimensionType($event)">
-            @for (kind of dimensionTypes; track kind) {
-              <option>{{ kind }}</option>
-            }
-          </select></label
-        >
-        <p class="dimension-value">{{ annotationText(a) }}</p>
-        <p>
-          Measured: {{ a.status === 'valid' ? a.measured_value : 'unavailable' }}
-          {{ a.units || '(units required)' }}
-        </p>
-        <p class="hint">References: {{ a.refs.join(', ') }}</p>
-        @if (a.status !== 'valid') {
-          <p class="warnings">
-            {{ a.status }} reference. This dimension cannot be exported until resolved or deleted.
+      <fieldset class="property-fields" [disabled]="!canEdit">
+        @if (currentAnnotation; as a) {
+          <div class="entity-type">{{ a.type }} dimension</div>
+          <p class="hint">{{ a.id }} · {{ a.mode }} · revision {{ a.revision }}</p>
+          <label
+            >Dimension type<select [ngModel]="a.type" (ngModelChange)="changeDimensionType($event)">
+              @for (kind of dimensionTypes; track kind) {
+                <option>{{ kind }}</option>
+              }
+            </select></label
+          >
+          <p class="dimension-value">{{ annotationText(a) }}</p>
+          <p>
+            Measured: {{ a.status === 'valid' ? a.measured_value : 'unavailable' }}
+            {{ a.units || '(units required)' }}
           </p>
-        }
-        @if (a.text_override !== null) {
-          <p class="warnings">
-            Text override. The measured value remains authoritative and is shown in brackets.
-          </p>
-        }
-        @if (a.placement.collision) {
-          <p class="warnings">Unresolved label collision. Move this annotation manually.</p>
-        }
-        <div class="coordinate">
-          @for (axis of ['x', 'y']; track axis) {
-            <label
-              >Label {{ axis
-              }}<input
-                type="number"
-                step="any"
-                [value]="a.placement.position[axis === 'x' ? 0 : 1]"
-                (change)="annotationProperty(axis, $any($event.target).value)"
-            /></label>
+          <p class="hint">References: {{ a.refs.join(', ') }}</p>
+          @if (a.status !== 'valid') {
+            <p class="warnings">
+              {{ a.status }} reference. This dimension cannot be exported until resolved or deleted.
+            </p>
           }
-        </div>
-        <button (click)="resetPlacement()" [disabled]="a.status !== 'valid'">
-          Reset automatic placement
-        </button>
-        @for (field of ['precision', 'text_height', 'arrow_size', 'offset']; track field) {
-          <label
-            >{{ field
-            }}<input
-              type="number"
-              [min]="field === 'precision' ? 0 : 0.001"
-              [max]="field === 'precision' ? 8 : 1000000"
-              [step]="field === 'precision' ? 1 : 'any'"
-              [value]="field === 'precision' ? a.precision : $any(a.style)[field]"
-              (change)="annotationProperty(field, $any($event.target).value)"
-          /></label>
-        }
-        <label
-          >Annotation color<input
-            type="color"
-            [value]="a.style.color"
-            (change)="annotationProperty('color', $any($event.target).value)"
-        /></label>
-        <label class="check"
-          ><input
-            type="checkbox"
-            [checked]="a.style.show_units"
-            (change)="
-              annotationProperty('show_units', $any($event.target).checked ? 'true' : 'false')
-            "
-          />
-          Show units</label
-        >
-        <div class="coordinate">
-          <label
-            >+ tolerance<input
-              type="number"
-              min="0"
-              step="any"
-              [value]="a.tolerance?.plus ?? ''"
-              (change)="annotationProperty('plus', $any($event.target).value)" /></label
-          ><label
-            >− tolerance<input
-              type="number"
-              min="0"
-              step="any"
-              [value]="a.tolerance?.minus ?? ''"
-              (change)="annotationProperty('minus', $any($event.target).value)"
-          /></label>
-        </div>
-        <button (click)="clearTolerance()" [disabled]="!a.tolerance">Remove tolerance</button>
-        <label
-          >Text override (measured value retained)<input
-            maxlength="200"
-            [value]="a.text_override || ''"
-            (change)="annotationProperty('text_override', $any($event.target).value)"
-        /></label>
-        <button class="delete" (click)="remove()">Delete annotation</button>
-        <p class="hint">
-          Drag the label to reposition. Nominal values come from geometry. Layout checks approximate
-          label collisions; leaders and extension lines may overlap.
-        </p>
-      } @else if (current; as item) {
-        <div class="entity-type">{{ item.type }}</div>
-        <p class="hint">
-          <code>{{ item.id }}</code>
-        </p>
-        @for (measurement of propertyMeasurements; track measurement.label) {
-          <p class="property-measurement">
-            <span>{{ measurement.label }}</span
-            ><strong>{{ measurement.value }} {{ sketch.units || '(units required)' }}</strong>
-          </p>
-        }
-        <label
-          >Layer<select [ngModel]="item.layer" (ngModelChange)="property('layer', $event)">
-            @for (layer of geometryLayers; track layer) {
-              <option>{{ layer }}</option>
-            }
-          </select></label
-        >
-        @for (point of item.points; track $index; let i = $index) {
-          <div class="point-title">
-            {{ item.type === 'circle' || item.type === 'arc' ? 'Center' : 'Point ' + (i + 1) }}
-          </div>
+          @if (a.text_override !== null) {
+            <p class="warnings">
+              Text override. The measured value remains authoritative and is shown in brackets.
+            </p>
+          }
+          @if (a.placement.collision) {
+            <p class="warnings">Unresolved label collision. Move this annotation manually.</p>
+          }
           <div class="coordinate">
-            @for (axis of [0, 1]; track axis) {
+            @for (axis of ['x', 'y']; track axis) {
               <label
-                >{{ axis === 0 ? 'X' : 'Y'
+                >Label {{ axis
                 }}<input
                   type="number"
                   step="any"
-                  [value]="point[axis]"
-                  (change)="property('point', $any($event.target).value, i, axis)"
+                  [value]="a.placement.position[axis === 'x' ? 0 : 1]"
+                  (change)="annotationProperty(axis, $any($event.target).value)"
               /></label>
             }
           </div>
-          @if (item.type === 'polyline') {
-            <button (click)="editPolylineVertex(i, 'add')">Add vertex after {{ i + 1 }}</button>
-            <button (click)="editPolylineVertex(i, 'remove')">Remove vertex {{ i + 1 }}</button>
-          }
-        }
-        @if (item.type === 'circle' || item.type === 'arc') {
-          <label
-            >Radius<input
-              type="number"
-              min="0.000001"
-              step="any"
-              [value]="item.radius"
-              (change)="property('radius', $any($event.target).value)"
-          /></label>
-        }
-        @if (item.type === 'arc') {
-          @for (field of ['start_angle', 'end_angle']; track field) {
+          <button (click)="resetPlacement()" [disabled]="a.status !== 'valid'">
+            Reset automatic placement
+          </button>
+          @for (field of ['precision', 'text_height', 'arrow_size', 'offset']; track field) {
             <label
-              >{{ field }} (degrees)<input
+              >{{ field
+              }}<input
                 type="number"
-                min="-360"
-                max="360"
-                [value]="$any(item)[field]"
-                (change)="property(field, $any($event.target).value)"
+                [min]="field === 'precision' ? 0 : 0.001"
+                [max]="field === 'precision' ? 8 : 1000000"
+                [step]="field === 'precision' ? 1 : 'any'"
+                [value]="field === 'precision' ? a.precision : $any(a.style)[field]"
+                (change)="annotationProperty(field, $any($event.target).value)"
             /></label>
           }
+          <label
+            >Annotation color<input
+              type="color"
+              [value]="a.style.color"
+              (change)="annotationProperty('color', $any($event.target).value)"
+          /></label>
+          <label class="check"
+            ><input
+              type="checkbox"
+              [checked]="a.style.show_units"
+              (change)="
+                annotationProperty('show_units', $any($event.target).checked ? 'true' : 'false')
+              "
+            />
+            Show units</label
+          >
+          <div class="coordinate">
+            <label
+              >+ tolerance<input
+                type="number"
+                min="0"
+                step="any"
+                [value]="a.tolerance?.plus ?? ''"
+                (change)="annotationProperty('plus', $any($event.target).value)" /></label
+            ><label
+              >− tolerance<input
+                type="number"
+                min="0"
+                step="any"
+                [value]="a.tolerance?.minus ?? ''"
+                (change)="annotationProperty('minus', $any($event.target).value)"
+            /></label>
+          </div>
+          <button (click)="clearTolerance()" [disabled]="!a.tolerance">Remove tolerance</button>
+          <label
+            >Text override (measured value retained)<input
+              maxlength="200"
+              [value]="a.text_override || ''"
+              (change)="annotationProperty('text_override', $any($event.target).value)"
+          /></label>
+          <button class="delete" (click)="remove()">Delete annotation</button>
+          <p class="hint">
+            Drag the label to reposition. Nominal values come from geometry. Layout checks
+            approximate label collisions; leaders and extension lines may overlap.
+          </p>
+        } @else if (current; as item) {
+          <div class="entity-type">{{ item.type }}</div>
+          <label class="check">
+            <input
+              type="checkbox"
+              [ngModel]="!!item.construction"
+              (ngModelChange)="setConstruction($event)"
+            />Construction geometry
+          </label>
+          <p class="hint">
+            <code>{{ item.id }}</code>
+          </p>
+          @for (measurement of propertyMeasurements; track measurement.label) {
+            <p class="property-measurement">
+              <span>{{ measurement.label }}</span
+              ><strong>{{ measurement.value }} {{ sketch.units || '(units required)' }}</strong>
+            </p>
+          }
+          <label
+            >Layer<select [ngModel]="item.layer" (ngModelChange)="property('layer', $event)">
+              @for (layer of geometryLayers; track layer) {
+                <option>{{ layer }}</option>
+              }
+            </select></label
+          >
+          @for (point of item.points; track $index; let i = $index) {
+            <div class="point-title">
+              {{ item.type === 'circle' || item.type === 'arc' ? 'Center' : 'Point ' + (i + 1) }}
+            </div>
+            <div class="coordinate">
+              @for (axis of [0, 1]; track axis) {
+                <label
+                  >{{ axis === 0 ? 'X' : 'Y'
+                  }}<input
+                    type="number"
+                    step="any"
+                    [value]="point[axis]"
+                    (change)="property('point', $any($event.target).value, i, axis)"
+                /></label>
+              }
+            </div>
+            @if (item.type === 'polyline') {
+              <button (click)="editPolylineVertex(i, 'add')">Add vertex after {{ i + 1 }}</button>
+              <button (click)="editPolylineVertex(i, 'remove')">Remove vertex {{ i + 1 }}</button>
+            }
+          }
+          @if (item.type === 'circle' || item.type === 'arc') {
+            <label
+              >Radius<input
+                type="number"
+                min="0.000001"
+                step="any"
+                [value]="item.radius"
+                (change)="property('radius', $any($event.target).value)"
+            /></label>
+          }
+          @if (item.type === 'arc') {
+            @for (field of ['start_angle', 'end_angle']; track field) {
+              <label
+                >{{ field }} (degrees)<input
+                  type="number"
+                  min="-360"
+                  max="360"
+                  [value]="$any(item)[field]"
+                  (change)="property(field, $any($event.target).value)"
+              /></label>
+            }
+          }
+          @if (item.closed) {
+            <p class="hint">Closed profile · topology not validated</p>
+          }
+          <button class="delete" (click)="remove()">Delete entity</button>
+        } @else {
+          <ui-state
+            [compact]="true"
+            title="Select an entity"
+            text="Click geometry with the Select tool to inspect exact coordinates, dimensions and tolerances."
+          />
         }
-        @if (item.closed) {
-          <p class="hint">Closed profile · topology not validated</p>
-        }
-        <button class="delete" (click)="remove()">Delete entity</button>
-      } @else {
-        <ui-state
-          [compact]="true"
-          title="Select an entity"
-          text="Click geometry with the Select tool to inspect exact coordinates, dimensions and tolerances."
-        />
-      }
-      <div class="note">
-        <strong>Local workspace</strong>
-        <p>
-          Save keeps one sketch in this browser. DXF export includes supported geometry, layers and
-          dimensions. Revision history stays in memory.
-        </p>
-      </div>
+        <div class="note">
+          <strong>Local workspace</strong>
+          <p>
+            Save keeps one sketch in this browser. DXF export includes supported geometry, layers
+            and dimensions. Revision history stays in memory.
+          </p>
+        </div>
+      </fieldset>
     </aside>
   </div>
   <div class="status" role="status">
@@ -603,6 +626,7 @@
       <span>X {{ cursor[0].toFixed(2) }} · Y {{ cursor[1].toFixed(2) }}</span
       ><span>{{ sketch.units || 'Units required' }}</span
       ><span>{{ zoom.toFixed(2) }} px/unit</span><span>{{ tool }}</span
+      ><span>{{ finished ? 'Finished' : 'Editing' }}</span
       ><span>{{ selectedCount }} selected</span><span>{{ saveStatus }}</span>
     </div>
   </div>

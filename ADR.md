@@ -1,5 +1,87 @@
 # Architecture Decision Records
 
+## ADR-009 — Automatically remove orphan annotations
+
+**Date:** 2026-11-16
+**Status:** Implemented at the user's explicit request; supersedes earlier editor
+behavior that retained orphan labels after deleting source geometry.
+
+Remove annotations with missing geometry references during editor model updates,
+load/restore, save/capture, export and analysis handoff. Determine missing references
+from entity IDs rather than trusting a cached status. Keep annotations whose
+geometry exists but whose measurement is invalid, so those problems remain visible.
+Finish validation applies the same cleanup to its validation clone. Rendering
+remains read-only. Geometry deletion and annotation cleanup share the original
+snapshot checkpoint; Undo restores both and Redo removes both. Backend validation
+still rejects orphan references submitted independently of the editor.
+
+Verification: 101 frontend tests passed; production build and diff checks passed.
+No dependency or backend behavior changed. Regression coverage checks partial
+multi-entity references, invalid-but-present geometry, deletion undo/redo and old
+orphan cleanup during Restore/Finish/Save. Existing phase logs describe historical
+orphan behavior; this record describes the current policy.
+
+## ADR-008 — Native XY sketch lifecycle and presentation-only ribbon
+
+**Date:** 2026-11-16
+**Status:** Implemented for master-prompt Phase 1.
+
+Add defaulted `edit_state: editing | finished` to the existing schema-1 native
+sketch. Legacy/native imports default to editing; explicit browser saves and
+working-drawing captures preserve finished state. DXF remains geometric
+interchange and does not carry this editing lifecycle. Python accepts the native
+field so finishing does not break export or tolerance extraction.
+
+Start creates a new XY drawing through existing snapshot history. Finish rejects
+pending drafts, invalid supported geometry and invalid/orphan dimension references;
+validation inspects a clone so failure cannot change the model/history. It is
+not a closed-profile or constraint-solvability check. Successful Finish records
+an undoable state transition and captures the working drawing. Edit reopens the
+same geometry and IDs. Finished sketches allow selection, measurement, view
+changes, export and analysis; geometry/dimension handlers and label dragging
+require editing. Undo/redo can explicitly restore either lifecycle state.
+
+Keep the original editor authoritative. `SketchRibbon` takes display-state inputs
+and emits typed actions; it never receives or stores geometry. Only implemented
+actions appear. Constrain and Pattern controls await real implementation. Typed
+tool identifiers reject unknown commands without falling through to line creation.
+Derived annotation synchronization/collision checks run at model-update and
+persistence/exchange boundaries, rather than rendering, zooming or fit. The shared
+draft service continues to capture native snapshots; no second geometry store or
+new dependency is introduced.
+
+## ADR-007 — Sketch core validation and construction intent
+
+**Date:** 2026-11-16
+**Status:** Implemented bounded Phase 1 core increment.
+
+Retain Angular/Konva, the existing four native geometry kinds, browser snapshot
+history and FastAPI/ezdxf routes. Use one point-entry path for mouse and numeric
+placement and pure `geometry-validation.ts` checks before new geometry/property
+edits commit. Validate a cloned property candidate before checkpointing so failed
+edits preserve geometry, revisions and the redo branch. Keep imported invalid
+geometry inspectable, but reject degenerate line/arc exports explicitly.
+
+Add defaulted `plane: XY` and entity `construction: false` to schema version 1.
+These are additive fields following ADR-001/006's migration convention; no new
+entity kinds or solver fields are introduced. Normalize legacy entity revisions
+to 1. Reject unsupported planes/schema versions in native normalization; Python
+accepts only XY. Units remain drawing-authoritative, avoiding mutable duplicates.
+The versioned discriminated redesign needed for future entity kinds is deferred
+to their schema gate; this increment does not claim that redesign is complete.
+
+Construction intent is independent of layer, displayed dashed, saved with native
+snapshots and retained in supported T360 DXF XDATA round trips. Export includes
+the underlying geometry; external tools may ignore/remove metadata. Construction
+geometry remains available for snapping and manual reference dimensions, but is
+excluded from automatic dimension generation and tolerance feature extraction,
+including linked dimensions. Future profile recognition must exclude it too.
+
+Add origin as an independent pixel-bounded snap between center and quadrant in
+the existing deterministic priority. No solver or new numerical dependency is
+needed; snapping remains a placement aid. See the Phase 1 delivery log for tests,
+limitations and remaining work.
+
 ## ADR-006 — Polyline drafts and canonical arc construction
 
 **Date:** 2026-11-11

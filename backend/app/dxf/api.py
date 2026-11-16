@@ -50,6 +50,10 @@ def export_dxf(sketch: Sketch):
     if any(a.status != 'valid' for a in sketch.annotations):
         raise HTTPException(422, 'Resolve or delete invalid and orphan annotations before export.')
     for entity in sketch.entities:
+        if entity.type == 'line' and math.dist(*entity.points) <= 1e-8:
+            raise HTTPException(422, 'Line endpoints must be distinct before export.')
+        if entity.type == 'arc' and abs((entity.end_angle - entity.start_angle) % 360) <= 1e-8:
+            raise HTTPException(422, 'Arc sweep must be nonzero and smaller than a full circle before export.')
         if entity.type == 'polyline':
             points = entity.points
             if any(math.dist(a, b) <= 1e-8 for a, b in zip(points, points[1:])) or (

@@ -95,6 +95,15 @@ function signature(entities: Entity[]): string {
   for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
   return (hash >>> 0).toString(16);
 }
+/** Remove only missing geometry references; invalid measurements remain diagnosable. */
+export function removeOrphanAnnotations(sketch: Sketch): number {
+  const ids = new Set(sketch.entities.map((e) => e.id));
+  const before = sketch.annotations.length;
+  sketch.annotations = sketch.annotations.filter(
+    (a) => a.refs.length > 0 && a.refs.every((id) => ids.has(id)),
+  );
+  return before - sketch.annotations.length;
+}
 export function syncAnnotations(sketch: Sketch) {
   const byId = new Map(sketch.entities.map((e) => [e.id, e]));
   for (const a of sketch.annotations) {
@@ -275,7 +284,7 @@ export function autoDimension(
   precision = 2,
 ): number {
   syncAnnotations(sketch);
-  const entities = ids ? sketch.entities.filter((e) => ids.includes(e.id)) : sketch.entities;
+  const entities = sketch.entities.filter((e) => !e.construction && (!ids || ids.includes(e.id)));
   const groups = rectangleGroups(entities),
     grouped = new Set(groups.flat().map((e) => e.id));
   const requests: { type: Annotation['type']; refs: string[] }[] = [];

@@ -1,9 +1,36 @@
-import { autoDimension, makeAnnotation, syncAnnotations, annotationText } from './annotations';
+import {
+  autoDimension,
+  makeAnnotation,
+  syncAnnotations,
+  annotationText,
+  removeOrphanAnnotations,
+} from './annotations';
 import { ANNOTATION_LAYER, emptySketch, newEntity, normalizeSketch, Sketch } from './model';
 
 describe('Engineering annotation model', () => {
   let sketch: Sketch;
   beforeEach(() => (sketch = emptySketch()));
+  it('removes missing-reference annotations but retains invalid measurements on existing geometry', () => {
+    const a = newEntity('line', [
+      [0, 0],
+      [10, 0],
+    ]);
+    const b = newEntity('line', [
+      [0, 0],
+      [0, 10],
+    ]);
+    sketch.entities = [a, b];
+    const angle = makeAnnotation('angular', [a.id, b.id], sketch, 'manual')!;
+    const length = makeAnnotation('horizontal', [a.id], sketch, 'manual')!;
+    sketch.annotations = [angle, length];
+    sketch.entities = [a];
+    a.points[1] = [0, 0];
+    expect(removeOrphanAnnotations(sketch)).toBe(1);
+    syncAnnotations(sketch);
+    expect(sketch.annotations.map((a) => a.id)).toEqual([length.id]);
+    expect(sketch.annotations[0].status).toBe('invalid');
+    expect(removeOrphanAnnotations(sketch)).toBe(0);
+  });
   it('creates mandatory layers once and migrates legacy drawings', () => {
     const restored = normalizeSketch(
       normalizeSketch({ entities: [], layers: [ANNOTATION_LAYER, ANNOTATION_LAYER] }),

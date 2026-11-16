@@ -51,6 +51,22 @@ h1 input {
 .tools button {
   border-color: transparent;
 }
+.property-fields {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.sketch-summary {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 16px;
+  overflow-wrap: anywhere;
+}
+.sketch-summary span {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
 .workspace {
   display: grid;
   grid-template-columns: 230px minmax(240px, 1fr) 270px;
@@ -76,22 +92,6 @@ aside {
 }
 .section {
   margin-top: 24px;
-}
-.tool-palette {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 6px;
-  margin-bottom: 20px;
-}
-.tool-palette button {
-  flex-direction: column;
-  padding: 10px 6px;
-  font-size: 11px;
-  text-transform: capitalize;
-}
-.tool-palette ui-icon {
-  width: 22px;
-  height: 22px;
 }
 .layer-row {
   display: flex;

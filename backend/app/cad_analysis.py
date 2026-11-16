@@ -80,10 +80,10 @@ def extract(sketch: Sketch) -> Extraction:
     features = []
     warnings = list(sketch.warnings)
     by_id = {e.id: e for e in sketch.entities}
-    geometry_ids = {e.id for e in sketch.entities if e.layer == 'Geometry'}
+    geometry_ids = {e.id for e in sketch.entities if e.layer == 'Geometry' and not e.construction}
     excluded = len(sketch.entities) - len(geometry_ids)
     if excluded:
-        warnings.append(f'{excluded} entities outside the Geometry layer excluded from tolerance analysis.')
+        warnings.append(f'{excluded} construction entities or entities outside the Geometry layer excluded from tolerance analysis.')
 
     def add(key, entities, measurement, value, annotation=None):
         geometry = [e.model_dump() for e in entities]
@@ -140,7 +140,7 @@ def extract(sketch: Sketch) -> Extraction:
                         f.status = 'Invalid polyline geometry'
     for a in sketch.annotations:
         if any(ref in by_id and ref not in geometry_ids for ref in a.refs):
-            warnings.append(f'{a.id}: dimension references geometry outside the Geometry layer; excluded.')
+            warnings.append(f'{a.id}: dimension references construction geometry or geometry outside the Geometry layer; excluded.')
             continue
         entities = [by_id[i] for i in a.refs if i in by_id]
         try:

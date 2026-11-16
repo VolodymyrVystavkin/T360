@@ -35,6 +35,7 @@ import {
   autoDimension,
   makeAnnotation,
   syncAnnotations,
+  removeOrphanAnnotations,
   annotationText,
   placeAnnotation,
   textBounds,
@@ -51,11 +52,14 @@ import {
   validPoint,
   validVertices,
 } from './drawing-tools';
+import { geometryError } from './geometry-validation';
+import { finishIssues, isSketchTool, isViewTool, SketchTool } from './sketch-workspace';
+import { RibbonAction, RibbonState, SketchRibbon } from './sketch-ribbon';
 export type { Entity } from './model';
 
 @Component({
   selector: 'dxf-editor',
-  imports: [FormsModule, UiIcon, UiState],
+  imports: [FormsModule, UiIcon, UiState, SketchRibbon],
   templateUrl: './editor.html',
   styleUrl: './editor.scss',
 })
@@ -134,7 +138,55 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
   annotationStyle = defaultStyle();
   annotationPrecision = 2;
   annotationText = annotationText;
-  tool = 'select';
+  tool: SketchTool = 'select';
+  get canEdit() {
+    return !this.busy && this.sketch.edit_state !== 'finished';
+  }
+  get finished() {
+    return this.sketch.edit_state === 'finished';
+  }
+  finishErrors: string[] = [];
+  get ribbonState(): RibbonState {
+    return {
+      tool: this.tool,
+      busy: this.busy,
+      canEdit: this.canEdit,
+      finished: this.finished,
+      selectedCount: this.selectedCount,
+      arcMethod: this.arcMethod,
+      construction: this.construction,
+      grid: this.grid,
+      dimensionsVisible: !this.hidden.has(ANNOTATION_LAYER),
+    };
+  }
+  ribbonAction(action: RibbonAction) {
+    switch (action) {
+      case 'start':
+        this.fresh();
+        break;
+      case 'edit':
+        this.editSketch();
+        break;
+      case 'finish':
+        this.finishSketch();
+        break;
+      case 'selectAll':
+        this.selectAll();
+        break;
+      case 'delete':
+        this.remove();
+        break;
+      case 'properties':
+        this.rightPanelOpen = true;
+        break;
+      case 'fit':
+        this.fit();
+        break;
+      case 'dimensions':
+        this.toggleLayer(ANNOTATION_LAYER);
+        break;
+    }
+  }
   drawingPoints: Point[] = [];
   arcMethods = arcMethods;
   arcMethod: ArcMethod = (() => {
@@ -149,6 +201,9 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
   arcScalar = 90;
   arcClockwise = false;
   coordinateInput = '';
+  construction = false;
+  circleSize = 10;
+  circleSizeMode: 'radius' | 'diameter' = 'radius';
   contextMenu: { x: number; y: number } | null = null;
   get scalarArc() {
     return !['3-Point', 'Start, Center, End', 'Start, End, Direction'].includes(this.arcMethod);
@@ -163,6 +218,10 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
   get drawingPrompt() {
     if (this.tool === 'polyline')
       return 'Click vertices · Enter: finish · C: close · Backspace: undo vertex · Esc: cancel';
+    if (['line', 'rectangle', 'circle', 'measure'].includes(this.tool))
+      return this.start
+        ? 'Place the second point or enter @length<angle. Backspace: reset first point · Esc: cancel.'
+        : 'Place the first point or enter exact X,Y coordinates. Esc: cancel.';
     if (this.tool !== 'arc') return '';
     const n = this.drawingPoints.length;
     if (!n) return 'Place the start point.';
@@ -238,6 +297,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     const state = this.cad.drawing();
     if (state) {
       this.sketch = normalizeSketch(structuredClone(state.sketch));
+      this.modelChanged();
       this.name = state.name;
       this.savedSnapshot = JSON.stringify({ name: this.name, sketch: this.sketch });
       this.saveStatus = this.cad.storageError() ? 'Storage unavailable' : 'Saved in this browser';
@@ -307,13 +367,55 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     this.fit();
   }
   ngOnDestroy() {
-    syncAnnotations(this.sketch);
+    this.synchronizeAnnotations();
     this.cad.capture(this.sketch, this.name);
     this.observer?.disconnect();
     this.stage?.destroy();
   }
+  finishSketch() {
+    if (!this.canEdit) return;
+    if (this.start || this.drawingPoints.length) {
+      this.message = 'Finish or cancel the current drawing operation before finishing the sketch.';
+      return;
+    }
+    this.finishErrors = finishIssues(this.sketch);
+    if (this.finishErrors.length) {
+      this.message = 'Resolve invalid geometry and dimension references before finishing.';
+      this.changeDetector.markForCheck();
+      return;
+    }
+    this.checkpoint();
+    this.sketch.edit_state = 'finished';
+    this.setTool('select');
+    this.modelChanged();
+    this.cad.capture(this.sketch, this.name);
+    this.message = 'Sketch finished on XY. Select Edit Sketch to change geometry.';
+  }
+  editSketch() {
+    if (this.busy || !this.finished) return;
+    this.checkpoint();
+    this.sketch.edit_state = 'editing';
+    this.finishErrors = [];
+    this.setTool('select');
+    this.modelChanged();
+    this.cad.capture(this.sketch, this.name);
+    this.message = 'Editing sketch on XY.';
+  }
+  private requireEditing() {
+    if (this.canEdit) return true;
+    this.message = this.busy
+      ? 'Wait for the current operation to finish.'
+      : 'Select Edit Sketch before modifying geometry or dimensions.';
+    return false;
+  }
   setTool(tool: string) {
+    if (!isSketchTool(tool)) {
+      this.message = 'This sketch tool is not implemented.';
+      return;
+    }
+    if (!isViewTool(tool) && !this.requireEditing()) return;
     this.tool = tool;
+    if (!isViewTool(tool) || tool === 'measure') this.leftPanelOpen = true;
     this.start = null;
     this.drawingPoints = [];
     this.contextMenu = null;
@@ -372,52 +474,42 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     if (this.tool === 'select') {
       this.selectedAnnotation = ev.target.attrs['annotationId'] || '';
       this.selected = geometryId;
-      if (geometryId && ev.evt?.shiftKey)
+      if (geometryId && ev.evt?.shiftKey) {
         this.selectionIds = this.selectionIds.includes(geometryId)
           ? this.selectionIds.filter((id) => id !== geometryId)
           : [...this.selectionIds, geometryId];
-      else this.selectionIds = geometryId ? [geometryId] : [];
+        this.selected = this.selectionIds.at(-1) || '';
+      } else this.selectionIds = geometryId ? [geometryId] : [];
       this.render();
       return;
     }
     const point = this.world();
     this.cursor = point;
-    if (this.tool === 'polyline' || this.tool === 'arc') {
-      this.addDrawingPoint(point);
-      return;
-    }
+    this.addDrawingPoint(point);
+  }
+  private addTwoPoint(point: Point) {
     if (!this.start) {
-      this.start = point;
-      this.message = `First point: ${point.join(', ')}. Choose second point.`;
-      this.render();
+      this.start = [...point];
+      this.cursor = point;
+      this.message = this.drawingPrompt;
+      this.renderInteraction();
       return;
     }
     const first = this.start;
-    this.start = null;
     const length = Math.hypot(point[0] - first[0], point[1] - first[1]);
     if (this.tool === 'measure') {
       this.message = `Distance: ${length.toFixed(4)} ${this.sketch.units || '(units unspecified)'} · ΔX ${(point[0] - first[0]).toFixed(3)} · ΔY ${(point[1] - first[1]).toFixed(3)}`;
+      this.start = null;
       this.render();
       return;
     }
-    if (length < 1e-9) {
-      this.message = 'Choose two different points.';
-      return;
-    }
-    this.checkpoint();
     let item: Entity;
     if (this.tool === 'circle') item = entity('circle', [first], length);
     else if (this.tool === 'rectangle') {
       item = entity('polyline', [first, [point[0], first[1]], point, [first[0], point[1]]]);
       item.closed = true;
     } else item = entity('line', [first, point]);
-    item.layer = this.activeLayer === ANNOTATION_LAYER ? 'Geometry' : this.activeLayer;
-    this.selectedAnnotation = '';
-    this.selectionIds = [item.id];
-    this.sketch.entities.push(item);
-    this.selected = item.id;
-    this.message = 'Geometry created.';
-    this.render();
+    this.commitDrawing(item);
   }
   chooseArcMethod(method: ArcMethod) {
     this.arcMethod = method;
@@ -440,8 +532,13 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     this.renderInteraction();
   }
   addDrawingPoint(point: Point) {
+    if (this.tool !== 'measure' && !this.requireEditing()) return;
     if (this.busy || !validPoint(point)) {
       this.message = 'Enter finite coordinates within ±1e9.';
+      return;
+    }
+    if (['line', 'rectangle', 'circle', 'measure'].includes(this.tool)) {
+      this.addTwoPoint(point);
       return;
     }
     if (this.tool === 'polyline') {
@@ -482,13 +579,22 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
       return;
     }
     try {
-      this.addDrawingPoint(parseCoordinate(this.coordinateInput, this.drawingPoints.at(-1)));
+      this.addDrawingPoint(
+        parseCoordinate(this.coordinateInput, this.drawingPoints.at(-1) || this.start || undefined),
+      );
       this.coordinateInput = '';
     } catch (error) {
       this.message = (error as Error).message;
     }
   }
+  finishCircle() {
+    if (!this.requireEditing()) return;
+    if (this.tool !== 'circle' || !this.start || this.busy) return;
+    const radius = this.circleSize / (this.circleSizeMode === 'diameter' ? 2 : 1);
+    this.commitDrawing(entity('circle', [[...this.start]], radius));
+  }
   finishPolyline(closed = false) {
+    if (!this.requireEditing()) return;
     if (this.tool !== 'polyline' || this.busy) return;
     const points = this.drawingPoints.map((p) => [...p] as Point);
     if (
@@ -515,6 +621,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     this.renderInteraction();
   }
   finishArc(third?: Point) {
+    if (!this.requireEditing()) return;
     if (this.tool !== 'arc' || this.drawingPoints.length !== 2 || this.busy) return;
     try {
       const geometry = createArc(
@@ -529,9 +636,16 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     }
   }
   private commitDrawing(item: Entity) {
+    if (!this.requireEditing()) return;
+    const error = geometryError(item);
+    if (error) {
+      this.message = error;
+      return;
+    }
     this.checkpoint();
     item.layer = this.activeLayer === ANNOTATION_LAYER ? 'Geometry' : this.activeLayer;
     item.revision = 1;
+    item.construction = this.construction;
     this.sketch.layers = [...new Set([...this.sketch.layers, item.layer])];
     if (item.type === 'polyline') item.segments = polylineSegments(item.points, item.closed);
     this.sketch.entities.push(item);
@@ -543,9 +657,10 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     this.contextMenu = null;
     this.snapCandidate = null;
     this.message = `${item.type} created. ${this.drawingPrompt}`;
-    this.render();
+    this.modelChanged();
   }
   editPolylineVertex(index: number, action: 'add' | 'remove') {
+    if (!this.requireEditing()) return;
     const item = this.current;
     if (!item || item.type !== 'polyline' || index < 0 || index >= item.points.length) return;
     const points = item.points.map((p) => [...p] as Point);
@@ -571,7 +686,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     item.points = points;
     item.segments = polylineSegments(points, item.closed);
     item.revision = (item.revision || 1) + 1;
-    this.render();
+    this.modelChanged();
   }
   checkpoint() {
     this.history.push(JSON.stringify(this.sketch));
@@ -579,6 +694,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     this.future = [];
   }
   undo() {
+    if (this.busy) return;
     this.drawingPoints = [];
     this.start = null;
     this.contextMenu = null;
@@ -589,9 +705,11 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     this.selected = '';
     this.selectedAnnotation = '';
     this.selectionIds = [];
-    this.render();
+    this.setTool('select');
+    this.modelChanged();
   }
   redo() {
+    if (this.busy) return;
     this.drawingPoints = [];
     this.start = null;
     this.contextMenu = null;
@@ -602,66 +720,84 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     this.selected = '';
     this.selectedAnnotation = '';
     this.selectionIds = [];
-    this.render();
+    this.setTool('select');
+    this.modelChanged();
   }
   remove() {
+    if (!this.requireEditing()) return;
+    if (this.busy) return;
     if (this.currentAnnotation) {
       this.checkpoint();
       this.sketch.annotations = this.sketch.annotations.filter(
         (a) => a.id !== this.selectedAnnotation,
       );
       this.selectedAnnotation = '';
-      this.render();
+      this.modelChanged();
       return;
     }
-    if (!this.current) return;
+    const ids = new Set([...this.selectionIds, this.selected]);
+    if (!this.sketch.entities.some((e) => ids.has(e.id))) return;
     this.checkpoint();
-    this.sketch.entities = this.sketch.entities.filter((e) => e.id !== this.selected);
+    this.sketch.entities = this.sketch.entities.filter((e) => !ids.has(e.id));
     this.selected = '';
+    this.selectionIds = [];
+    this.modelChanged();
+  }
+  selectAll() {
+    this.selectionIds = this.sketch.entities
+      .filter((e) => !this.hidden.has(e.layer))
+      .map((e) => e.id);
+    this.selected = this.selectionIds[0] || '';
+    this.selectedAnnotation = '';
     this.render();
   }
+  setConstruction(value: boolean) {
+    if (!this.requireEditing()) return;
+    if (!this.current || this.busy || !!this.current.construction === value) return;
+    this.checkpoint();
+    this.current.construction = value;
+    this.current.revision = (this.current.revision || 1) + 1;
+    this.modelChanged();
+  }
   property(field: string, raw: string, index = 0, axis = 0) {
+    if (!this.requireEditing()) return;
     const current = this.current;
-    if (!current) return;
+    if (!current || this.busy) return;
+    const candidate = structuredClone(current);
     const value = Number(raw);
-    if (
-      field !== 'layer' &&
-      (!Number.isFinite(value) || Math.abs(value) > 1e9 || (field === 'radius' && value <= 0))
-    ) {
-      this.message = 'Enter a finite, valid geometry value.';
+    if (field !== 'layer' && (!raw.trim() || !Number.isFinite(value))) {
+      this.message = 'Enter a finite geometry value.';
       return;
     }
-    if (field === 'point' && current.type === 'polyline') {
-      const points = current.points.map((p) => [...p] as Point);
-      points[index][axis] = value;
-      if (!validVertices(points, current.closed)) {
-        this.message = 'Vertex edit would create a zero-length segment.';
-        return;
-      }
+    if (field === 'point') {
+      if (!candidate.points[index] || ![0, 1].includes(axis)) return;
+      candidate.points[index][axis] = value;
+    } else if (field === 'radius') candidate.radius = value;
+    else if (field === 'start_angle' || field === 'end_angle') candidate[field] = value;
+    else if (field === 'layer') candidate.layer = raw === ANNOTATION_LAYER ? 'Geometry' : raw;
+    else return;
+    const error = geometryError(candidate);
+    if (error) {
+      this.message = error;
+      return;
     }
+    if (JSON.stringify(candidate) === JSON.stringify(current)) return;
     this.checkpoint();
-    current.revision = (current.revision || 1) + 1;
-    if (field === 'point') current.points[index][axis] = value;
-    else if (field === 'radius') current.radius = value;
-    else if (field === 'start_angle' || field === 'end_angle') {
-      if (Math.abs(value) > 360) {
-        this.undo();
-        return;
-      }
-      current[field] = value;
-    } else if (field === 'layer') current.layer = raw === ANNOTATION_LAYER ? 'Geometry' : raw;
-    if (current.type === 'polyline')
-      current.segments = polylineSegments(current.points, current.closed);
-    this.render();
+    candidate.revision = (current.revision || 1) + 1;
+    if (candidate.type === 'polyline')
+      candidate.segments = polylineSegments(candidate.points, candidate.closed);
+    this.sketch.entities = this.sketch.entities.map((e) => (e.id === current.id ? candidate : e));
+    this.modelChanged();
   }
   toggleLayer(layer: string) {
     this.checkpoint();
     this.sketch.hidden_layers = this.hidden.has(layer)
       ? this.sketch.hidden_layers.filter((l) => l !== layer)
       : [...this.sketch.hidden_layers, layer];
-    this.render();
+    this.modelChanged();
   }
   addLayer() {
+    if (!this.requireEditing()) return;
     if (!/^[\w .-]{1,100}$/.test(this.newLayer)) {
       this.message = 'Layer names use letters, numbers, spaces, dots, dashes or underscores.';
       return;
@@ -670,14 +806,17 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     this.sketch.layers = [...new Set([...this.layers, this.newLayer])];
     this.activeLayer = this.newLayer === ANNOTATION_LAYER ? 'Geometry' : this.newLayer;
     this.newLayer = '';
+    this.modelChanged();
   }
   changeUnits(value: string) {
+    if (!this.requireEditing()) return;
     this.checkpoint();
     this.sketch.units = value || null;
     this.message = 'Units reassigned; coordinate values are unchanged (physical size may change).';
-    this.render();
+    this.modelChanged();
   }
   fresh() {
+    if (this.busy) return;
     this.drawingPoints = [];
     this.start = null;
     this.contextMenu = null;
@@ -689,9 +828,11 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     this.activeLayer = 'Geometry';
     this.selected = '';
     this.name = 'Untitled drawing';
-    this.render();
+    this.setTool('select');
+    this.modelChanged();
   }
   demo() {
+    if (this.busy) return;
     this.drawingPoints = [];
     this.start = null;
     this.contextMenu = null;
@@ -719,10 +860,12 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     this.selectedAnnotation = '';
     this.selectionIds = [];
     this.name = 'Mounting plate';
+    this.setTool('select');
+    this.modelChanged();
     this.fit();
   }
   fit() {
-    syncAnnotations(this.sketch);
+    if (!this.stage) return;
     const points = this.sketch.entities.flatMap((e) =>
       e.type === 'circle' || e.type === 'arc'
         ? [
@@ -761,9 +904,18 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     ];
     this.render();
   }
-  render() {
+  private synchronizeAnnotations() {
+    removeOrphanAnnotations(this.sketch);
+    if (this.selectedAnnotation && !this.currentAnnotation) this.selectedAnnotation = '';
     syncAnnotations(this.sketch);
+  }
+  private modelChanged() {
+    this.synchronizeAnnotations();
     checkAnnotationCollisions(this.sketch);
+    this.finishErrors = [];
+    this.render();
+  }
+  render() {
     if (this.saveStatus !== 'Storage unavailable')
       this.saveStatus =
         this.savedSnapshot === JSON.stringify({ name: this.name, sketch: this.sketch })
@@ -817,6 +969,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     for (const item of this.sketch.entities) {
       if (this.hidden.has(item.layer)) continue;
       const options = {
+        dash: item.construction ? [8, 5] : [],
         stroke:
           item.id === this.selected || this.selectionIds.includes(item.id)
             ? this.theme.selected
@@ -876,12 +1029,14 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
           this.zoom,
           a.id === this.selectedAnnotation,
           (delta) => {
+            if (!this.requireEditing()) return;
             a.placement.position = [
               a.placement.position[0] + delta[0],
               a.placement.position[1] + delta[1],
             ];
             a.placement.manual = true;
             this.touchAnnotation(a);
+            checkAnnotationCollisions(this.sketch);
             this.selectedAnnotation = a.id;
             this.selected = '';
             this.render();
@@ -889,7 +1044,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
           () => this.checkpoint(),
           this.theme,
         );
-        group.draggable(this.tool === 'select');
+        group.draggable(this.tool === 'select' && this.canEdit);
         this.drawing.add(group);
       }
     if (this.start) {
@@ -1030,6 +1185,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     return valid;
   }
   autoDimensions(selectedOnly = false) {
+    if (!this.requireEditing()) return;
     if (!this.validAnnotationSettings()) return;
     if (selectedOnly && !this.selectionIds.length) {
       this.message = 'Select geometry first (Shift-click for multiple entities).';
@@ -1043,10 +1199,11 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
       this.annotationPrecision,
     );
     this.message = `${count} dimensions added. Existing dimensions retained. Invalid/zero-size geometry is skipped. Label placement is approximate; inspect leader overlaps.${this.sketch.annotations.length >= 2000 ? ' Limit: 2,000 annotations.' : ''}`;
+    this.modelChanged();
     if (this.stage) this.fit();
-    else this.render();
   }
   dimensionClick(id: string) {
+    if (!this.requireEditing()) return;
     const e = this.sketch.entities.find((e) => e.id === id);
     if (!e) {
       this.message = 'Click supported geometry to dimension it.';
@@ -1092,6 +1249,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     else this.message = 'Choose a line, circle, arc or closed profile.';
   }
   addDimension(type: Annotation['type'], refs: string[]) {
+    if (!this.requireEditing()) return;
     if (!this.validAnnotationSettings()) return;
     const existing = this.sketch.annotations.find(
       (a) => a.type === type && [...a.refs].sort().join('|') === [...refs].sort().join('|'),
@@ -1100,7 +1258,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
       this.selectedAnnotation = existing.id;
       this.selected = '';
       this.message = 'Existing dimension selected.';
-      this.render();
+      this.modelChanged();
       return;
     }
     if (this.sketch.annotations.length >= 2000) {
@@ -1120,13 +1278,14 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     this.selected = '';
     this.selectionIds = [];
     this.message = 'Dimension created. Drag its label or edit placement in properties.';
-    this.render();
+    this.modelChanged();
   }
   touchAnnotation(a: Annotation) {
     a.revision++;
     a.updated_at = new Date().toISOString();
   }
   annotationProperty(field: string, raw: string) {
+    if (!this.requireEditing()) return;
     const a = this.currentAnnotation;
     if (!a) return;
     const number = Number(raw);
@@ -1158,9 +1317,10 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
       a.style[field] = number;
     if (!a.placement.manual) placeAnnotation(a, this.sketch);
     this.touchAnnotation(a);
-    this.render();
+    this.modelChanged();
   }
   changeDimensionType(type: Annotation['type']) {
+    if (!this.requireEditing()) return;
     const a = this.currentAnnotation;
     if (!a || !this.dimensionTypes.includes(type)) return;
     if (
@@ -1182,26 +1342,29 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     this.checkpoint();
     a.type = type;
     this.touchAnnotation(a);
-    this.render();
+    this.modelChanged();
   }
   clearTolerance() {
+    if (!this.requireEditing()) return;
     const a = this.currentAnnotation;
     if (!a) return;
     this.checkpoint();
     a.tolerance = null;
     this.touchAnnotation(a);
-    this.render();
+    this.modelChanged();
   }
   resetPlacement() {
+    if (!this.requireEditing()) return;
     const a = this.currentAnnotation;
     if (!a || a.status !== 'valid') return;
     this.checkpoint();
     a.placement.manual = false;
     placeAnnotation(a, this.sketch);
     this.touchAnnotation(a);
-    this.render();
+    this.modelChanged();
   }
   importFile(event: Event) {
+    if (this.busy) return;
     const input = event.target as HTMLInputElement,
       file = input.files?.[0];
     if (!file) return;
@@ -1237,6 +1400,8 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
             : sketch.units
               ? 'DXF imported. Review interchange warnings.'
               : 'Units are unspecified. Choose drawing units before exporting.';
+          this.setTool('select');
+          this.modelChanged();
           this.fit();
         },
         error: (error) => {
@@ -1264,7 +1429,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
   }
   exportDxf() {
     if (!this.sketch.units || this.busy) return;
-    syncAnnotations(this.sketch);
+    this.synchronizeAnnotations();
     if (this.sketch.annotations.some((a) => a.status !== 'valid')) {
       this.message = 'Resolve or delete orphan/invalid annotations before DXF export.';
       return;
@@ -1286,7 +1451,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
   }
   analyzeTolerances() {
     if (this.busy) return;
-    syncAnnotations(this.sketch);
+    this.synchronizeAnnotations();
     this.cad.capture(this.sketch, this.name);
     this.busy = true;
     this.cad
@@ -1308,7 +1473,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
       });
   }
   save() {
-    syncAnnotations(this.sketch);
+    this.synchronizeAnnotations();
     try {
       localStorage.setItem('t360-sketch', JSON.stringify({ name: this.name, sketch: this.sketch }));
       this.savedSnapshot = JSON.stringify({ name: this.name, sketch: this.sketch });
@@ -1320,6 +1485,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     }
   }
   restore() {
+    if (this.busy) return;
     this.drawingPoints = [];
     this.start = null;
     this.contextMenu = null;
@@ -1330,13 +1496,16 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
         return;
       }
       if (data.sketch.schema_version !== 1 || !Array.isArray(data.sketch.entities)) throw Error();
+      const restored = normalizeSketch(data.sketch);
       this.checkpoint();
-      this.sketch = normalizeSketch(data.sketch);
+      this.sketch = restored;
       this.selectedAnnotation = '';
       this.selectionIds = [];
       this.extraLayers = [];
       this.name = data.name;
       this.selected = '';
+      this.setTool('select');
+      this.modelChanged();
       this.fit();
       this.savedSnapshot = JSON.stringify({ name: this.name, sketch: this.sketch });
       this.saveStatus = 'Saved in this browser';
@@ -1346,7 +1515,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     }
   }
   @HostListener('window:beforeunload') persistWorkingDrawing() {
-    syncAnnotations(this.sketch);
+    this.synchronizeAnnotations();
     this.cad.capture(this.sketch, this.name);
   }
   @HostListener('window:keydown', ['$event']) key(event: KeyboardEvent) {
@@ -1355,7 +1524,28 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
       this.setTool('select');
       return;
     }
-    if ((event.target as HTMLElement)?.matches('input,select,textarea')) return;
+    if (
+      (event.target as HTMLElement)?.closest?.(
+        'input,select,textarea,[contenteditable]:not([contenteditable="false"]),[role="textbox"]',
+      )
+    )
+      return;
+    if (this.busy) return;
+    const key = event.key.toLowerCase();
+    if ((event.ctrlKey || event.metaKey) && key === 'a') {
+      event.preventDefault();
+      this.selectAll();
+      return;
+    }
+    if (
+      event.key === 'Backspace' &&
+      ['line', 'rectangle', 'circle', 'measure', 'arc'].includes(this.tool)
+    ) {
+      event.preventDefault();
+      this.undoVertex();
+      this.render();
+      return;
+    }
     if (
       event.key === 'Enter' &&
       this.tool === 'arc' &&
@@ -1377,9 +1567,9 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     }
     if (event.key === 'Escape') this.setTool('select');
     if (event.key === 'Delete') this.remove();
-    if ((event.ctrlKey || event.metaKey) && event.key === 'z') {
+    if ((event.ctrlKey || event.metaKey) && (key === 'z' || key === 'y')) {
       event.preventDefault();
-      event.shiftKey ? this.redo() : this.undo();
+      event.shiftKey || key === 'y' ? this.redo() : this.undo();
     }
   }
 }

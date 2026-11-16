@@ -28,6 +28,7 @@ class Entity(BaseModel):
     end_angle: float = Field(default=90, ge=-360, le=360)
     closed: bool = False
     revision: int = Field(default=1, ge=1, strict=True)
+    construction: bool = Field(default=False, strict=True)
     segments: list[PolylineSegment] | None = Field(default=None, max_length=10000)
 
     @model_validator(mode='after')
@@ -152,6 +153,8 @@ class Sketch(StrictModel):
     drawing_id: str = Field(default_factory=lambda: str(uuid.uuid4()), min_length=1, max_length=100)
     revision: int = Field(default=1, ge=1, strict=True)
     schema_version: Literal[1] = 1
+    plane: Literal['XY'] = 'XY'
+    edit_state: Literal['editing', 'finished'] = 'editing'
     units: UNITS | None = None
     entities: list[Entity] = Field(max_length=10000)
     annotations: list[Annotation] = Field(default_factory=list, max_length=2000)

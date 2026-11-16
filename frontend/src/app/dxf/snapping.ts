@@ -1,6 +1,7 @@
 import { Entity, Point } from './model';
 
-export type SnapKind = 'endpoint' | 'midpoint' | 'center' | 'quadrant' | 'nearest' | 'grid';
+export type SnapKind =
+  'endpoint' | 'midpoint' | 'center' | 'origin' | 'quadrant' | 'nearest' | 'grid';
 export interface SnapCandidate {
   point: Point;
   kind: SnapKind;
@@ -10,6 +11,7 @@ export const snapPriority: SnapKind[] = [
   'endpoint',
   'midpoint',
   'center',
+  'origin',
   'quadrant',
   'nearest',
   'grid',
@@ -61,6 +63,7 @@ export function findSnap(
       bestDistance = delta;
     }
   };
+  offer([0, 0], 'origin');
   for (const entity of entities) {
     const add = (p: Point, kind: SnapKind) => offer(p, kind, entity.id);
     if (entity.type === 'circle' || entity.type === 'arc') {

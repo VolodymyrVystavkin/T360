@@ -74,7 +74,7 @@ export class CadDraftService {
       samples: same ? old!.samples : 10000, seed: same ? old!.seed : 42 };
     this.draft.set(draft); this.save();
   }
-  isGeometryFeature(feature: CadFeature) { return feature.geometry.length > 0 && feature.geometry.every(e => e.layer === 'Geometry'); }
+  isGeometryFeature(feature: CadFeature) { return feature.geometry.length > 0 && feature.geometry.every(e => e.layer === 'Geometry' && !e.construction); }
   selectedRows() { return this.draft()?.rows.filter(r => r.selected && !r.removed && this.isGeometryFeature(r.feature)) || []; }
   relationship() {
     const rows = this.selectedRows();

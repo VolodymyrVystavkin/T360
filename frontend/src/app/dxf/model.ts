@@ -24,6 +24,7 @@ export interface Entity {
   source_handle?: string;
   source_type?: string | null;
   revision?: number;
+  construction?: boolean;
   segments?: PolylineSegment[] | null;
 }
 export const ANNOTATION_LAYER = 'ASME Y14.5';
@@ -61,6 +62,8 @@ export interface Sketch {
   drawing_id: string;
   revision: number;
   schema_version: 1;
+  plane?: 'XY';
+  edit_state?: 'editing' | 'finished';
   units: string | null;
   entities: Entity[];
   warnings: string[];
@@ -76,14 +79,25 @@ export const defaultStyle = (): AnnotationStyle => ({
   show_units: false,
 });
 export function normalizeSketch(input: Partial<Sketch> & Pick<Sketch, 'entities'>): Sketch {
+  if (input.schema_version !== undefined && input.schema_version !== 1)
+    throw new Error('Unsupported native sketch schema version.');
+  if (input.plane !== undefined && input.plane !== 'XY')
+    throw new Error('Only the XY sketch plane is supported.');
+  if (input.edit_state !== undefined && !['editing', 'finished'].includes(input.edit_state))
+    throw new Error('Unsupported sketch edit state.');
   return {
     ...input,
-    entities: input.entities.map((e) =>
-      e.type === 'polyline' ? { ...e, segments: polylineSegments(e.points, e.closed) } : e,
-    ),
+    entities: input.entities.map((e) => ({
+      ...e,
+      revision: e.revision ?? 1,
+      construction: e.construction ?? false,
+      ...(e.type === 'polyline' ? { segments: polylineSegments(e.points, e.closed) } : {}),
+    })),
     drawing_id: input.drawing_id || newId(),
     revision: input.revision || 1,
     schema_version: 1,
+    plane: 'XY',
+    edit_state: input.edit_state ?? 'editing',
     units: input.units || null,
     warnings: input.warnings || [],
     annotations: input.annotations || [],
@@ -110,4 +124,6 @@ export const newEntity = (type: Entity['type'], points: Point[], radius = 1): En
   start_angle: 0,
   end_angle: 90,
   closed: false,
+  revision: 1,
+  construction: false,
 });

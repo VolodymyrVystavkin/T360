@@ -61,6 +61,8 @@ def read_dxf(text):
         item = {'id': native_id if native_id and not in_block else source_path.lstrip('/'), 'layer': source.dxf.layer, 'source_handle': source_path.lstrip('/'), 'source_type': kind}
         if isinstance(metadata, dict) and 'revision' in metadata:
             item['revision'] = metadata['revision']
+        if isinstance(metadata, dict) and 'construction' in metadata:
+            item['construction'] = metadata['construction']
         elevation = source.dxf.get('elevation', 0) if source.dxf.is_supported('elevation') else 0
         elevated = any(elevation) if hasattr(elevation, '__iter__') else elevation not in (0, None)
         if elevated or tuple(source.dxf.get('extrusion', (0, 0, 1)) if source.dxf.is_supported('extrusion') else (0, 0, 1)) != (0, 0, 1):
@@ -131,7 +133,8 @@ def write_dxf(sketch):
         elif kind == 'circle': source = model.add_circle(points[0], entity['radius'], dxfattribs=attrs)
         elif kind == 'arc': source = model.add_arc(points[0], entity['radius'], entity['start_angle'], entity['end_angle'], dxfattribs=attrs)
         elif kind == 'polyline': source = model.add_lwpolyline(points, close=entity['closed'], dxfattribs=attrs)
-        put_metadata(doc, source, {'id': entity['id'], 'revision': entity.get('revision', 1)})
+        put_metadata(doc, source, {'id': entity['id'], 'revision': entity.get('revision', 1),
+                                  'construction': entity.get('construction', False)})
     write_dimensions(doc, sketch)
     output = io.StringIO()
     doc.write(output)
