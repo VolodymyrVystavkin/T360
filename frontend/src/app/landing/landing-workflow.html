@@ -1,0 +1,31 @@
+<div role="tablist" class="steps" aria-label="Engineering workflow">
+  @for (stage of stages; track stage.label; let index = $index) {
+    <button
+      type="button"
+      role="tab"
+      [id]="'workflow-tab-' + index"
+      aria-controls="workflow-panel"
+      [attr.aria-selected]="active() === index"
+      [tabindex]="active() === index ? 0 : -1"
+      (click)="active.set(index)"
+      (keydown)="moveFocus($event, index)"
+    >
+      {{ stage.label }}
+    </button>
+  }
+</div>
+<div
+  class="stage"
+  id="workflow-panel"
+  role="tabpanel"
+  tabindex="0"
+  [attr.aria-labelledby]="'workflow-tab-' + active()"
+>
+  @for (stage of [stages[active()]]; track stage.label) {
+    <div class="stage-copy">
+      <h3>{{ stage.title }}</h3>
+      <p>{{ stage.text }}</p>
+    </div>
+    <t360-engineering-figure [kind]="stage.figure" />
+  }
+</div>

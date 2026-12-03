@@ -2,6 +2,7 @@ import Konva from 'konva';
 import { cadTheme } from '../ui/canvas-theme';
 import { Annotation, Entity, Point } from './model';
 import { annotationText, angleGeometry, linearPoints } from './annotations';
+import type { Designation } from '../gdt/model';
 
 export function dimensionGroup(
   a: Annotation,
@@ -12,6 +13,7 @@ export function dimensionGroup(
   move: (delta: Point) => void,
   begin: () => void,
   theme = cadTheme(),
+  designation?: Designation,
 ): Konva.Group {
   const group = new Konva.Group({ draggable: true, annotationId: a.id });
   const color =
@@ -103,7 +105,7 @@ export function dimensionGroup(
   const [x, y] = screen(pos),
     fontSize = Math.max(11, Math.min(60, a.style.text_height * zoom));
   const text = new Konva.Text({
-    text: annotationText(a),
+    text: designation === 'reference' ? '(' + annotationText(a) + ')' : annotationText(a),
     fontSize,
     fontFamily: 'Consolas, monospace',
     fill: color,
@@ -119,7 +121,7 @@ export function dimensionGroup(
       height: text.height(),
       fill: theme.background,
       opacity: 0.95,
-      stroke: selected ? color : undefined,
+      stroke: selected || designation === 'basic' ? color : undefined,
       annotationId: a.id,
     }),
   );

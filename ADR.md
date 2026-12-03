@@ -1,5 +1,17 @@
 # Architecture Decision Records
 
+## ADR-010 — Modeling and engineering workspaces
+
+**Date:** 2026-12-02
+
+**Status:** Implemented for the documented workspace subsets.
+
+Keep schema-1 XY sketches and make constraints, GD&T records, feature roles and DXF import reports additive. Use stable IDs for vertices, geometry, annotations and derived features. Keep constraints in the existing sketch snapshots so geometry, driving values and dependent annotations commit together. Use bounded SciPy solves on connected geometry with NumPy rank diagnostics. Compute geometry measurements and coordinate-based variation on the server and return model-space witnesses for the sketch renderer.
+
+Use build123d/Open CASCADE as the single solid kernel. Replay typed feature recipes in an isolated worker. Keep exact B-reps and STEP independent of the Three.js display mesh. The Python 3.13 wheel links to GL and X11 libraries, which the backend image now installs and tests at build time.
+
+Study OpenCADStudio for architecture and workflow concepts and implement T360’s changes independently. [Source mapping and licensing ledger](docs/reference/opencadstudio-analysis.md), [workspaces and acceptance fixtures](docs/cad-workspaces.md)
+
 ## ADR-009 — Automatically remove orphan annotations
 
 **Date:** 2026-11-16

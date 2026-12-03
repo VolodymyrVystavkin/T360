@@ -1,0 +1,205 @@
+<main class="account-shell">
+  <header class="account-heading">
+    <div>
+      <h1>Account settings</h1>
+      <p>Manage your sign-in methods and active sessions.</p>
+    </div>
+    <a class="ui-button" routerLink="/profile">Your profile</a>
+  </header>
+  @if (error()) {
+    <p role="alert" class="account-error">{{ error() }}</p>
+  }
+  <p class="account-status" role="status">{{ pending() ? 'Working…' : notice() }}</p>
+  @if (session.account(); as account) {
+    <div class="account-grid" [attr.aria-busy]="!!pending()">
+      <section class="account-card" aria-labelledby="password-heading">
+        <h2 id="password-heading">
+          {{ account.has_password ? 'Change password' : 'Set a password' }}
+        </h2>
+        <form #passwordForm="ngForm" class="account-form" (ngSubmit)="passwordChange(passwordForm)">
+          @if (account.has_password) {
+            <label for="current-password"
+              >Current password
+              <input
+                id="current-password"
+                name="current_password"
+                type="password"
+                autocomplete="current-password"
+                required
+                maxlength="256"
+                [(ngModel)]="currentPassword"
+              />
+            </label>
+          } @else {
+            <p>Sign in with your provider before setting a password.</p>
+          }
+          <label for="new-password">New password</label>
+          <div class="password-field">
+            <input
+              id="new-password"
+              name="password"
+              [type]="reveal() ? 'text' : 'password'"
+              autocomplete="new-password"
+              required
+              minlength="15"
+              maxlength="256"
+              [(ngModel)]="password"
+              aria-describedby="password-minimum"
+            />
+            <button
+              type="button"
+              aria-controls="new-password"
+              [attr.aria-pressed]="reveal()"
+              (click)="reveal.set(!reveal())"
+            >
+              {{ reveal() ? 'Hide' : 'Show' }} password
+            </button>
+          </div>
+          <small id="password-minimum">Use at least 15 characters.</small>
+          <label for="new-confirmation"
+            >Confirm new password
+            <input
+              id="new-confirmation"
+              name="confirm_password"
+              type="password"
+              autocomplete="new-password"
+              required
+              minlength="15"
+              maxlength="256"
+              [(ngModel)]="confirmation"
+            />
+          </label>
+          <button
+            class="ui-button primary"
+            type="submit"
+            [disabled]="passwordForm.invalid || !!pending()"
+          >
+            Save password
+          </button>
+        </form>
+      </section>
+      <section class="account-card" aria-labelledby="devices-heading">
+        <h2 id="devices-heading">Active sessions</h2>
+        @if (devices(); as active) {
+          <ul class="account-rows">
+            @for (device of active; track device.id) {
+              <li>
+                <span
+                  ><strong>{{ device.current ? 'This browser' : 'Browser session' }}</strong>
+                  <small>Last active {{ device.last_activity_at | date: 'medium' }}</small>
+                  <small
+                    >{{ device.remembered ? 'Remembered · ' : '' }}Expires
+                    {{ device.expires_at | date: 'medium' }}</small
+                  >
+                  @if (device.client_label) {
+                    <small class="session-client" [title]="device.client_label">{{
+                      device.client_label
+                    }}</small>
+                  }
+                </span>
+                <button
+                  class="ui-button"
+                  type="button"
+                  [disabled]="!!pending()"
+                  (click)="revoke(device)"
+                >
+                  {{ device.current ? 'Sign out' : 'Revoke' }}
+                </button>
+              </li>
+            } @empty {
+              <li>No active sessions found.</li>
+            }
+          </ul>
+        } @else if (!error()) {
+          <p role="status">Loading sessions…</p>
+        }
+        <button class="ui-button" type="button" [disabled]="!!pending()" (click)="signOut(true)">
+          Sign out of all devices
+        </button>
+      </section>
+      @if (session.config()?.providers?.length || account.providers.length) {
+        <section class="account-card" aria-labelledby="providers-heading">
+          <h2 id="providers-heading">Sign-in providers</h2>
+          <ul class="account-rows">
+            @for (provider of account.providers; track provider) {
+              <li>
+                <strong>{{ providerName[provider] }}</strong
+                ><small>Linked</small>
+              </li>
+            }
+            @for (provider of session.config()?.providers; track provider) {
+              @if (!account.providers.includes(provider)) {
+                <li>
+                  <strong>{{ providerName[provider] }}</strong
+                  ><button
+                    class="ui-button"
+                    type="button"
+                    [disabled]="!!pending()"
+                    (click)="link(provider)"
+                  >
+                    Link {{ providerName[provider] }}
+                  </button>
+                </li>
+              }
+            }
+          </ul>
+          <small>Linking requires a recent sign-in.</small>
+        </section>
+      }
+      <section class="account-card" aria-labelledby="delete-heading">
+        <h2 id="delete-heading">Delete account</h2>
+        <p>Permanently remove your account, projects, drawings and studies.</p>
+        @if (!showDeletion()) {
+          <button class="ui-button danger" type="button" (click)="showDeletion.set(true)">
+            Delete account…
+          </button>
+        } @else {
+          <form #deletion="ngForm" class="account-form" (ngSubmit)="deleteAccount(deletion)">
+            <label for="delete-confirmation"
+              >Type DELETE to confirm
+              <input
+                id="delete-confirmation"
+                name="confirmation"
+                required
+                autocomplete="off"
+                [(ngModel)]="deleteConfirmation"
+              />
+            </label>
+            @if (account.has_password) {
+              <label for="delete-password"
+                >Current password
+                <input
+                  id="delete-password"
+                  name="current_password"
+                  type="password"
+                  autocomplete="current-password"
+                  required
+                  maxlength="256"
+                  [(ngModel)]="deletePassword"
+                />
+              </label>
+            } @else {
+              <p>Sign in again with your linked provider before deletion.</p>
+            }
+            <div class="account-actions">
+              <button
+                class="ui-button danger"
+                type="submit"
+                [disabled]="deletion.invalid || deleteConfirmation !== 'DELETE' || !!pending()"
+              >
+                Permanently delete
+              </button>
+              <button
+                class="ui-button"
+                type="button"
+                (click)="showDeletion.set(false); deletePassword = ''; deleteConfirmation = ''"
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        }
+      </section>
+    </div>
+  }
+</main>

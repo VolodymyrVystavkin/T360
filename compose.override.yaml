@@ -1,0 +1,16 @@
+services:
+  backend:
+    environment:
+      T360_AUTH_ENV: ${T360_AUTH_ENV:-development}
+      T360_PUBLIC_ORIGIN: ${T360_PUBLIC_ORIGIN:-http://localhost:8080}
+      T360_SMTP_HOST: ${T360_SMTP_HOST:-mailpit}
+      T360_SMTP_PORT: ${T360_SMTP_PORT:-1025}
+      T360_SMTP_SECURITY: ${T360_SMTP_SECURITY:-plain}
+      T360_DEVELOPMENT_MAIL_INBOX: ${T360_DEVELOPMENT_MAIL_INBOX-http://localhost:8025}
+    depends_on:
+      mailpit:
+        condition: service_started
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    ports:
+      - "127.0.0.1:8025:8025"

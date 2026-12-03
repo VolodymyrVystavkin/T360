@@ -31,12 +31,15 @@ describe('Workspace display preferences and navigation', () => {
     const destinations: string[] = [];
     fixture.componentInstance.navigate.subscribe((value) => destinations.push(value));
     const buttons = [...fixture.nativeElement.querySelectorAll('button')] as HTMLButtonElement[];
-    const future = buttons.find((b) => b.textContent?.includes('3D Workspace'))!;
+    const future = buttons.find((b) => b.textContent?.includes('AI Assistant'))!;
     expect(future.disabled).toBe(true);
     future.click();
     expect(destinations).toEqual([]);
     buttons.find((b) => b.textContent?.trim() === 'Dashboard')!.click();
-    expect(destinations).toEqual(['dashboard']);
+    buttons.find((b) => b.textContent?.trim() === '3D Model')!.click();
+    buttons.find((b) => b.textContent?.trim() === 'Dimensions & GD&T')!.click();
+    buttons.find((b) => b.textContent?.trim() === 'Reports')!.click();
+    expect(destinations).toEqual(['dashboard', '3d', 'dimensions', 'reports']);
   });
   it('settings controls update display preferences without engineering inputs', async () => {
     const fixture = TestBed.createComponent(WorkspaceSettings);

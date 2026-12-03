@@ -1,0 +1,57 @@
+:host {
+  display: block;
+  margin-block: 0.8rem;
+}
+
+details {
+  border-block: 1px solid var(--border);
+  padding-block: 0.65rem;
+}
+
+summary {
+  cursor: pointer;
+  font-weight: 650;
+  margin-bottom: 0.5rem;
+}
+
+label,
+small,
+.feature,
+.measurement button {
+  display: block;
+}
+
+label {
+  margin-block: 0.5rem;
+}
+
+select,
+input {
+  width: 100%;
+  margin-top: 0.2rem;
+}
+
+ul {
+  padding: 0;
+  list-style: none;
+  max-height: 17rem;
+  overflow: auto;
+}
+
+li,
+.measurement {
+  margin-block: 0.5rem;
+}
+
+.feature {
+  text-align: left;
+  width: 100%;
+}
+
+.measurement {
+  overflow-wrap: anywhere;
+}
+
+.notice {
+  color: var(--warning-text, #92400e);
+}

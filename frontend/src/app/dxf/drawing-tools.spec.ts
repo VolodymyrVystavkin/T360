@@ -1,8 +1,17 @@
-import { arcMethods, createArc, arcPreview, parseCoordinate, validVertices } from './drawing-tools';
-import { Point } from './model';
+import {
+  arcMethods,
+  createArc,
+  arcPreview,
+  parseCoordinate,
+  validVertices,
+  polygonPoints,
+  rectanglePoints,
+  continueArc,
+} from './drawing-tools';
+import { Point, newEntity } from './model';
 
 describe('arc construction geometry', () => {
-  it('constructs the same quarter-circle independently through all seven methods', () => {
+  it('constructs the same quarter-circle through every available arc method', () => {
     const input: Point[][] = [
       [
         [10, 0],
@@ -35,8 +44,21 @@ describe('arc construction geometry', () => {
         [10, 0],
         [0, 10],
       ],
+      [
+        [0, 0],
+        [10, 0],
+        [0, 10],
+      ],
+      [
+        [0, 0],
+        [10, 0],
+      ],
+      [
+        [0, 0],
+        [10, 0],
+      ],
     ];
-    const values = [90, 90, 90, Math.sqrt(200), 90, 90, 10];
+    const values = [90, 90, 90, Math.sqrt(200), 90, 90, 10, 90, 90, Math.sqrt(200)];
     arcMethods.forEach((method, index) => {
       const arc = createArc(method, input[index], values[index]);
       expect(arc.points[0][0], method).toBeCloseTo(0, 10);
@@ -45,6 +67,35 @@ describe('arc construction geometry', () => {
       expect(Math.min(arc.start_angle, 360 - arc.start_angle), method).toBeCloseTo(0, 10);
       expect(arc.end_angle, method).toBeCloseTo(90, 10);
     });
+  });
+  it('constructs a symmetric rectangle and equal-length polygon sides', () => {
+    expect(rectanglePoints([10, 20], [14, 26], true)).toEqual([
+      [6, 14],
+      [14, 14],
+      [14, 26],
+      [6, 26],
+    ]);
+    const points = polygonPoints([3, 4], [13, 4], 6);
+    points.forEach(([x, y], i) => {
+      const next = points[(i + 1) % points.length];
+      expect(Math.hypot(next[0] - x, next[1] - y)).toBeCloseTo(10);
+    });
+  });
+  it('constructs a tangent continuation and converts explicitly suffixed coordinates', () => {
+    const result = continueArc(
+      newEntity('line', [
+        [-10, 0],
+        [0, 0],
+      ]),
+      [10, 10],
+    );
+    expect(result.radius).toBeCloseTo(10);
+    expect(result.points[0][1]).toBeCloseTo(10);
+    expect(result.start_angle).toBeCloseTo(270);
+    expect(result.end_angle).toBeCloseTo(0);
+    expect(parseCoordinate('1 in, 2 cm', undefined, 'mm')).toEqual([25.4, 20]);
+    expect(parseCoordinate('@5 mm<90°', [2, 2], 'mm')).toEqual([expect.closeTo(2), 7]);
+    expect(() => parseCoordinate('1 ft, 3')).toThrow('Assign drawing units');
   });
   it('includes the middle point on major and clockwise three-point arcs', () => {
     const major = createArc('3-Point', [

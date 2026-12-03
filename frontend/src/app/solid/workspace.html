@@ -1,0 +1,246 @@
+<main class="solid-workspace">
+  <header>
+    <div>
+      <h1>3D Model</h1>
+      <small>{{ cadLabel }}</small>
+    </div>
+    <div class="actions">
+      <button type="button" (click)="openSketch.emit()">Open Sketch</button>
+      @if (project.active()) {
+        <button type="button" [disabled]="busy() || project.saving()" (click)="saveProject()">Save project</button>
+      }
+      <label class="file-button"
+        >Import STEP<input
+          type="file"
+          accept=".step,.stp"
+          [disabled]="busy()"
+          (change)="importStep($event)"
+      /></label>
+      <button type="button" [disabled]="busy() || !model()?.drawing_id" (click)="exportStep()">
+        Export STEP
+      </button>
+    </div>
+  </header>
+  @if (error()) {
+    <p class="error" role="alert">{{ error() }}</p>
+  }
+  @if (message()) {
+    <p class="status" role="status">{{ message() }}</p>
+  }
+  <div class="work-area" [attr.aria-busy]="busy()">
+    <aside class="panel" aria-label="Solid feature tree">
+      <h2>Model tree</h2>
+      @for (feature of features(); track feature.id) {
+        <button
+          type="button"
+          class="feature"
+          [class.active]="feature.id === body()?.id"
+          [disabled]="busy()"
+          (click)="build(features(), feature.id)"
+          [title]="feature.id"
+        >
+          {{ label(feature) }}
+        </button>
+      } @empty {
+        <p>Choose a closed sketch profile to create a solid.</p>
+      }
+      @if (features().length) {
+        <button type="button" (click)="removeLast()" [disabled]="busy()">
+          Remove last feature
+        </button>
+      }
+      @if (model() && !model()?.drawing_id) {
+        <p class="status">Imported STEP solid</p>
+      }
+      @if (sketch()?.units) {
+        <form (ngSubmit)="add()" aria-label="Add solid feature">
+          <fieldset [disabled]="busy()">
+            <legend>Add feature</legend>
+            <label
+              >Operation<select
+                [ngModel]="operation"
+                (ngModelChange)="chooseOperation($event)"
+                name="operation"
+              >
+                @for (option of operationOptions; track option) {
+                  <option [ngValue]="option">{{ names[option] }}</option>
+                }
+              </select></label
+            >
+            @if (fromProfile) {
+              <label
+                >Closed profile<select [(ngModel)]="profileId" name="profile">
+                  @for (profile of profiles(); track profile.id) {
+                    <option [value]="profile.id">
+                      {{ profile.layer }} · {{ profile.id.slice(0, 14) }}
+                    </option>
+                  } @empty {
+                    <option value="">No eligible profile</option>
+                  }
+                </select></label
+              >
+              @if (operation === 'extrude') {
+                <label
+                  >Depth ({{ sketch()?.units }})<input
+                    type="number"
+                    step="any"
+                    [(ngModel)]="depth"
+                    name="depth"
+                    required
+                /></label>
+              } @else {
+                <div class="coordinates">
+                  <label
+                    >Axis start X<input
+                      type="number"
+                      step="any"
+                      [(ngModel)]="axisStart[0]"
+                      name="startX"
+                  /></label>
+                  <label
+                    >Axis start Y<input
+                      type="number"
+                      step="any"
+                      [(ngModel)]="axisStart[1]"
+                      name="startY"
+                  /></label>
+                  <label
+                    >Axis end X<input type="number" step="any" [(ngModel)]="axisEnd[0]" name="endX"
+                  /></label>
+                  <label
+                    >Axis end Y<input type="number" step="any" [(ngModel)]="axisEnd[1]" name="endY"
+                  /></label>
+                </div>
+                <label
+                  >Sweep (°)<input
+                    type="number"
+                    step="any"
+                    min="0"
+                    max="360"
+                    [(ngModel)]="angle"
+                    name="angle"
+                /></label>
+              }
+            } @else {
+              <label
+                >Base feature<select [(ngModel)]="baseId" name="base">
+                  @for (feature of features(); track feature.id) {
+                    <option [value]="feature.id">{{ label(feature) }}</option>
+                  }
+                </select></label
+              >
+              @if (boolean) {
+                <label
+                  >Tool feature<select [(ngModel)]="toolId" name="tool">
+                    @for (feature of features(); track feature.id) {
+                      <option [value]="feature.id">{{ label(feature) }}</option>
+                    }
+                  </select></label
+                >
+              }
+              @if (operation === 'hole') {
+                <label
+                  >Cutting circle<select [(ngModel)]="circleId" name="circle">
+                    @for (circle of circles(); track circle.id) {
+                      <option [value]="circle.id">
+                        {{ circle.layer }} · {{ circle.id.slice(0, 10) }}
+                      </option>
+                    }
+                  </select></label
+                >
+              }
+              @if (finishing) {
+                <p>
+                  {{ edgeId ? 'Edge selected' : 'Select an edge on the displayed base solid.' }}
+                </p>
+                <label
+                  >{{ operation === 'fillet' ? 'Radius' : 'Size' }} ({{ sketch()?.units }})
+                  <input type="number" step="any" [(ngModel)]="size" name="edgeSize" required />
+                </label>
+              }
+            }
+            <button
+              type="submit"
+              [disabled]="
+                (fromProfile && !profileId) ||
+                features().length >= 30 ||
+                (operation === 'hole' && !circleId) ||
+                (finishing && !edgeId)
+              "
+            >
+              {{ busy() ? 'Processing…' : 'Build feature' }}
+            </button>
+          </fieldset>
+        </form>
+      }
+    </aside>
+    <section class="view">
+      <div class="view-toolbar">
+        @for (view of ['iso', 'top', 'front', 'right']; track view) {
+          <button type="button" (click)="viewport.view($any(view))" [disabled]="!model()">
+            {{ view === 'iso' ? 'Isometric' : view }}
+          </button>
+        }
+        <label
+          >Projection<select
+            [ngModel]="orthographic"
+            (ngModelChange)="orthographic = $event; viewport.projection($event)"
+          >
+            <option [ngValue]="false">Perspective</option>
+            <option [ngValue]="true">Orthographic</option>
+          </select></label
+        >
+        <label
+          >Select<select [ngModel]="mode" (ngModelChange)="selectMode($event)">
+            <option value="solid">Solid</option>
+            <option value="face">Face</option>
+            <option value="edge">Edge</option>
+          </select></label
+        >
+      </div>
+      <solid-viewport
+        #viewport
+        [model]="model()"
+        [mode]="mode"
+        [selection]="selection()"
+        (selected)="pick($event)"
+      />
+      <p class="view-status">
+        {{ busy() ? 'Running CAD kernel…' : 'Drag to orbit · Right drag to pan · Scroll to zoom' }}
+      </p>
+    </section>
+    <aside class="panel" aria-label="Kernel measurements">
+      <h2>Properties</h2>
+      @if (body(); as solid) {
+        <dl>
+          <dt>Solids</dt>
+          <dd>{{ solid.volumes }}</dd>
+          <dt>Volume</dt>
+          <dd>{{ solid.volume | number: '1.0-5' }} mm³</dd>
+          <dt>Surface area</dt>
+          <dd>{{ solid.surface_area | number: '1.0-5' }} mm²</dd>
+          <dt>Extents</dt>
+          <dd>
+            {{ solid.maximum[0] - solid.minimum[0] | number: '1.0-4' }} ×
+            {{ solid.maximum[1] - solid.minimum[1] | number: '1.0-4' }} ×
+            {{ solid.maximum[2] - solid.minimum[2] | number: '1.0-4' }} mm
+          </dd>
+          @if (selectedFace(); as face) {
+            <dt>Selected face area</dt>
+            <dd>{{ face.area | number: '1.0-5' }} mm²</dd>
+          }
+          @if (selectedEdge(); as edge) {
+            <dt>Selected edge length</dt>
+            <dd>{{ edge.length | number: '1.0-5' }} mm</dd>
+          }
+        </dl>
+        <p>{{ model()?.kernel }}</p>
+        @if (solid.entity_ids.length) {
+          <small title="Source sketch IDs">Sources {{ solid.entity_ids.join(', ') }}</small>
+        }
+      } @else {
+        <p>Build or import a solid to inspect its kernel measurements.</p>
+      }
+    </aside>
+  </div>
+</main>

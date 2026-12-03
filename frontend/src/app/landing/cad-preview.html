@@ -1,0 +1,80 @@
+<figure class="cad-frame" aria-labelledby="bearing-name">
+  <div class="cad-toolbar">
+    <p class="model-name" id="bearing-name">
+      <svg viewBox="0 0 20 20" width="17" height="17" fill="none" aria-hidden="true">
+        <path
+          d="m10 2 7 4v8l-7 4-7-4V6l7-4Zm0 8 7-4m-7 4L3 6m7 4v8"
+          stroke="currentColor"
+          stroke-width="1.35"
+          stroke-linejoin="round"
+        />
+      </svg>
+      Bearing support
+    </p>
+    <button
+      #toggle
+      type="button"
+      [attr.aria-disabled]="loading() || unavailable() ? 'true' : null"
+      (click)="toggleOrbit()"
+    >
+      @if (!active()) {
+        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
+          <path
+            d="M15.7 7.2A6.3 6.3 0 0 0 4.3 7M4.2 12.8A6.3 6.3 0 0 0 15.7 13M16 3.7v3.8h-3.8M4 16.3v-3.8h3.8"
+            stroke="currentColor"
+            stroke-width="1.4"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+      }
+      {{ active() ? 'Static view' : 'Orbit model' }}
+    </button>
+  </div>
+  <div class="cad-stage">
+    <canvas
+      #canvas
+      [class.visible]="active()"
+      [attr.tabindex]="active() ? 0 : -1"
+      [attr.aria-hidden]="active() ? null : 'true'"
+      aria-label="Bearing support preview. Use arrow keys to rotate."
+    ></canvas>
+    @if (!active()) {
+      <img
+        src="landing/hero-bearing.webp"
+        width="1600"
+        height="760"
+        fetchpriority="high"
+        alt="Isometric view of an original CNC-machined bearing support with a stepped bore, six fasteners, and four slotted mounting holes."
+      />
+      <svg class="axes" viewBox="0 0 39 39" fill="none" width="38" height="38" aria-hidden="true">
+        <path
+          d="M17 21V5M17 21 4 28M17 21l16 8"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+        />
+        <path d="M17 21V5" stroke="#69a6ff" stroke-width="1.2" stroke-linecap="round" />
+        <circle cx="17" cy="21" r="2" fill="currentColor" />
+      </svg>
+    }
+  </div>
+  <figcaption class="cad-status">
+    <span role="status">
+      @if (loading()) {
+        Loading 3D preview…
+      } @else if (unavailable()) {
+        Static preview displayed. Interactive 3D is unavailable.
+      } @else if (active()) {
+        Drag or use arrow keys to orbit.
+      } @else {
+        Original T360 model
+      }
+    </span>
+    @if (active()) {
+      <button type="button" (click)="reset()">Reset view</button>
+    } @else {
+      <span>Isometric · mm</span>
+    }
+  </figcaption>
+</figure>

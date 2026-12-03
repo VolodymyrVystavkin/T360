@@ -24,6 +24,11 @@ html {
     )
   );
 }
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion='reduced']):has(t360-landing) {
+    scroll-behavior: smooth;
+  }
+}
 * {
   box-sizing: border-box;
 }

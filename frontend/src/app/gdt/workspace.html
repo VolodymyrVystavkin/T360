@@ -1,0 +1,191 @@
+<main>
+  <header>
+    <h1>Dimensions &amp; GD&amp;T</h1>
+    <button type="button" (click)="openSketch.emit()">Open Sketch</button>
+  </header>
+  @if (!sketch()?.entities?.length) {
+    <p>Create or import a sketch to link engineering annotations to geometry.</p>
+  } @else {
+    <div class="layout">
+      <section>
+        <h2>{{ cad.drawing()?.name }}</h2>
+        <h3>Associative dimensions</h3>
+        <ul>
+          @for (dimension of sketch()?.annotations; track dimension.id) {
+            <li>{{ dimension.type }} · {{ annotationText(dimension) }}</li>
+          } @empty {
+            <li>Add dimensions in Sketch to designate them here.</li>
+          }
+        </ul>
+        <h3>Engineering annotations</h3>
+        <ul>
+          @for (record of records(); track record.id) {
+            <li class="record">
+              <strong>{{ describe(record) }}</strong>
+              @if (record.kind === 'feature_control' && record.datum_frame_id) {
+                <small>Datum frame {{ record.datum_frame_id }}</small>
+              }
+              <div class="actions">
+                <button type="button" (click)="showSource(record)">Show source</button>
+                @if (canEdit()) {
+                  <button type="button" [disabled]="busy()" (click)="edit(record)">Edit</button>
+                  <button type="button" [disabled]="busy()" (click)="remove(record.id)">
+                    Remove
+                  </button>
+                }
+              </div>
+            </li>
+          } @empty {
+            <li>No engineering annotations yet.</li>
+          }
+        </ul>
+        <button type="button" (click)="validate()" [disabled]="busy()">
+          Validate annotation structure
+        </button>
+        @if (report(); as review) {
+          <p role="status">{{ review.checks.join(' · ') }}</p>
+          <h3>Checks not implemented</h3>
+          <ul>
+            @for (check of review.unsupported_checks; track check) {
+              <li>{{ check }}</li>
+            }
+          </ul>
+          <button type="button" (click)="export()">Export annotation report</button>
+        }
+      </section>
+      <section>
+        <h2>{{ editing() ? 'Edit annotation' : 'Add annotation' }}</h2>
+        @if (!canEdit()) {
+          <p>Choose Edit Sketch to change annotation records.</p>
+        }
+        <form (ngSubmit)="save()" #recordForm="ngForm">
+          <fieldset [disabled]="busy() || !canEdit()">
+            <label
+              >Record type
+              <select [ngModel]="kind" (ngModelChange)="chooseKind($event)" name="kind">
+                <option value="datum">Datum feature</option>
+                <option value="datum_frame">Datum reference frame</option>
+                <option value="feature_control">Feature control frame</option>
+                <option value="dimension_designation">Dimension designation</option>
+              </select>
+            </label>
+            @if (kind === 'datum' || kind === 'feature_control') {
+              <label
+                >Geometry entity
+                <select [(ngModel)]="entity" name="source" required>
+                  <option value="">Choose geometry</option>
+                  @for (source of entities(); track source.id) {
+                    <option [value]="source.id">
+                      {{ source.type }} · {{ source.layer }} · {{ source.id.slice(0, 12) }}
+                    </option>
+                  }
+                </select>
+              </label>
+            }
+            @if (kind === 'datum') {
+              <label
+                >Datum label
+                <input [(ngModel)]="datumLabel" name="datumLabel" maxlength="2" required
+              /></label>
+            } @else if (kind === 'datum_frame') {
+              <label
+                >Frame name <input [(ngModel)]="frameName" name="frameName" maxlength="80" required
+              /></label>
+              @for (level of ['Primary', 'Secondary', 'Tertiary']; track level) {
+                <label
+                  >{{ level }} datum
+                  <select [(ngModel)]="precedence[$index]" [name]="level" [required]="$index === 0">
+                    <option value="">Choose datum</option>
+                    @for (datum of datums(); track datum.id) {
+                      <option [value]="datum.id">{{ datum.label }}</option>
+                    }
+                  </select>
+                </label>
+              }
+            } @else if (kind === 'feature_control') {
+              <label
+                >Characteristic
+                <select [(ngModel)]="characteristic" name="characteristic">
+                  @for (option of kinds; track option) {
+                    <option [ngValue]="option">{{ types[option][0] }}</option>
+                  }
+                </select>
+              </label>
+              <label
+                >Tolerance ({{ sketch()?.units || 'drawing units' }})
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  [(ngModel)]="tolerance"
+                  name="tolerance"
+                  required
+                />
+              </label>
+              @if (canUseDiameter) {
+                <label
+                  >Tolerance zone
+                  <select [(ngModel)]="zone" name="zone">
+                    <option value="linear">Linear</option>
+                    <option value="diametrical">Diametrical</option>
+                  </select></label
+                >
+              }
+              @if (canUseModifier) {
+                <label
+                  >Material modifier
+                  <select [(ngModel)]="modifier" name="modifier">
+                    <option value="">Unspecified</option>
+                    <option value="MMC">MMC</option>
+                    <option value="LMC">LMC</option>
+                  </select></label
+                >
+              }
+              @if (!formControl) {
+                <label
+                  >Datum reference frame
+                  <select [(ngModel)]="frameId" name="frameId">
+                    <option value="">Unspecified</option>
+                    @for (frame of frames(); track frame.id) {
+                      <option [value]="frame.id">{{ frame.name }}</option>
+                    }
+                  </select></label
+                >
+              }
+            } @else {
+              <label
+                >Associative dimension
+                <select [(ngModel)]="annotationId" name="annotationId" required>
+                  <option value="">Choose dimension</option>
+                  @for (dimension of sketch()?.annotations; track dimension.id) {
+                    <option [value]="dimension.id">
+                      {{ dimension.type }} · {{ annotationText(dimension) }}
+                    </option>
+                  }
+                </select></label
+              >
+              <label
+                >Designation
+                <select [(ngModel)]="designation" name="designation">
+                  <option value="basic">Basic</option>
+                  <option value="reference">Reference</option>
+                </select></label
+              >
+            }
+            <div class="actions">
+              <button type="submit" [disabled]="recordForm.invalid || busy()">
+                {{ editing() ? 'Save changes' : 'Add record' }}
+              </button>
+              @if (editing()) {
+                <button type="button" (click)="editing.set('')">Cancel edit</button>
+              }
+            </div>
+          </fieldset>
+        </form>
+        @if (error()) {
+          <p class="error" role="alert">{{ error() }}</p>
+        }
+      </section>
+    </div>
+  }
+</main>

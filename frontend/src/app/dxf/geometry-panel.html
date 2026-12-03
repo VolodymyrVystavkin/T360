@@ -1,0 +1,152 @@
+<details>
+  <summary>Features &amp; measurements</summary>
+  <button type="button" (click)="inspect()" [disabled]="busy() || !sketch().entities.length">
+    Recognize features
+  </button>
+  @if (report(); as currentReport) {
+    <ul aria-label="Recognized sketch features">
+      @for (feature of features().slice(0, limit()); track feature.id) {
+        <li>
+          <button
+            class="feature"
+            type="button"
+            [title]="feature.id"
+            (click)="sourceSelected.emit(feature.entity_ids)"
+          >
+            {{ featureName(feature) }}
+            @if (feature.center; as center) {
+              <small
+                >Ø{{ feature.diameter | number: '1.0-4' }} · ({{ center[0] | number: '1.0-4' }},
+                {{ center[1] | number: '1.0-4' }})</small
+              >
+            }
+          </button>
+          @if (feature.note) {
+            <small>{{ feature.note }}</small>
+          }
+        </li>
+      } @empty {
+        <li>No closed profiles or circles found.</li>
+      }
+    </ul>
+    @if (features().length > limit()) {
+      <button type="button" (click)="limit.update(increaseLimit)">Show more features</button>
+    }
+    @for (warning of currentReport.warnings; track warning) {
+      <p class="notice">{{ warning }}</p>
+    }
+  }
+  @if (roles().length) {
+    <label
+      >Engineering role
+      <select
+        [ngModel]="selection()[0].feature_role ?? null"
+        [disabled]="!editable()"
+        (ngModelChange)="roleChanged.emit({ id: selection()[0].id, role: $event })"
+      >
+        <option [ngValue]="null">Automatic classification</option>
+        @for (role of roles(); track role) {
+          <option [ngValue]="role">
+            {{
+              role === 'hole'
+                ? 'Confirmed hole'
+                : role === 'reference'
+                  ? 'Reference geometry'
+                  : 'Boundary'
+            }}
+          </option>
+        }
+      </select>
+    </label>
+  }
+  @if (kind()) {
+    <label
+      >Measurement
+      <select [ngModel]="kind()" (ngModelChange)="preferredKind.set($event)">
+        @for (option of options(); track option) {
+          <option [ngValue]="option">{{ labels[option] }}</option>
+        }
+      </select>
+    </label>
+    @if (kind() === 'boundary_clearance') {
+      <label
+        >Boundary
+        <select [ngModel]="profile()?.id ?? ''" (ngModelChange)="boundaryId.set($event); side = ''">
+          <option value="" disabled>Select boundary</option>
+          @for (item of profiles(); track item.id) {
+            @if (!item.entity_ids.includes(selection()[0].id)) {
+              <option [value]="item.id">{{ item.layer }} · {{ item.id }}</option>
+            }
+          }
+        </select>
+      </label>
+      @if (profile()?.axis_aligned) {
+        <label
+          >Side
+          <select [(ngModel)]="side">
+            <option value="">Minimum clearance</option>
+            @for (option of sides; track option) {
+              <option [value]="option">{{ option }}</option>
+            }
+          </select>
+        </label>
+      }
+    }
+    @if (showVertices) {
+      <label
+        >First point
+        <select [(ngModel)]="firstVertex">
+          @for (label of vertexLabels(selection()[0]); track $index) {
+            <option [ngValue]="$index">{{ label }}</option>
+          }
+        </select></label
+      >
+      <label
+        >Second point
+        <select [(ngModel)]="secondVertex">
+          @for (label of vertexLabels(secondEntity()); track $index) {
+            <option [ngValue]="$index">{{ label }}</option>
+          }
+        </select></label
+      >
+    }
+    @if (kind() === 'position_offset') {
+      <small>The second selected center is the datum origin. Offsets follow sketch X and Y.</small>
+      <label>Expected X offset <input type="number" step="any" [(ngModel)]="offsetX" /></label>
+      <label>Expected Y offset <input type="number" step="any" [(ngModel)]="offsetY" /></label>
+    }
+    <button
+      type="button"
+      (click)="run()"
+      [disabled]="busy() || (kind() === 'boundary_clearance' && !profile())"
+    >
+      Measure selection
+    </button>
+  } @else {
+    <p>Select geometry to measure. Shift-click to select two entities.</p>
+  }
+  @if (error()) {
+    <p role="alert" class="notice">{{ error() }}</p>
+  }
+  @if (measurement(); as result) {
+    <div class="measurement" aria-live="polite">
+      <button class="feature" type="button" (click)="sourceSelected.emit(result.entity_ids)">
+        <strong>{{ result.value | number: '1.0-6' }} {{ result.units }}</strong>
+        <small
+          >{{ labels[result.recipe.kind]
+          }}{{ result.recipe.side ? ' · ' + result.recipe.side : '' }}</small
+        >
+      </button>
+      @if (result.containment === 'violated') {
+        <p class="notice">The circle extends beyond the profile.</p>
+      } @else if (result.containment === 'touching') {
+        <p class="notice">The circle touches the profile.</p>
+      }
+      <small>{{ result.algorithm }}</small>
+      @if (canStudy(result)) {
+        <button type="button" (click)="study.emit()">Study 2D variation</button>
+      }
+      <button type="button" (click)="clear.emit()">Clear measurement</button>
+    </div>
+  }
+</details>

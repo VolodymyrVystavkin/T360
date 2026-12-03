@@ -14,14 +14,18 @@
         <div class="dropdown">
           <button type="button" (click)="goWorkspace('dxf')">Open DXF editor</button>
           <button type="button" (click)="chooseTab('cad')">Open imported CAD analysis</button>
+          <button type="button" (click)="goWorkspace('projects')">Your projects</button>
         </div>
       </details>
       <details name="workbench-menu">
         <summary>Workspace</summary>
         <div class="dropdown">
           <button type="button" (click)="goWorkspace('dxf')">2D DXF editor</button>
+          <button type="button" (click)="goWorkspace('3d')">3D Model</button>
+          <button type="button" (click)="goWorkspace('dimensions')">Dimensions &amp; GD&amp;T</button>
           <button type="button" (click)="chooseTab('cad')">Imported CAD Features</button>
           <button type="button" (click)="chooseTab('manual')">Manual stack</button>
+          <button type="button" (click)="goWorkspace('reports')">Reports</button>
         </div>
       </details>
       <button
@@ -40,6 +44,19 @@
     <button type="button" class="ui-button primary open-editor" (click)="goWorkspace('dxf')">
       <ui-icon name="cad" />Open editor
     </button>
+    @if (account(); as user) {
+      <details class="account-menu" name="workbench-menu">
+        <summary class="ui-button" [attr.aria-label]="'Account for ' + user.first_name"><ui-icon name="account" /> <span>{{ user.first_name }}</span></summary>
+        <div class="dropdown">
+          <button type="button" (click)="goWorkspace('projects')">Your projects</button>
+          <button type="button" (click)="goWorkspace('profile')">Your profile</button>
+          <button type="button" (click)="goWorkspace('settings/account')">Account settings</button>
+          <button type="button" [disabled]="signingOut()" (click)="closeMenus(); signOut.emit()">{{ signingOut() ? 'Signing out…' : 'Sign out' }}</button>
+        </div>
+      </details>
+    } @else {
+      <button type="button" class="ui-button account-entry" (click)="goWorkspace('login')">Sign in</button>
+    }
   </div>
   <div class="document-bar">
     @if (workspace() === 'tolerance') {

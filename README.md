@@ -1,14 +1,8 @@
-# Easy start 
-Run `docker compose up` to build, create, and start the backend and frontend containers defined in the Docker Compose configuration. Docker Compose automatically creates a shared network for communication between services. Use `docker compose up -d` to run the containers in the background or `docker compose up --build` to rebuild the images before starting. To stop and remove the containers, run `docker compose down`.
-
-Open your web browser and navigate to `http://127.0.0.1:8080` to access the application.
-
-
 # T360
 
 A full-stack engineering workspace built with **Angular 21 + Angular Material** and **Python FastAPI**. Define a signed dimensional stack, compare worst-case and RSS bounds, and run reproducible Monte Carlo simulations. Results include a histogram, simulated yield, central 95% sample interval, engineering guidance, and JSON export.
 
-The guidance is deterministic and based on calculation results; this version does not integrate an LLM, require API keys, or store server projects. Manual analysis uses browser memory; CAD working drawings and drafts persist locally in this browser.
+The engineering guidance is deterministic and based on calculation results. Sign in with a verified email to open the workbench and save private drawings, 3D feature histories, and tolerance studies to PostgreSQL projects.
 
 ## Run locally
 
@@ -20,6 +14,7 @@ From the repository root:
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r backend/requirements-dev.txt
+.venv/bin/alembic -c backend/alembic.ini upgrade head
 python -m uvicorn app.main:app --app-dir backend --reload --host 127.0.0.1 --port 8000
 ```
 
@@ -31,7 +26,7 @@ npm ci
 npm start
 ```
 
-Open **http://localhost:4200**. The Angular development proxy forwards `/api` to `127.0.0.1:8000`. Interactive API documentation: **http://localhost:8000/docs**. Health endpoint: `/api/health`.
+Configure PostgreSQL and SMTP before starting the native stack. Open **http://localhost:4200/login**. The Angular development proxy forwards `/api` to `127.0.0.1:8000`. Interactive API documentation is available at **http://localhost:8000/docs**. [Accounts and personal projects](docs/accounts.md)
 
 ## Docker
 
@@ -40,12 +35,11 @@ With Docker Engine and Compose v2.24.4+ installed:
 ```bash
 docker compose config --quiet
 docker compose up --build -d --wait
-# App: http://localhost:8080 ; API docs: http://localhost:8000/docs
 docker compose logs -f
 docker compose down
 ```
 
-The frontend uses a multi-stage Node/nginx image and forwards `/api` to the backend over the Compose network. Both runtime images use unprivileged users. Host ports bind only to localhost. No database is required.
+Open **http://localhost:8080** for the public T360 landing page and its clearance demo. Choose **Launch T360** to sign in to the workbench. The local verification and password reset inbox is at **http://localhost:8025**. Compose loads the inbox settings automatically. The frontend forwards `/api` to FastAPI and PostgreSQL stores accounts and projects in the `postgres-data` volume. [Production setup](docs/accounts.md#production-configuration)
 
 ## Verify
 
@@ -68,29 +62,34 @@ The Angular production output is `frontend/dist/frontend/browser`. Backend tests
 ```text
 frontend/                 Angular 21 standalone application, Material UI, unit tests
 backend/app/              FastAPI API, validated schemas, calculation service
+backend/migrations/       Alembic migrations for accounts and project storage
 backend/requirements*.txt  Backend runtime and development dependencies
 tests/backend/            Python unit and API tests
 tests/compose.ci.yaml      Container CI override without host port bindings
 docs/                     Model assumptions and API reference
-compose.yaml              Local two-service deployment
+compose.yaml              App and PostgreSQL deployment
+compose.override.yaml     Loopback development settings and local mail inbox
 .github/workflows/blank.yml  Self-hosted Ubuntu CI
 ```
 
 ## Self-hosted Ubuntu CI
 
-The workflow runs on `[self-hosted, linux, x64]` for pushes and pull requests to `main`, and manual dispatches. Register your Ubuntu x64 runner with those labels. It needs Git, network access to GitHub/npm/PyPI/container registries, and a working Docker Engine + Compose v2.24.4+ that the runner account can use. Node 22 and Python 3.13 are provisioned by setup actions. Configure Docker on the host once; the workflow does not install system software or run `sudo`.
+The workflow runs on `[self-hosted, linux, x64]` for pushes and pull requests to `main` and for manual dispatches. The runner uses Git, network access to GitHub and package registries, and Docker Engine with Compose. The images supply Node 22 and Python 3.13.
 
-CI installs dependencies, runs both test suites, builds the Angular production app and both images, then starts an isolated Compose project and checks the frontend and proxied health endpoint. The smoke-test project removes its containers on exit and has no host port bindings. Use a dedicated runner for trusted repository code; do not enable untrusted fork PR execution on a persistent self-hosted runner.
+The workflow validates the Compose configuration and builds both images. The backend image includes an Open CASCADE import and solid construction check. Run the unit suites with the commands in [Verify](#verify).
 
 ## API example
 
 ```bash
-curl -s http://localhost:8000/api/tolerance/analyze \
+curl -s http://localhost:8080/api/tolerance/analyze \
+  -b "$T360_COOKIE_JAR" \
+  -H 'Origin: http://localhost:8080' \
+  -H "X-XSRF-TOKEN: $T360_XSRF_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"components":[{"name":"Housing","nominal":10,"tolerance":0.2,"coefficient":1},{"name":"Shaft","nominal":8,"tolerance":0.1,"coefficient":-1}],"lower_spec":1.7,"upper_spec":2.3,"samples":10000,"seed":42}'
 ```
 
-All dimensions must use the same unit. See [calculation assumptions](docs/tolerance-analysis.md) and [architecture and API](docs/architecture.md). CORS defaults to `http://localhost:4200`; override `CORS_ORIGINS` with comma-separated origins if running a separate frontend host.
+Use a cookie jar from a verified T360 session and its current `XSRF-TOKEN` value. All dimensions must use the same unit. [API authentication](docs/accounts.md#api-and-verification), [calculation assumptions](docs/tolerance-analysis.md)
 
 ## Dependency notes
 
@@ -98,25 +97,27 @@ The frontend lockfile is committed for reproducible `npm ci` installs. Vitest is
 
 ## Verification performed
 
-Verified a clean frontend `npm ci`, 4 Angular/Vitest tests, 12 Python tests, the Angular production build, both container builds, both Compose configurations, and the HTTP smoke test through nginx. Container verification used this environment’s Docker-compatible Podman runtime. The workflow itself must still be run on your GitHub self-hosted Ubuntu runner. Browser visual and interaction checks were not performed.
+The CAD workspace increment was checked with the Python and Angular test suites, the Angular production build and a backend image build using the Docker-compatible Podman runtime. The browser check followed DXF import through feature recognition, clearance measurement, a seeded study and report, a driven rectangle edit, WebGL extrusion preview and a linked datum record. The [engineering fixture index](docs/cad-workspaces.md#engineering-fixtures-and-remaining-scope) maps the required cases to tests.
 
 ## 2D DXF editor
 
 **Polyline** now supports connected open/closed paths, orthogonal tracking, exact
 absolute/relative/distance-angle input and vertex editing. **Arc** has a split
-button with seven creation methods, live previews and numeric parameters. See
+button with center-first and start-first methods, live previews and numeric parameters. See
 the [Polyline and Arc guide](docs/polyline-arc-tools.md) for input conventions,
 keyboard/context-menu actions and DXF behavior.
 
-Precision drawing now includes endpoint, midpoint, center, quadrant, nearest and
-optional one-unit grid snapping, an adjustable pixel capture radius, visible snap
-labels, live line/rectangle/circle previews and optional orthogonal lines. Use the
-left tool panel to configure these aids; Escape cancels pending drawing. Snapping
-places geometry without creating driving constraints. The parametric solver and
-advanced drawing/editing tools remain pending; see the [audited implementation
-inventory and phased plan](docs/parametric-sketch-plan.md).
+Sketch supports window selection, geometric snaps, live previews, native JSON and
+driving constraints. The model browser recognizes closed profiles and hole candidates,
+and the measurement panel links the exact source geometry to 2D tolerance studies.
+See the [CAD workspace guide](docs/cad-workspaces.md) and
+[OpenCADStudio architecture and licensing analysis](docs/reference/opencadstudio-analysis.md).
 
-Open **http://localhost:4200/#dxf** (development) or **http://localhost:8080/#dxf** (Docker) for the new Angular/Konva editor. Import/export supported DXF geometry, draw lines/circles/rectangles, edit numeric properties, measure, manage layers, undo/redo, and save a sketch in your browser. The tolerance workspace remains available from the navigation.
+**3D Model** uses build123d and Open CASCADE for solid operations and STEP exchange,
+with Three.js for viewing. **Dimensions & GD&T** links structured annotations and datum
+records to sketch entities. **Reports** opens completed geometry studies and CAD tolerance results.
+
+Open **http://localhost:4200/sketch** (development) or **http://localhost:8080/sketch** (Docker) for the Angular/Konva editor. Import and export supported DXF geometry, draw lines, circles and rectangles, edit numeric properties, measure, manage layers, undo and redo, and save to your project. Open the tolerance workspace from the navigation.
 
 Install the updated backend requirements and run `npm ci` in `frontend`, or rebuild with `docker compose up --build`. See [DXF support, API and deployment limits](docs/dxf-editor.md). Public hosting has not been configured; the complete app needs both the UI and Python API.
 

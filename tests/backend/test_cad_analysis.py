@@ -11,6 +11,8 @@ from app.dxf.models import Sketch
 from app.dxf.service import read_dxf
 from app.cad_analysis import extract
 
+pytestmark = pytest.mark.usefixtures('engineering_session')
+
 client = TestClient(app)
 FIXTURE = Path(__file__).parents[1] / 'fixtures/cad-clearance.dxf'
 

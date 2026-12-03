@@ -7,6 +7,8 @@ from app.main import app
 from app.dxf.models import Annotation, Sketch, Tolerance, measured
 from app.dxf.service import read_dxf, write_dxf
 
+pytestmark = pytest.mark.usefixtures('engineering_session')
+
 client = TestClient(app)
 
 

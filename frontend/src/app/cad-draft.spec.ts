@@ -3,7 +3,9 @@ import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 import { CadDraftService, CadExtraction } from './cad-draft.service';
 import { DxfEditor } from './dxf/editor';
-import { App } from './app';
+import { provideRouter } from '@angular/router';
+import { Workbench } from './workbench';
+import { AccountSession } from './accounts/session';
 import { CadFeatures } from './cad-features';
 import { emptySketch, newEntity } from './dxf/model';
 
@@ -19,7 +21,7 @@ describe('Persistent CAD draft integration', () => {
   let http: HttpTestingController;
   beforeEach(async () => {
     localStorage.clear();
-    TestBed.configureTestingModule({ imports: [App, DxfEditor, CadFeatures], providers: [provideHttpClient(), provideHttpClientTesting()] });
+    TestBed.configureTestingModule({ imports: [Workbench, DxfEditor, CadFeatures], providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])] });
     await TestBed.compileComponents();
     service = TestBed.inject(CadDraftService); http = TestBed.inject(HttpTestingController);
   });
@@ -159,6 +161,11 @@ describe('Persistent CAD draft integration', () => {
   });
 
   it('shows CAD parameters and result charts together and preserves them across analysis tabs', async () => {
+    TestBed.inject(AccountSession).setAccount({
+      id:'test-account', email:'engineer@example.com', first_name:'Test', last_name:'Engineer',
+      avatar_url:null, has_password:true, providers:[], is_email_verified:true,
+      created_at:'', updated_at:'', last_login_at:null,
+    });
     service.merge(extraction());
     const d = service.draft()!;
     d.calculation = {drawing_id:'drawing-1',revision:1,units:'mm',relationship:'Stack = (1 × Line length)',sources:[],result:{
@@ -167,7 +174,7 @@ describe('Persistent CAD draft integration', () => {
       monte_carlo:{mean:20,standard_deviation:.1,minimum:19.8,maximum:20.2,p025:19.81,p975:20.19,yield_percent:95,
         counts:[1,4,1],bin_edges:[19.8,19.9,20.1,20.2],samples:100,seed:42},insights:[]}};
     const s = emptySketch(); s.drawing_id = 'drawing-1'; service.capture(s,'Drawing');
-    const fixture = TestBed.createComponent(App);
+    const fixture = TestBed.createComponent(Workbench);
     await fixture.whenStable();
     const element: HTMLElement = fixture.nativeElement;
     expect(element.querySelector('#cad-tab')?.getAttribute('aria-selected')).toBe('true');

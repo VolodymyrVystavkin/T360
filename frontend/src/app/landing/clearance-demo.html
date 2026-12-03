@@ -1,0 +1,140 @@
+<div class="demo">
+  <figure class="diagram" aria-labelledby="plate-figure-caption">
+    <figcaption id="plate-figure-caption">
+      <strong>Plate and hole</strong>
+      <span>Top view · 120 × 80 mm</span>
+    </figcaption>
+    <svg class="geometry" viewBox="-22 -23 165 122" aria-hidden="true" focusable="false">
+      <defs>
+        <pattern id="clearance-grid" width="5" height="5" patternUnits="userSpaceOnUse">
+          <circle r="0.25" fill="#a8b3c1" />
+        </pattern>
+        <clipPath id="clearance-diagram-clip">
+          <rect x="-5" y="-3" width="130" height="89" />
+        </clipPath>
+      </defs>
+      <rect x="-22" y="-23" width="165" height="122" fill="url(#clearance-grid)" />
+      <rect x="0" y="0" width="120" height="80" fill="#e7edf6" />
+      <path d="M0 0V-10M120 0V-10M0 -7H120M0 0H-11M0 80H-11M-8 0V80" class="dimension" />
+      <path d="M-1 -6L1 -8M119 -6L121 -8M-9 1L-7 -1M-9 81L-7 79" class="ticks" />
+      <text x="60" y="-10.5" text-anchor="middle">120 mm</text>
+      <text x="-11" y="40" text-anchor="middle" transform="rotate(-90 -11 40)">80 mm</text>
+
+      <g clip-path="url(#clearance-diagram-clip)">
+        @if (circle(); as hole) {
+          <circle
+            [attr.cx]="hole.x"
+            [attr.cy]="hole.y"
+            [attr.r]="hole.radius"
+            class="hole"
+            [class.breach]="result()?.status !== 'contained'"
+          />
+          @if (result()?.status === 'contained' || result()?.status === 'touching') {
+            <g class="witness">
+              <line x1="0" [attr.y1]="hole.y" [attr.x2]="hole.x - hole.radius" [attr.y2]="hole.y" />
+              <line
+                [attr.x1]="hole.x + hole.radius"
+                [attr.y1]="hole.y"
+                x2="120"
+                [attr.y2]="hole.y"
+              />
+              <line [attr.x1]="hole.x" y1="0" [attr.x2]="hole.x" [attr.y2]="hole.y - hole.radius" />
+              <line
+                [attr.x1]="hole.x"
+                [attr.y1]="hole.y + hole.radius"
+                [attr.x2]="hole.x"
+                y2="80"
+              />
+            </g>
+          }
+          <g class="center-mark" [attr.transform]="'translate(' + hole.x + ' ' + hole.y + ')'">
+            <path d="M-3 0H3M0 -3V3" />
+          </g>
+        }
+      </g>
+      <rect x="0" y="0" width="120" height="80" class="plate-outline" />
+      <path d="M3 94V85M3 94H13M2 87L3 85L4 87M11 93L13 94L11 95" class="coordinate-axes" />
+      <text x="15" y="96" class="axis-label">X</text>
+      <text x="0" y="87" text-anchor="end" class="axis-label">Y</text>
+    </svg>
+  </figure>
+
+  <div class="controls">
+    <fieldset aria-describedby="clearance-coordinates">
+      <legend>Hole geometry</legend>
+      <div class="fields">
+        <label class="diameter-field">
+          Diameter
+          <span class="input-shell">
+            <input
+              type="number"
+              step="any"
+              min="0"
+              required
+              aria-describedby="clearance-status"
+              [attr.aria-invalid]="diameter() === null || diameter()! <= 0 ? 'true' : null"
+              [ngModel]="diameter()"
+              (ngModelChange)="diameter.set($event)"
+            />
+            <span class="unit" aria-hidden="true">mm</span>
+          </span>
+        </label>
+        <label>
+          Center X
+          <span class="input-shell">
+            <input
+              type="number"
+              step="any"
+              required
+              aria-describedby="clearance-status"
+              [attr.aria-invalid]="centerX() === null ? 'true' : null"
+              [ngModel]="centerX()"
+              (ngModelChange)="centerX.set($event)"
+            />
+            <span class="unit" aria-hidden="true">mm</span>
+          </span>
+        </label>
+        <label>
+          Center Y
+          <span class="input-shell">
+            <input
+              type="number"
+              step="any"
+              required
+              aria-describedby="clearance-status"
+              [attr.aria-invalid]="centerY() === null ? 'true' : null"
+              [ngModel]="centerY()"
+              (ngModelChange)="centerY.set($event)"
+            />
+            <span class="unit" aria-hidden="true">mm</span>
+          </span>
+        </label>
+      </div>
+    </fieldset>
+    <p class="control-note" id="clearance-coordinates">
+      Measure from the bottom-left corner in millimeters.
+    </p>
+
+    <dl class="sides" aria-label="Side clearances in millimeters">
+      @for (side of sides; track side) {
+        <div>
+          <dt>{{ side }}</dt>
+          <dd>{{ clearance(side) }}</dd>
+        </div>
+      }
+    </dl>
+    <div class="summary" aria-live="polite" aria-atomic="true">
+      <dl>
+        <dt>Minimum clearance</dt>
+        <dd>
+          {{ format(result()?.minimum) }}
+          @if (result()) {
+            <span>mm</span>
+          }
+        </dd>
+      </dl>
+      <p id="clearance-status" [class.valid]="result()?.status === 'contained'">{{ status() }}</p>
+    </div>
+    <button type="button" class="reset" (click)="reset()">Reset geometry</button>
+  </div>
+</div>

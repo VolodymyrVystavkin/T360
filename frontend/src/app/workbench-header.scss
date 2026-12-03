@@ -48,6 +48,12 @@
   display: flex;
   gap: 2px;
 }
+.account-menu { position: relative; }
+.account-menu summary { cursor: pointer; list-style: none; }
+.account-menu summary::-webkit-details-marker { display: none; }
+.account-menu summary span { max-width: 12ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-menu .dropdown { right: 0; left: auto; }
+.account-entry { white-space: nowrap; }
 .app-menu details {
   position: relative;
 }

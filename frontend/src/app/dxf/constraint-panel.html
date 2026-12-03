@@ -1,0 +1,119 @@
+<details>
+  <summary>Constraints · {{ constraints().length }}</summary>
+  @if (result(); as solved) {
+    <p role="status">
+      {{ statusLabels[solved.status] }}
+      @if (solved.status !== 'conflicting' && solved.status !== 'unsatisfiable') {
+        · {{ solved.degrees_of_freedom }} DOF
+      }
+    </p>
+  }
+  <button
+    type="button"
+    [disabled]="busy()"
+    (click)="solve.emit({ constraints: constraints(), check: true })"
+  >
+    Check solver status
+  </button>
+  @if (editable() && available().length) {
+    @if (rectangle(); as profile) {
+      <button
+        type="button"
+        [disabled]="busy()"
+        (click)="solve.emit({ constraints: constraints(), rectangle_id: profile.id })"
+      >
+        Drive rectangle width and height
+      </button>
+    }
+    <label
+      >Constraint
+      <select
+        [ngModel]="kind"
+        (ngModelChange)="chosen = $event; value = null; vertexA = 0; vertexB = null"
+      >
+        @for (option of available(); track option) {
+          <option [ngValue]="option">{{ labels[option] }}</option>
+        }
+      </select>
+    </label>
+    @if (pointReferences) {
+      <label
+        >First vertex
+        <select [(ngModel)]="vertexA">
+          @for (point of selection()[0].points; track $index) {
+            <option [ngValue]="$index">Vertex {{ $index + 1 }}</option>
+          }
+        </select>
+      </label>
+      <label
+        >Second vertex
+        <select
+          [ngModel]="vertexB ?? (selection().length === 1 ? 1 : 0)"
+          (ngModelChange)="vertexB = $event"
+        >
+          @for (point of (selection().at(1) ?? selection()[0]).points; track $index) {
+            <option [ngValue]="$index">Vertex {{ $index + 1 }}</option>
+          }
+        </select>
+      </label>
+      @if (kind === 'symmetric') {
+        <small>The third selection is the symmetry line.</small>
+      }
+    }
+    @if (kind === 'fixed') {
+      <label
+        >Fixed geometry
+        <select [(ngModel)]="fixedVertex">
+          <option [ngValue]="null">Whole entity</option>
+          @for (point of selection()[0].points; track $index) {
+            <option [ngValue]="$index">Vertex {{ $index + 1 }}</option>
+          }
+        </select>
+      </label>
+    }
+    @if (dimensional) {
+      <label
+        >Driving value ({{ kind === 'angle' ? '°' : units() || 'drawing units' }})
+        <input type="number" step="any" [(ngModel)]="value" />
+      </label>
+    }
+    <button type="button" (click)="add()" [disabled]="busy() || (dimensional && value === null)">
+      Apply constraint
+    </button>
+  }
+  <ul aria-label="Sketch constraints">
+    @for (item of constraints(); track item.id) {
+      <li>
+        <button type="button" (click)="select.emit(sourceIds(item))" class="feature">
+          {{ item.label || labels[item.kind] }}
+        </button>
+        @if (item.value !== null && item.value !== undefined) {
+          <label
+            >Driving {{ item.label || labels[item.kind] }} ({{
+              item.kind === 'angle' ? '°' : units() || 'drawing units'
+            }})
+            <input
+              #driving
+              type="number"
+              step="any"
+              [ngModel]="item.value"
+              [disabled]="!editable() || busy()"
+              (change)="drive(item.id, driving)"
+            />
+          </label>
+        }
+        @if (result()?.redundant_ids?.includes(item.id)) {
+          <small>Redundant equation</small>
+        }
+        @if (result()?.conflicting_ids?.includes(item.id)) {
+          <small>Conflicting target</small>
+        }
+        @if (editable()) {
+          <button type="button" [disabled]="busy()" (click)="remove(item.id)">
+            Remove constraint
+          </button>
+        }
+      </li>
+    }
+  </ul>
+</details>

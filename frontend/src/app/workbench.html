@@ -1,36 +1,79 @@
+@if (verified()) {
+  <div [hidden]="session.checking()" [attr.inert]="session.checking() ? '' : null">
 <workbench-header
   [saveStatus]="
     cad.storageError()
       ? 'Storage unavailable'
-      : workspace === 'dxf'
-        ? 'Current edits in editor'
-        : cad.drawing()
-          ? 'Browser draft available'
-          : 'Local workspace'
+      : project.active() ? 'Project revision ' + project.active()?.revision : 'Private workspace'
   "
   [workspace]="workspace"
+  [account]="session.account()"
+  [signingOut]="signingOut()"
   [analysisTab]="activeAnalysisTab"
   [context]="
-    workspace === 'dxf'
+    project.active()?.name || (accountPage ? 'Your account' : workspace === 'dxf'
       ? '2D drawing editor'
-      : workspace === 'dashboard'
-        ? 'Your workspace'
-        : workspace === 'settings'
-          ? 'Workspace settings'
-          : activeAnalysisTab === 'cad'
-            ? cad.drawing()?.name || 'No drawing open'
-            : 'Manual dimensional stack'
+      : workspace === '3d' || workspace === 'dimensions' || workspace === 'reports'
+        ? cad.drawing()?.name || 'No sketch open'
+        : workspace === 'dashboard'
+          ? 'Your workspace'
+          : workspace === 'settings'
+            ? 'Workspace settings'
+            : activeAnalysisTab === 'cad'
+              ? cad.drawing()?.name || 'No drawing open'
+              : 'Manual dimensional stack')
   "
   (workspaceChange)="switchWorkspace($event)"
   (analysisTabChange)="analysisTab = $event"
+  (signOut)="signOut()"
 />
+@if (signOutError()) { <p class="global-account-error" role="alert">{{ signOutError() }}</p> }
+@if (session.accessDenied()) {
+  <p class="global-account-error" role="alert">{{ session.accessDenied() }}</p>
+}
 <div class="app-layout">
   <workspace-nav [workspace]="workspace" (navigate)="switchWorkspace($event)" />
   <div class="workspace-content">
+    @if (accountPage) {
+      @for (account of [session.account()?.id]; track account) {
+        @if (workspace === 'projects') {
+          @defer (on immediate) { <personal-projects (navigate)="switchWorkspace($event)" /> }
+          @placeholder { <p role="status">Loading projects…</p> }
+        } @else if (workspace === 'profile') {
+          @defer (on immediate) { <account-profile /> }
+          @placeholder { <p role="status">Loading profile…</p> }
+        } @else {
+          @defer (on immediate) { <account-settings [status]="authStatus" (signedOut)="exitWorkbench()" /> }
+          @placeholder { <p role="status">Loading account settings…</p> }
+        }
+      }
+    } @else {
+    @for (scope of [storage.scope()]; track scope) {
     @if (workspace === 'dashboard') {
       <workspace-pages (navigate)="switchWorkspace($event)" (cadAnalysis)="openCadAnalysis()" />
     } @else if (workspace === 'settings') {
       <workspace-settings />
+    } @else if (workspace === '3d') {
+      @defer (on immediate) {
+        <solid-workspace (openSketch)="switchWorkspace('dxf')" />
+      } @placeholder {
+        <p>Loading 3D model workspace…</p>
+      }
+    } @else if (workspace === 'reports') {
+      @defer (on immediate) {
+        <engineering-reports
+          (openSketch)="switchWorkspace('dxf')"
+          (openAnalysis)="openCadAnalysis()"
+        />
+      } @placeholder {
+        <p>Loading reports…</p>
+      }
+    } @else if (workspace === 'dimensions') {
+      @defer (on immediate) {
+        <annotation-workspace (openSketch)="switchWorkspace('dxf')" />
+      } @placeholder {
+        <p>Loading dimensions…</p>
+      }
     } @else {
       @if (workspace === 'dxf') {
         @defer (on immediate) {
@@ -84,6 +127,7 @@
                             <th scope="col">Nominal</th>
                             <th scope="col">± Tolerance</th>
                             <th scope="col">Coefficient</th>
+                            <th scope="col">Variation</th>
                             <th scope="col"><span class="sr-only">Actions</span></th>
                           </tr>
                         </thead>
@@ -139,6 +183,78 @@
                                   min="-1000"
                                   max="1000"
                                 />
+                              </td>
+                              <td>
+                                <details class="stack-variation">
+                                  <summary>Parameters</summary>
+                                  <label
+                                    ><input
+                                      type="checkbox"
+                                      [ngModel]="component.asymmetric"
+                                      (ngModelChange)="asymmetric(component, $event)"
+                                      name="asymmetric{{ i }}"
+                                    />
+                                    Asymmetric limits</label
+                                  >
+                                  @if (component.asymmetric) {
+                                    <label
+                                      >Lower deviation magnitude
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        max="1000000"
+                                        step="any"
+                                        [(ngModel)]="component.minus"
+                                        name="minus{{ i }}"
+                                        required
+                                    /></label>
+                                    <label
+                                      >Upper deviation
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        max="1000000"
+                                        step="any"
+                                        [(ngModel)]="component.plus"
+                                        name="plus{{ i }}"
+                                        required
+                                    /></label>
+                                  }
+                                  <label
+                                    >Sampling distribution
+                                    <select
+                                      [ngModel]="component.distributionKind || 'uniform'"
+                                      (ngModelChange)="
+                                        component.distributionKind = $event; invalidate()
+                                      "
+                                      name="distribution{{ i }}"
+                                    >
+                                      <option value="uniform">Uniform over tolerance limits</option>
+                                      <option value="normal">Normal</option>
+                                    </select>
+                                  </label>
+                                  @if (component.distributionKind === 'normal') {
+                                    <label
+                                      >Mean deviation
+                                      <input
+                                        type="number"
+                                        step="any"
+                                        [(ngModel)]="component.mean"
+                                        name="mean{{ i }}"
+                                        required
+                                    /></label>
+                                    <label
+                                      >Standard deviation
+                                      <input
+                                        type="number"
+                                        min="0.000000001"
+                                        step="any"
+                                        [(ngModel)]="component.sigma"
+                                        name="sigma{{ i }}"
+                                        required
+                                    /></label>
+                                  }
+                                </details>
                               </td>
                               <td>
                                 <button
@@ -226,7 +342,7 @@
                       /></mat-form-field>
                     </div>
                     <div class="run-row">
-                      <p>Independent, uniform deviations · Reproducible with a fixed seed</p>
+                      <p>Independent input deviations · Output limits are absolute dimensions</p>
                       <button mat-flat-button type="submit" [disabled]="form.invalid || busy()">
                         {{ busy() ? 'Analyzing…' : 'Run analysis →' }}
                       </button>
@@ -247,7 +363,10 @@
                       <p class="eyebrow">Analysis results</p>
                       <h2>Understand your tolerance stack.</h2>
                     </div>
-                    <button mat-stroked-button (click)="exportResult()">Export JSON ↓</button>
+                    <div>
+                      <button mat-stroked-button (click)="exportResult('csv')">Export CSV</button>
+                      <button mat-stroked-button (click)="exportResult()">Export JSON</button>
+                    </div>
                   </div>
                   <div class="metrics">
                     <article>
@@ -257,11 +376,10 @@
                     </article>
                     <article>
                       <p>Worst-case analysis</p>
-                      <strong>± {{ r.worst_case.half_width | number: '1.3-3' }}</strong
-                      ><small
+                      <strong
                         >{{ r.worst_case.lower | number: '1.3-3' }} to
-                        {{ r.worst_case.upper | number: '1.3-3' }}</small
-                      >
+                        {{ r.worst_case.upper | number: '1.3-3' }}</strong
+                      ><small>Half-width {{ r.worst_case.half_width | number: '1.3-3' }}</small>
                     </article>
                     <article>
                       <p>RSS analysis</p>
@@ -273,7 +391,8 @@
                       <strong
                         >{{ r.monte_carlo.yield_percent | number: '1.2-2' }}<span>%</span></strong
                       ><small
-                        >{{ r.monte_carlo.samples | number }} samples · seed
+                        >{{ r.monte_carlo.accepted_samples | number }} accepted ·
+                        {{ r.monte_carlo.samples | number }} samples · seed
                         {{ r.monte_carlo.seed }}</small
                       >
                     </article>
@@ -304,7 +423,7 @@
                       <div class="axis">
                         <span>{{ r.monte_carlo.bin_edges[0] | number: '1.3-3' }}</span
                         ><span>Stack dimension</span
-                        ><span>{{ r.monte_carlo.bin_edges[30] | number: '1.3-3' }}</span>
+                        ><span>{{ r.monte_carlo.bin_edges.at(-1) | number: '1.3-3' }}</span>
                       </div>
                       <p>
                         Mean {{ r.monte_carlo.mean | number: '1.4-4' }} · Standard deviation
@@ -348,5 +467,9 @@
         </main>
       }
     }
+    }
+    }
   </div>
 </div>
+  </div>
+}

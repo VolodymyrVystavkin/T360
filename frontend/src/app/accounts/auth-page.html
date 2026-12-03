@@ -1,0 +1,246 @@
+<main class="auth-shell">
+  <section
+    class="account-card auth-card"
+    aria-labelledby="auth-title"
+    [attr.aria-busy]="busy() || session.checking()"
+  >
+    <div class="account-brand">
+      <span aria-hidden="true">T</span> Tolerance <strong>360</strong>
+    </div>
+    <h1 id="auth-title">{{ title() }}</h1>
+    @if (error()) {
+      <p class="account-error" role="alert">{{ error() }}</p>
+    }
+    <p class="account-status" role="status">{{ busy() ? 'Please wait…' : notice() }}</p>
+    @if (session.checking()) {
+      <!-- The application shell displays the session status. -->
+    } @else if (session.unavailable() || !session.config()?.enabled) {
+      <p>Accounts are currently unavailable.</p>
+      <button class="ui-button" type="button" (click)="session.reload()">Try again</button>
+    } @else if (session.account() && (login() || signup())) {
+      <p>Signed in as {{ session.account()?.email }}.</p>
+      <a class="ui-button primary" routerLink="/projects" [queryParams]="returnParams()">Open projects</a>
+    } @else if (done()) {
+      @if (signup()) {
+        <p>Open the link in your verification email, then click Verify email to finish.</p>
+        <a class="ui-button" routerLink="/verify-email" [queryParams]="returnParams()">Resend verification email</a>
+      }
+      <a class="ui-button primary" routerLink="/login" [queryParams]="returnParams()">Sign in</a>
+    } @else if (emailActionUnavailable()) {
+      <p role="status">
+        {{
+          signup()
+            ? 'Creating an account requires a verification email. T360 email is currently unavailable.'
+            : 'T360 email is currently unavailable. Try again to check when you can request a link.'
+        }}
+      </p>
+      <button class="ui-button" type="button" (click)="session.reload()">Try again</button>
+      <nav class="account-links" aria-label="Account access">
+        <a routerLink="/login" [queryParams]="returnParams()">Back to sign in</a>
+      </nav>
+    } @else if (reset() && !token()) {
+      <p>Open the password reset link from your email.</p>
+      <a class="ui-button primary" routerLink="/forgot-password" [queryParams]="returnParams()">Request a new link</a>
+    } @else {
+      @if (verify() && token() && !verificationNeedsPassword()) {
+        <p>Click Verify email to confirm this address for your T360 account.</p>
+      } @else if (verify()) {
+        @if (!token()) {
+          <p>Enter your email address to request another verification link.</p>
+        }
+      } @else if (mode() === 'forgot-password') {
+        <p>Enter your email address to request a password reset link.</p>
+      }
+      <form #form="ngForm" (ngSubmit)="submit(form)" class="account-form">
+        @if (signup()) {
+          <div class="account-columns">
+            <label for="first-name"
+              >First name
+              <input
+                id="first-name"
+                name="first_name"
+                autocomplete="given-name"
+                required
+                maxlength="100"
+                [(ngModel)]="firstName"
+              />
+            </label>
+            <label for="last-name"
+              >Last name
+              <input
+                id="last-name"
+                name="last_name"
+                autocomplete="family-name"
+                required
+                maxlength="100"
+                [(ngModel)]="lastName"
+              />
+            </label>
+          </div>
+        }
+        @if (!reset() && !(verify() && token())) {
+          <label for="auth-email"
+            >Email address
+            <input
+              id="auth-email"
+              name="email"
+              type="email"
+              inputmode="email"
+              spellcheck="false"
+              [attr.autocomplete]="login() || signup() ? 'username' : 'email'"
+              [(ngModel)]="email"
+              #address="ngModel"
+              required
+              email
+              maxlength="254"
+              [attr.aria-invalid]="address.touched && address.invalid"
+            />
+          </label>
+          @if (address.touched && address.invalid) {
+            <small class="account-error">Enter a valid email address.</small>
+          }
+        }
+        @if (login() || signup() || reset() || verificationNeedsPassword()) {
+          <label for="auth-password">
+            {{
+              reset()
+                ? 'New password'
+                : verificationNeedsPassword()
+                  ? 'Registration password'
+                  : 'Password'
+            }}
+          </label>
+          <div class="password-field">
+            <input
+              id="auth-password"
+              name="password"
+              [type]="show() ? 'text' : 'password'"
+              [attr.autocomplete]="
+                login() || verificationNeedsPassword() ? 'current-password' : 'new-password'
+              "
+              [minlength]="login() || verificationNeedsPassword() ? 1 : 15"
+              maxlength="256"
+              [(ngModel)]="password"
+              required
+              [attr.aria-describedby]="signup() || reset() ? 'password-help' : null"
+            />
+            <button
+              type="button"
+              aria-controls="auth-password"
+              [attr.aria-pressed]="show()"
+              (click)="show.set(!show())"
+            >
+              {{ show() ? 'Hide' : 'Show' }} password
+            </button>
+          </div>
+        }
+        @if (signup() || reset()) {
+          <small id="password-help"
+            >Use at least 15 characters. A password manager can generate one.</small
+          >
+          <label for="auth-confirmation">Confirm password</label>
+          <div class="password-field">
+            <input
+              id="auth-confirmation"
+              name="confirm_password"
+              [type]="showConfirm() ? 'text' : 'password'"
+              autocomplete="new-password"
+              minlength="15"
+              maxlength="256"
+              [(ngModel)]="confirmation"
+              required
+            />
+            <button
+              type="button"
+              aria-controls="auth-confirmation"
+              [attr.aria-pressed]="showConfirm()"
+              (click)="showConfirm.set(!showConfirm())"
+            >
+              {{ showConfirm() ? 'Hide' : 'Show' }} confirmation
+            </button>
+          </div>
+        }
+        @if (login()) {
+          <div class="account-options">
+            <label class="account-check"
+              ><input type="checkbox" name="remember" [(ngModel)]="remember" /> Remember me</label
+            >
+            @if (emailEnabled()) {
+              <a routerLink="/forgot-password" [queryParams]="returnParams()">Forgot password?</a>
+            }
+          </div>
+        }
+        @if (session.config()?.terms_url && (signup() || showProviders())) {
+          <label class="account-check"
+            ><input type="checkbox" name="terms" [(ngModel)]="accepted" [required]="signup()" />
+            <span
+              >I accept the
+              <a [href]="session.config()?.terms_url" target="_blank" rel="noopener noreferrer"
+                >terms of use</a
+              >.</span
+            >
+          </label>
+        }
+        <button class="ui-button primary" type="submit" [disabled]="busy() || form.invalid">
+          {{
+            login()
+              ? 'Sign in'
+              : signup()
+                ? 'Create account'
+                : reset()
+                  ? 'Reset password'
+                  : verify()
+                    ? token()
+                      ? 'Verify email'
+                      : 'Send verification email'
+                    : 'Send reset email'
+          }}
+        </button>
+      </form>
+      @if (resend() && emailEnabled()) {
+        <button class="ui-button" type="button" [disabled]="busy()" (click)="resendEmail()">
+          Resend verification email
+        </button>
+      }
+      @if (showProviders()) {
+        <div class="provider-list" aria-label="Sign-in providers">
+          @for (provider of session.config()?.providers; track provider) {
+            <button
+              class="ui-button"
+              type="button"
+              [disabled]="busy()"
+              (click)="external(provider)"
+            >
+              Continue with {{ providerName[provider] }}
+            </button>
+          }
+        </div>
+      }
+      @if (login() && !emailEnabled()) {
+        <div class="account-links">
+          <small>T360 email is unavailable for registration and recovery.</small>
+          <button class="ui-button" type="button" (click)="session.reload()">Try again</button>
+        </div>
+      } @else {
+        <nav class="account-links" aria-label="Account access">
+          @if (login()) {
+            <a routerLink="/register" [queryParams]="returnParams()">Create an account</a><a routerLink="/verify-email" [queryParams]="returnParams()">Verify email</a>
+          } @else {
+            <a routerLink="/login" [queryParams]="returnParams()">Back to sign in</a>
+            @if (verify() && emailEnabled()) {
+              <a routerLink="/forgot-password" [queryParams]="returnParams()">Recover your account</a>
+            }
+            @if (reset() && emailEnabled()) {
+              <a routerLink="/forgot-password" [queryParams]="returnParams()">Request another reset link</a>
+            }
+          }
+        </nav>
+      }
+    }
+    @if (developmentInbox(); as inbox) {
+      <a class="ui-button" [href]="inbox" target="_blank" rel="noopener noreferrer"
+        >Open local inbox</a
+      >
+    }
+  </section>
+</main>

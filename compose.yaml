@@ -1,10 +1,61 @@
 services:
+  database:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: ${T360_DB_NAME:-t360}
+      POSTGRES_USER: ${T360_DB_USER:-t360}
+      POSTGRES_PASSWORD: ${T360_DB_PASSWORD:-t360-local-development}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    restart: unless-stopped
   backend:
     build:
       context: .
       dockerfile: backend/Dockerfile
     ports:
       - "127.0.0.1:8000:8000"
+    depends_on:
+      database:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 10s
+      timeout: 3s
+      start_period: 10s
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-}
+      T360_DB_HOST: database
+      T360_DB_NAME: ${T360_DB_NAME:-t360}
+      T360_DB_USER: ${T360_DB_USER:-t360}
+      T360_DB_PASSWORD: ${T360_DB_PASSWORD:-t360-local-development}
+      T360_AUTH_ENV: ${T360_AUTH_ENV:-production}
+      T360_PUBLIC_ORIGIN: ${T360_PUBLIC_ORIGIN:-}
+      T360_DEVELOPMENT_ORIGINS: ${T360_DEVELOPMENT_ORIGINS:-}
+      T360_CSRF_SECRET: ${T360_CSRF_SECRET:-}
+      T360_SESSION_HOURS: ${T360_SESSION_HOURS:-12}
+      T360_SESSION_IDLE_MINUTES: ${T360_SESSION_IDLE_MINUTES:-30}
+      T360_REMEMBER_DAYS: ${T360_REMEMBER_DAYS:-30}
+      T360_REMEMBER_IDLE_DAYS: ${T360_REMEMBER_IDLE_DAYS:-7}
+      T360_SMTP_HOST: ${T360_SMTP_HOST:-}
+      T360_SMTP_PORT: ${T360_SMTP_PORT:-587}
+      T360_SMTP_SECURITY: ${T360_SMTP_SECURITY:-starttls}
+      T360_SMTP_SENDER: ${T360_SMTP_SENDER:-T360 <accounts@localhost>}
+      T360_SMTP_USER: ${T360_SMTP_USER:-}
+      T360_SMTP_PASSWORD: ${T360_SMTP_PASSWORD:-}
+      T360_CHECK_PWNED_PASSWORDS: ${T360_CHECK_PWNED_PASSWORDS:-0}
+      T360_GOOGLE_CLIENT_ID: ${T360_GOOGLE_CLIENT_ID:-}
+      T360_GOOGLE_CLIENT_SECRET: ${T360_GOOGLE_CLIENT_SECRET:-}
+      T360_MICROSOFT_CLIENT_ID: ${T360_MICROSOFT_CLIENT_ID:-}
+      T360_MICROSOFT_CLIENT_SECRET: ${T360_MICROSOFT_CLIENT_SECRET:-}
+      T360_MICROSOFT_TENANT_ID: ${T360_MICROSOFT_TENANT_ID:-}
+      T360_TERMS_VERSION: ${T360_TERMS_VERSION:-}
+      T360_TERMS_URL: ${T360_TERMS_URL:-}
+      FORWARDED_ALLOW_IPS: ${T360_FORWARDED_ALLOW_IPS:-127.0.0.1}
     restart: unless-stopped
   frontend:
     build:
@@ -16,3 +67,5 @@ services:
       backend:
         condition: service_healthy
     restart: unless-stopped
+volumes:
+  postgres-data:

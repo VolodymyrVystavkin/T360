@@ -1,5 +1,6 @@
 import { UiIcon } from './ui/icon';
 import { Component, ElementRef, HostListener, inject, input, output, signal } from '@angular/core';
+import type { Account } from './accounts/session';
 
 @Component({
   selector: 'workbench-header',
@@ -25,6 +26,9 @@ export class WorkbenchHeader {
     menu?.querySelector('summary')?.focus();
   }
   workspace = input('tolerance');
+  account = input<Account | null>(null);
+  signingOut = input(false);
+  signOut = output<void>();
   analysisTab = input<'cad' | 'manual'>('manual');
   context = input('');
   saveStatus = input('Local workspace');

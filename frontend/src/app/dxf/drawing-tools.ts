@@ -8,6 +8,9 @@ export const arcMethods = [
   'Start, End, Angle',
   'Start, End, Direction',
   'Start, End, Radius',
+  'Center, Start, End',
+  'Center, Start, Angle',
+  'Center, Start, Length',
 ] as const;
 export type ArcMethod = (typeof arcMethods)[number];
 export type ArcGeometry = Pick<Entity, 'points' | 'radius' | 'start_angle' | 'end_angle'>;
@@ -61,6 +64,21 @@ export function createArc(
   scalar = 90,
   clockwise = false,
 ): ArcGeometry {
+  if (
+    method === 'Center, Start, End' ||
+    method === 'Center, Start, Angle' ||
+    method === 'Center, Start, Length'
+  ) {
+    const [center, start, ...rest] = points;
+    const reordered = start && center ? [start, center, ...rest] : [];
+    const equivalent =
+      method === 'Center, Start, End'
+        ? 'Start, Center, End'
+        : method === 'Center, Start, Angle'
+          ? 'Start, Center, Angle'
+          : 'Start, Center, Length';
+    return createArc(equivalent, reordered, scalar, clockwise);
+  }
   const needed =
     method === '3-Point' || method === 'Start, Center, End' || method === 'Start, End, Direction'
       ? 3
@@ -151,18 +169,62 @@ export function arcPreview(arc: ArcGeometry): Point[] {
   });
 }
 
+export function rectanglePoints(first: Point, second: Point, centered: boolean): Point[] {
+  const a: Point = centered ? [2 * first[0] - second[0], 2 * first[1] - second[1]] : first;
+  return [a, [second[0], a[1]], second, [a[0], second[1]]];
+}
+
+export function polygonPoints(center: Point, vertex: Point, count: number): Point[] {
+  const radius = distance(center, vertex);
+  if (!Number.isInteger(count) || count < 3 || count > 128 || radius <= EPS)
+    throw Error('Choose 3 to 128 sides and a vertex distinct from the polygon center.');
+  const start = Math.atan2(vertex[1] - center[1], vertex[0] - center[0]);
+  return Array.from({ length: count }, (_, i) => {
+    const angle = start + (2 * Math.PI * i) / count;
+    return [center[0] + radius * Math.cos(angle), center[1] + radius * Math.sin(angle)];
+  });
+}
+
+export function continuationFrame(source: Entity) {
+  let start: Point, tangent: Point;
+  if (source.type === 'line') {
+    const [a, b] = source.points;
+    start = b;
+    tangent = [b[0] - a[0], b[1] - a[1]];
+  } else if (source.type === 'arc' && norm(source.end_angle - source.start_angle) > EPS) {
+    const [x, y] = source.points[0],
+      theta = (source.end_angle * Math.PI) / 180;
+    start = [x + source.radius * Math.cos(theta), y + source.radius * Math.sin(theta)];
+    tangent = [-Math.sin(theta), Math.cos(theta)];
+  } else {
+    throw Error('Select one line or a valid arc to continue.');
+  }
+  const length = Math.hypot(...tangent);
+  if (length <= EPS) throw Error('Choose a source with a nonzero tangent.');
+  const direction: Point = [start[0] + tangent[0] / length, start[1] + tangent[1] / length];
+  return { start, direction };
+}
+
+export function continueArc(source: Entity, end: Point): ArcGeometry {
+  const { start, direction } = continuationFrame(source);
+  return createArc('Start, End, Direction', [start, end, direction]);
+}
+
 /** Exact input bypasses snapping/tracking: x,y; @dx,dy; @distance<angle. */
-export function parseCoordinate(text: string, origin?: Point): Point {
+export function parseCoordinate(text: string, origin?: Point, unit?: string | null): Point {
   const raw = text.trim(),
     relative = raw.startsWith('@'),
     value = relative ? raw.slice(1) : raw;
   if (relative && !origin)
     throw Error('Place the first point before entering relative coordinates.');
-  const parts = value.split(value.includes('<') ? '<' : ',');
-  if (parts.length !== 2 || parts.some((p) => !p.trim() || !Number.isFinite(Number(p))))
-    throw Error('Use x,y, @dx,dy or @distance<angle (degrees).');
-  let [x, y] = parts.map(Number);
-  if (value.includes('<')) {
+  const polar = value.includes('<');
+  const parts = value.split(polar ? '<' : ',');
+  if (parts.length !== 2) throw Error('Use x,y, @dx,dy or @distance<angle (degrees).');
+  let x = inputLength(parts[0], unit);
+  const angleText = parts[1].trim().replace(/\s*(?:deg|°)$/i, '');
+  let y = polar ? Number(angleText) : inputLength(parts[1], unit);
+  if (polar && (!angleText || !Number.isFinite(y))) throw Error('Enter a finite angle in degrees.');
+  if (polar) {
     if (!relative || x <= 0) throw Error('Distance/angle input uses @positive-distance<angle.');
     const theta = (y * Math.PI) / 180;
     y = x * Math.sin(theta);
@@ -171,4 +233,17 @@ export function parseCoordinate(text: string, origin?: Point): Point {
   const result: Point = [x + (relative ? origin![0] : 0), y + (relative ? origin![1] : 0)];
   if (!validPoint(result)) throw Error('Coordinates must be finite and within ±1e9.');
   return result;
+}
+
+function inputLength(text: string, unit?: string | null) {
+  const match = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*(mm|cm|m|in|ft)?$/i.exec(
+    text.trim(),
+  );
+  if (!match || !Number.isFinite(Number(match[1])))
+    throw Error('Enter a length with optional mm, cm, m, in or ft.');
+  if (!match[2]) return Number(match[1]);
+  const mm: Record<string, number> = { mm: 1, cm: 10, m: 1000, in: 25.4, ft: 304.8 };
+  if (!unit || !Object.hasOwn(mm, unit))
+    throw Error('Assign drawing units before using unit suffixes.');
+  return (Number(match[1]) * mm[match[2].toLowerCase()]) / mm[unit];
 }

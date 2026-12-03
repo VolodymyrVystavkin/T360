@@ -1,6 +1,8 @@
 import { Component, input } from '@angular/core';
 const paths: Record<string, string> = {
   dashboard: 'M3 3H10V10H3Z M14 3H21V14H14Z M3 14H10V21H3Z M14 18H21V21H14Z',
+  account: 'M16 8A4 4 0 1 1 8 8A4 4 0 1 1 16 8Z M4 21V19C4 14 20 14 20 19V21',
+  folder: 'M3 5H10L12 7H21V20H3Z M3 10H21',
   cad: 'M4 20L20 4 M4 20L8 9L15 16Z M14 4H20V10',
   analysis: 'M4 20V4 M4 20H21 M8 16V11 M13 16V6 M18 16V9',
   cube: 'M12 2L21 7V17L12 22L3 17V7Z M3 7L12 12L21 7 M12 12V22 M8 4L17 9',

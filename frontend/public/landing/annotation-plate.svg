@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 450" fill="none">
+  <defs>
+    <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z" fill="#435570"/></marker>
+  </defs>
+  <rect width="680" height="450" fill="#EEF2F6"/>
+  <rect x="34" y="30" width="612" height="390" rx="4" fill="#FCFDFE" stroke="#CCD5DF"/>
+  <path d="M60 397H619M60 53H619" stroke="#E4E9EF"/>
+  <path d="M213 117H501V309H213Z" fill="#F3F7FB" stroke="#26384E" stroke-width="2"/>
+  <circle cx="357" cy="213" r="48" fill="white" stroke="#26384E" stroke-width="2"/>
+  <path d="M357 134V291M278 213H436" stroke="#8093A8" stroke-width="1" stroke-dasharray="9 4 2 4"/>
+  <g stroke="#435570" stroke-width="1.1">
+    <path d="M213 112V75M501 112V75M213 88H501M211 117H172M211 309H172M181 117V309"/>
+    <path d="M214 88H500M181 118V308" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <path d="M395 181L438 142H503" marker-start="url(#arrow)"/>
+  </g>
+  <g fill="#FCFDFE">
+    <rect x="331" y="76" width="52" height="24"/>
+    <rect x="169" y="201" width="24" height="24"/>
+  </g>
+  <g fill="#283950" font-family="Inter, Arial, sans-serif" font-size="16" font-weight="600">
+    <text x="357" y="94" text-anchor="middle">120</text>
+    <text x="181" y="219" text-anchor="middle">80</text>
+    <text x="443" y="136">⌀40 ±0.10</text>
+  </g>
+  <path d="M214 258l-10-6v12zM446 308l-6 11h12z" fill="#1E4F8C"/>
+  <g stroke="#1E4F8C" stroke-width="1.3">
+    <path d="M204 258h-39v23M446 318v27"/>
+    <rect x="152" y="281" width="26" height="26"/>
+    <rect x="433" y="345" width="26" height="26"/>
+    <path d="M356 262v85H263" marker-start="url(#arrow)"/>
+    <rect x="129" y="333" width="134" height="28" fill="#FBFDFF"/>
+    <path d="M156 333v28m57-28v28m25-28v28"/>
+    <circle cx="142.5" cy="347" r="5.5"/><path d="M142.5 339v16m-8-8h16"/>
+  </g>
+  <g fill="#1E4F8C" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="700" text-anchor="middle">
+    <text x="165" y="300">B</text><text x="446" y="364">A</text>
+    <text x="184" y="352">⌀0.20</text><text x="225" y="352">A</text><text x="251" y="352">B</text>
+  </g>
+  <text x="612" y="384" text-anchor="end" fill="#516277" font-family="Inter, Arial, sans-serif" font-size="13">Dimensions in mm</text>
+</svg>

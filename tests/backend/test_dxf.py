@@ -1,7 +1,10 @@
 import io
 import ezdxf
+import pytest
 from fastapi.testclient import TestClient
 from app.main import app
+
+pytestmark = pytest.mark.usefixtures('engineering_session')
 
 client = TestClient(app)
 

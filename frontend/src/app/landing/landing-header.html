@@ -1,0 +1,151 @@
+<a class="skip" href="#main-content" (click)="goToSection('main-content')">Skip to content</a>
+<header class="site-header">
+  <div class="topbar">
+    <a class="logo" href="#top" aria-label="T360 home" (click)="goToSection('top')">
+      <svg width="29" height="29" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <rect width="32" height="32" rx="6" fill="#1264E5" />
+        <path
+          d="M8 9h16M16 9v14M9 14v8h3M23 14v8h-3"
+          stroke="#FFF"
+          stroke-width="2.2"
+          stroke-linejoin="round"
+        />
+      </svg>
+      <span>T360</span>
+    </a>
+
+    <button
+      class="mobile-toggle"
+      id="landing-mobile-trigger"
+      type="button"
+      aria-controls="landing-navigation"
+      [attr.aria-expanded]="mobileOpen()"
+      [attr.aria-label]="mobileOpen() ? 'Close navigation' : 'Open navigation'"
+      (click)="toggleMobile()"
+    >
+      @if (mobileOpen()) {
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <path
+            d="m5 5 10 10M15 5 5 15"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+          />
+        </svg>
+      } @else {
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <path
+            d="M3 6h14M3 10h14M3 14h14"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+          />
+        </svg>
+      }
+    </button>
+
+    <div id="landing-navigation" class="navigation" [class.is-open]="mobileOpen()">
+      <nav class="primary-nav" aria-label="Main navigation">
+        @for (menu of menus; track menu.id) {
+          <div class="disclosure" (focusout)="leaveMenu($event, menu.id)">
+            <button
+              class="nav-link"
+              type="button"
+              [id]="'landing-trigger-' + menu.id"
+              [attr.aria-controls]="'landing-menu-' + menu.id"
+              [attr.aria-expanded]="openMenu() === menu.id"
+              (click)="toggleMenu(menu.id)"
+              (keydown)="openWithArrow($event, menu.id)"
+            >
+              {{ menu.label }}
+              <span class="chevron" aria-hidden="true"></span>
+            </button>
+            <div
+              class="menu-panel"
+              [class.product-panel]="menu.id === 'product'"
+              [id]="'landing-menu-' + menu.id"
+              [attr.aria-labelledby]="'landing-trigger-' + menu.id"
+              role="group"
+              [hidden]="openMenu() !== menu.id"
+              (keydown)="moveWithArrow($event, menu.id)"
+            >
+              @for (group of menu.groups; track $index) {
+                <div class="link-group">
+                  @if (group.title) {
+                    <h2>{{ group.title }}</h2>
+                  }
+                  <ul>
+                    @for (link of group.links; track link.fragment) {
+                      <li>
+                        <a [attr.href]="'#' + link.fragment" (click)="goToSection(link.fragment)">{{
+                          link.label
+                        }}</a>
+                      </li>
+                    }
+                    @if (menu.id === 'resources' && githubUrl()) {
+                      <li><a [href]="githubUrl()" (click)="closeNavigation()">GitHub</a></li>
+                    }
+                  </ul>
+                </div>
+              }
+            </div>
+          </div>
+        }
+        <a class="nav-link" href="#about" (click)="goToSection('about')">About</a>
+      </nav>
+
+      <div class="account-actions">
+        @if (account(); as user) {
+          <a class="primary-button" routerLink="/dashboard" (click)="closeNavigation()"
+            >Open Workspace</a
+          >
+          <div class="account-disclosure" (focusout)="leaveMenu($event, 'account')">
+            <button
+              class="nav-link account-trigger"
+              id="landing-trigger-account"
+              type="button"
+              [attr.aria-label]="user.first_name + ' account menu'"
+              [attr.aria-expanded]="openMenu() === 'account'"
+              aria-controls="landing-menu-account"
+              (click)="toggleMenu('account')"
+              (keydown)="openWithArrow($event, 'account')"
+            >
+              <span class="account-name">{{ user.first_name }}</span>
+              <span class="chevron" aria-hidden="true"></span>
+            </button>
+            <div
+              class="menu-panel account-panel"
+              id="landing-menu-account"
+              role="group"
+              aria-labelledby="landing-trigger-account"
+              [hidden]="openMenu() !== 'account'"
+              (keydown)="moveWithArrow($event, 'account')"
+            >
+              <ul>
+                <li><a routerLink="/profile" (click)="closeNavigation()">Your profile</a></li>
+                <li>
+                  <a routerLink="/settings/account" (click)="closeNavigation()">Account settings</a>
+                </li>
+                <li>
+                  <button type="button" [disabled]="signingOut()" (click)="signOut()">
+                    {{ signingOut() ? 'Signing out…' : 'Sign out' }}
+                  </button>
+                </li>
+              </ul>
+              @if (signOutError()) {
+                <p class="sign-out-error" role="alert">{{ signOutError() }}</p>
+              }
+            </div>
+          </div>
+        } @else {
+          <a class="nav-link" id="landing-sign-in" routerLink="/login" (click)="closeNavigation()"
+            >Sign In</a
+          >
+          <a class="primary-button" routerLink="/register" (click)="closeNavigation()"
+            >Get Started</a
+          >
+        }
+      </div>
+    </div>
+  </div>
+</header>

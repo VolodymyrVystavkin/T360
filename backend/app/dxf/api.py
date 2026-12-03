@@ -43,6 +43,11 @@ async def import_dxf(request: Request):
     return result
 
 
+@router.post('/validate-native', response_model=Sketch)
+def validate_native(sketch: Sketch):
+    return sketch
+
+
 @router.post('/export-dxf')
 def export_dxf(sketch: Sketch):
     if not sketch.units:

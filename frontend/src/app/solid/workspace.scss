@@ -1,0 +1,151 @@
+:host {
+  display: block;
+}
+.solid-workspace {
+  padding: clamp(12px, 2vw, 26px);
+}
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-block-end: 1rem;
+}
+h1 {
+  margin: 0;
+}
+h2 {
+  font-size: 1rem;
+  margin-block: 0 0.7rem;
+}
+small,
+p {
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.work-area {
+  display: grid;
+  grid-template-columns: minmax(175px, 220px) minmax(260px, 1fr) minmax(160px, 210px);
+  gap: 12px;
+  align-items: start;
+}
+.panel,
+.view {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.panel {
+  padding: 0.75rem;
+}
+.actions,
+.view-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+.view-toolbar {
+  padding: 0.5rem;
+}
+.view-toolbar label {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+.view-status {
+  margin: 0.5rem;
+  font-size: 0.78rem;
+}
+button,
+.file-button,
+select,
+input {
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+button,
+.file-button {
+  padding: 0.35rem 0.55rem;
+  cursor: pointer;
+}
+button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.file-button {
+  position: relative;
+}
+.file-button:focus-within {
+  outline: 2px solid var(--brand);
+}
+.file-button input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  cursor: pointer;
+}
+.feature {
+  display: block;
+  width: 100%;
+  margin-block: 0.3rem;
+  text-align: left;
+}
+.active {
+  background: var(--brand-subtle);
+  color: var(--brand-hover);
+}
+fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0.7rem 0 0;
+  min-width: 0;
+}
+legend {
+  font-weight: 600;
+}
+form label {
+  display: block;
+  margin-block: 0.45rem;
+}
+form input,
+form select {
+  display: block;
+  width: 100%;
+  margin-block-start: 0.2rem;
+  padding: 0.3rem;
+}
+.coordinates {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.25rem;
+}
+dl {
+  margin: 0.5rem 0;
+}
+dt {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+dd {
+  margin: 0 0 0.5rem;
+}
+.error {
+  color: var(--danger, #9f1239);
+}
+@media (max-width: 1000px) {
+  .work-area {
+    grid-template-columns: minmax(175px, 220px) 1fr;
+  }
+}
+@media (max-width: 700px) {
+  .work-area {
+    grid-template-columns: 1fr;
+  }
+}

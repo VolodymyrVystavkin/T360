@@ -1,0 +1,31 @@
+<footer class="site-footer">
+  <div class="footer-grid">
+    <div class="footer-brand">
+      <a href="#top" aria-label="T360, back to top"
+        ><img src="/landing/t360-mark.svg" width="28" height="28" alt="" /> T360</a
+      >
+      <p>Tolerance 360 brings CAD and dimensional engineering into one browser-based workbench.</p>
+    </div>
+    <nav aria-label="Product footer">
+      <h2>Product</h2>
+      <a href="#sketching">Sketch</a><a href="#modeling">3D Modeling</a
+      ><a href="#analysis">Tolerance Analysis</a><a href="#gdt">GD&T</a>
+    </nav>
+    <nav aria-label="Resources footer">
+      <h2>Resources</h2>
+      <a href="#documentation">Documentation</a><a href="#tutorials">Tutorials</a
+      ><a href="#engineering-guides">Engineering Guides</a
+      ><a href="#release-notes">Release Notes</a>
+    </nav>
+    <nav aria-label="Company footer">
+      <h2>Company</h2>
+      <a href="#about">About T360</a>
+    </nav>
+    @if (termsUrl(); as termsUrl) {
+      <nav aria-label="Legal footer">
+        <h2>Legal</h2>
+        <a [href]="termsUrl">Terms of Service</a>
+      </nav>
+    }
+  </div>
+</footer>

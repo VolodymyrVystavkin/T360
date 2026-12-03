@@ -1,0 +1,274 @@
+:host {
+  display: block;
+  color: #111315;
+  --clearance-blue: #1264e5;
+  --clearance-muted: #64686e;
+  --clearance-line: #dce0e6;
+}
+
+.demo {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--clearance-line);
+  border-radius: 12px;
+  background: var(--clearance-line);
+}
+
+.diagram {
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  margin: 0;
+  padding: clamp(1rem, 3vw, 2rem);
+  background: #f3f4f5;
+}
+
+.diagram figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.375rem 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.diagram figcaption span,
+.control-note,
+.unit {
+  color: var(--clearance-muted);
+  font-size: 0.875rem;
+}
+
+.geometry {
+  display: block;
+  width: 100%;
+  max-width: 38rem;
+  height: auto;
+  margin: auto;
+  overflow: hidden;
+  shape-rendering: geometricPrecision;
+}
+
+.geometry text {
+  fill: #4d5664;
+  font-size: 5.1px;
+  font-weight: 600;
+}
+
+.dimension,
+.ticks,
+.plate-outline,
+.coordinate-axes,
+.center-mark,
+.witness {
+  fill: none;
+}
+
+.dimension,
+.ticks {
+  stroke: #8e99a8;
+  stroke-width: 0.35;
+}
+.ticks {
+  stroke-width: 0.5;
+}
+.plate-outline {
+  stroke: #647490;
+  stroke-width: 0.6;
+}
+.coordinate-axes {
+  stroke: #63728b;
+  stroke-width: 0.5;
+}
+.geometry .axis-label {
+  font-size: 4.25px;
+}
+.hole {
+  fill: #fff;
+  stroke: var(--clearance-blue);
+  stroke-width: 0.85;
+}
+.hole.breach {
+  fill: #f9e0de;
+  stroke: #a4261b;
+}
+.witness {
+  stroke: #5586cb;
+  stroke-width: 0.55;
+  stroke-dasharray: 1.5 1;
+}
+.center-mark {
+  stroke: #3e6daf;
+  stroke-width: 0.55;
+}
+
+.controls {
+  min-width: 0;
+  padding: clamp(1rem, 3vw, 2.5rem);
+  background: #fff;
+}
+
+fieldset,
+dl,
+dd {
+  margin: 0;
+}
+fieldset {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+legend {
+  padding: 0;
+  margin-bottom: 1rem;
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.875rem;
+}
+
+.fields label {
+  display: grid;
+  gap: 0.375rem;
+  min-width: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.diameter-field {
+  grid-column: 1 / -1;
+}
+
+.input-shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.25rem;
+  padding-right: 0.75rem;
+  min-height: 2.75rem;
+  border: 1px solid #b9c0ca;
+  border-radius: 5px;
+  background: #fff;
+}
+
+.input-shell:focus-within {
+  border-color: var(--clearance-blue);
+  outline: 2px solid var(--clearance-blue);
+  outline-offset: 2px;
+}
+
+.input-shell:has(input[aria-invalid='true']) {
+  border-color: #a4261b;
+}
+
+input {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.625rem;
+  padding: 0.25rem 0.625rem;
+  border: 0;
+  color: #111315;
+  background: transparent;
+  font: inherit;
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+
+.control-note {
+  margin: 0.875rem 0 1.125rem;
+}
+.sides {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+.sides div {
+  border-top: 1px solid var(--clearance-line);
+  padding-top: 0.5rem;
+  min-width: 0;
+}
+.sides dt,
+.summary dt {
+  color: var(--clearance-muted);
+  font-size: 0.875rem;
+}
+.sides dd {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.summary {
+  display: grid;
+  gap: 0.35rem;
+  margin-top: 1rem;
+  padding: 0.875rem 1rem;
+  border-radius: 5px;
+  background: #f3f4f5;
+}
+
+.summary dd {
+  line-height: 1.2;
+  font-size: clamp(1.5rem, 3vw, 2rem);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+}
+
+.summary dd span {
+  font-size: 0.875rem;
+  font-weight: 500;
+  letter-spacing: normal;
+}
+.summary p {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #9b271d;
+}
+.summary .valid {
+  color: #14624c;
+}
+
+.reset {
+  min-height: 2.75rem;
+  margin-top: 0.5rem;
+  padding: 0 0.25rem;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #0953bb;
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.reset:hover {
+  text-decoration: underline;
+}
+.reset:focus-visible {
+  outline: 2px solid var(--clearance-blue);
+  outline-offset: 2px;
+}
+
+@media (max-width: 49rem) {
+  .demo {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 23rem) {
+  .sides {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

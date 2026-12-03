@@ -1,6 +1,7 @@
 import { Sketch } from './model';
 import { geometryError } from './geometry-validation';
 import { removeOrphanAnnotations, syncAnnotations } from './annotations';
+import { transformTools } from './transform';
 
 export const sketchTools = [
   'select',
@@ -8,8 +9,19 @@ export const sketchTools = [
   'line',
   'polyline',
   'rectangle',
+  'centerRectangle',
   'circle',
+  'threePointCircle',
+  'polygon',
   'arc',
+  'continueArc',
+  ...transformTools,
+  'trim',
+  'extend',
+  'split',
+  'offset',
+  'fillet',
+  'chamfer',
   'measure',
   'dimension',
   'diameter',

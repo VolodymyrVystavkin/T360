@@ -2,7 +2,10 @@ import math
 
 import pytest
 from fastapi.testclient import TestClient
-from app.main import AnalysisRequest, analyze, app
+from app.main import app
+from app.tolerance import AnalysisRequest, Component, analyze
+
+pytestmark = pytest.mark.usefixtures('engineering_session')
 
 client = TestClient(app)
 PAYLOAD = {'components': [
@@ -55,3 +58,23 @@ def test_api():
 ])
 def test_invalid_requests(update):
     assert client.post('/api/tolerance/analyze', json={**PAYLOAD, **update}).status_code == 422
+
+
+def test_plate_width_minus_diameter_acceptance_and_normal_distribution():
+    request = AnalysisRequest(
+        components=[Component(name='Width', nominal=120, tolerance=1),
+                    Component(name='Diameter', nominal=40, tolerance=1, coefficient=-1)],
+        lower_spec=79, upper_spec=81, samples=150000, seed=77,
+    )
+    result = analyze(request)
+    assert result.nominal == 80
+    assert (result.worst_case.lower, result.worst_case.upper) == (78, 82)
+    assert result.rss.half_width == pytest.approx(2**.5)
+    assert result.monte_carlo.yield_percent == pytest.approx(75, abs=.5)
+    assert analyze(request) == result
+    request.lower_spec, request.upper_spec = -1, 1
+    assert any('nominal output (80)' in warning for warning in analyze(request).insights)
+    request.components = [Component(name='Centered normal', nominal=80, tolerance=1,
+                                    distribution={'kind': 'normal', 'mean': 0, 'standard_deviation': 1})]
+    request.lower_spec, request.upper_spec = 79, 81
+    assert analyze(request).monte_carlo.yield_percent == pytest.approx(68.27, abs=.5)

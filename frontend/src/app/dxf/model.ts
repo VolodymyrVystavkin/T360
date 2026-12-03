@@ -1,5 +1,8 @@
 import { newId } from '../core/id';
+import type { SketchConstraint } from './constraint-types';
+import type { EngineeringAnnotation } from '../gdt/model';
 export type Point = [number, number];
+export type FeatureRole = 'hole' | 'reference' | 'boundary';
 export interface PolylineSegment {
   type: 'line';
   start_index: number;
@@ -25,6 +28,7 @@ export interface Entity {
   source_type?: string | null;
   revision?: number;
   construction?: boolean;
+  feature_role?: FeatureRole | null;
   segments?: PolylineSegment[] | null;
 }
 export const ANNOTATION_LAYER = 'ASME Y14.5';
@@ -67,7 +71,16 @@ export interface Sketch {
   units: string | null;
   entities: Entity[];
   warnings: string[];
+  import_report?: {
+    version: string;
+    original_insunits: number;
+    editable_entity_count: number;
+    flattened_insert_count: number;
+    unsupported: { entity_or_reason: string; count: number }[];
+  } | null;
   annotations: Annotation[];
+  constraints?: SketchConstraint[];
+  gdt?: EngineeringAnnotation[];
   layers: string[];
   hidden_layers: string[];
 }

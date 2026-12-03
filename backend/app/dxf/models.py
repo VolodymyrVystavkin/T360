@@ -1,13 +1,14 @@
 """Native sketch validation; annotations are measurements, never constraints."""
 import math
 import uuid
-from typing import Literal
+from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 Coordinate = float
 ANNOTATION_LAYER = 'ASME Y14.5'
 UNITS = Literal['mm', 'cm', 'm', 'in', 'ft']
 Point = tuple[float, float]
+FeatureRole = Literal['hole', 'reference', 'boundary']
 
 class PolylineSegment(BaseModel):
     model_config = ConfigDict(extra='forbid')
@@ -29,6 +30,7 @@ class Entity(BaseModel):
     closed: bool = False
     revision: int = Field(default=1, ge=1, strict=True)
     construction: bool = Field(default=False, strict=True)
+    feature_role: FeatureRole | None = None
     segments: list[PolylineSegment] | None = Field(default=None, max_length=10000)
 
     @model_validator(mode='after')
@@ -40,6 +42,12 @@ class Entity(BaseModel):
             raise ValueError('Wrong point count')
         if self.type == 'polyline' and len(self.points) < 2:
             raise ValueError('Polyline needs two points')
+        if self.feature_role == 'hole' and self.type != 'circle':
+            raise ValueError('A confirmed hole requires a circle')
+        if self.feature_role == 'boundary' and not (
+            self.type == 'circle' or self.type == 'polyline' and self.closed
+        ):
+            raise ValueError('An explicit boundary requires a circle or a closed polyline')
         if self.type == 'polyline':
             expected_segments = [PolylineSegment(start_index=i, end_index=(i+1) % len(self.points))
                                  for i in range(len(self.points) - (0 if self.closed else 1))]
@@ -101,6 +109,125 @@ class Annotation(StrictModel):
     source_signature: str = Field(default='', max_length=100)
 
 
+class ConstraintReference(StrictModel):
+    entity_id: str = Field(min_length=1, max_length=100)
+    vertex: int | None = Field(default=None, ge=0, strict=True)
+
+
+class SketchConstraint(StrictModel):
+    id: str = Field(min_length=1, max_length=100)
+    kind: Literal['coincident', 'horizontal', 'vertical', 'parallel', 'perpendicular', 'tangent',
+                  'concentric', 'equal_length', 'equal_radius', 'fixed', 'symmetric', 'collinear',
+                  'distance', 'horizontal_distance', 'vertical_distance', 'radius', 'diameter', 'angle']
+    refs: list[ConstraintReference] = Field(min_length=1, max_length=3)
+    value: float | None = Field(default=None, ge=-2e9, le=2e9)
+    anchor: list[float] | None = Field(default=None, min_length=1, max_length=24)
+    label: str | None = Field(default=None, max_length=80)
+
+    @model_validator(mode='after')
+    def shape(self):
+        dimensional = self.kind in ('distance', 'horizontal_distance', 'vertical_distance',
+                                    'radius', 'diameter', 'angle')
+        if dimensional != (self.value is not None):
+            raise ValueError('Driving dimensional constraints require exactly one value')
+        if self.kind in ('radius', 'diameter') and self.value <= 0:
+            raise ValueError('A driving radius or diameter must be positive')
+        if self.kind == 'distance' and self.value < 0:
+            raise ValueError('Distance must be nonnegative')
+        if self.kind == 'angle' and not 0 <= self.value <= 180:
+            raise ValueError('Included angle must be between 0 and 180 degrees')
+        if self.anchor is not None and (self.kind != 'fixed' or any(abs(v) > 1e9 for v in self.anchor)):
+            raise ValueError('Anchor coordinates apply only to fixed constraints')
+        allowed = {'fixed': (1,), 'radius': (1,), 'diameter': (1,), 'horizontal': (1, 2),
+                   'vertical': (1, 2), 'symmetric': (3,)}.get(self.kind, (2,))
+        if len(self.refs) not in allowed or len({(r.entity_id, r.vertex) for r in self.refs}) != len(self.refs):
+            raise ValueError('Constraint requires the corresponding distinct geometry references')
+        return self
+
+
+GdtId = Annotated[str, Field(min_length=1, max_length=100)]
+
+
+class DatumFeature(StrictModel):
+    id: GdtId
+    kind: Literal['datum']
+    entity_id: GdtId
+    label: str = Field(pattern=r'^[A-Z]{1,2}$')
+
+
+class DatumFrame(StrictModel):
+    id: GdtId
+    kind: Literal['datum_frame']
+    name: str = Field(min_length=1, max_length=80)
+    datum_ids: list[GdtId] = Field(min_length=1, max_length=3)
+
+
+class FeatureControl(StrictModel):
+    id: GdtId
+    kind: Literal['feature_control']
+    entity_id: GdtId
+    characteristic: Literal['position', 'flatness', 'straightness', 'parallelism', 'perpendicularity',
+                            'circularity', 'line_profile', 'surface_profile']
+    tolerance: float = Field(ge=0, le=1e9)
+    zone: Literal['linear', 'diametrical'] = 'linear'
+    modifier: Literal['MMC', 'LMC'] | None = None
+    datum_frame_id: GdtId | None = None
+
+
+class DimensionDesignation(StrictModel):
+    id: GdtId
+    kind: Literal['dimension_designation']
+    annotation_id: GdtId
+    designation: Literal['basic', 'reference']
+
+
+GdtRecord = Annotated[DatumFeature | DatumFrame | FeatureControl | DimensionDesignation,
+                      Field(discriminator='kind')]
+
+
+class UnsupportedDxf(StrictModel):
+    entity_or_reason: str
+    count: int = Field(gt=0)
+
+
+class DxfImportReport(StrictModel):
+    version: str
+    original_insunits: int
+    editable_entity_count: int = Field(ge=0)
+    flattened_insert_count: int = Field(ge=0)
+    unsupported: list[UnsupportedDxf]
+
+
+def validate_gdt(records, entities, annotations):
+    eligible = {e.id: e for e in entities if not e.construction and e.feature_role != 'reference'}
+    datums = {item.id: item for item in records if isinstance(item, DatumFeature)}
+    frames = {item.id: item for item in records if isinstance(item, DatumFrame)}
+    dimension_ids = {item.id for item in annotations}
+    designations = set()
+    if len({datum.label for datum in datums.values()}) != len(datums):
+        raise ValueError('Datum labels must be unique in a sketch')
+    for item in records:
+        if isinstance(item, (DatumFeature, FeatureControl)) and item.entity_id not in eligible:
+            raise ValueError('GD&T requires an existing engineering geometry entity')
+        if isinstance(item, DatumFrame):
+            if len(set(item.datum_ids)) != len(item.datum_ids) or any(id not in datums for id in item.datum_ids):
+                raise ValueError('Datum frame references must be existing and distinct')
+        if isinstance(item, FeatureControl):
+            if item.datum_frame_id and item.datum_frame_id not in frames:
+                raise ValueError('Feature control references a missing datum frame')
+            if item.datum_frame_id and item.characteristic in ('flatness', 'straightness', 'circularity'):
+                raise ValueError('Form controls do not reference a datum frame')
+            circular = eligible[item.entity_id].type == 'circle'
+            if item.modifier and not (circular and item.characteristic == 'position' and item.zone == 'diametrical'):
+                raise ValueError('This workspace records MMC/LMC for diametrical position on circles')
+            if item.zone == 'diametrical' and item.characteristic not in ('position', 'straightness', 'parallelism',
+                                                                        'perpendicularity'):
+                raise ValueError('The selected characteristic does not support the diametrical zone in this workspace')
+        if isinstance(item, DimensionDesignation):
+            if item.annotation_id not in dimension_ids or item.annotation_id in designations:
+                raise ValueError('Choose an existing dimension with no other designation')
+            designations.add(item.annotation_id)
+
 def bounds(entities):
     points = []
     for e in entities:
@@ -158,19 +285,28 @@ class Sketch(StrictModel):
     units: UNITS | None = None
     entities: list[Entity] = Field(max_length=10000)
     annotations: list[Annotation] = Field(default_factory=list, max_length=2000)
+    constraints: list[SketchConstraint] = Field(default_factory=list, max_length=100)
+    gdt: list[GdtRecord] = Field(default_factory=list, max_length=1000)
     layers: list[str] = Field(default_factory=list, max_length=1000)
     hidden_layers: list[str] = Field(default_factory=list, max_length=1000)
     warnings: list[str] = Field(default_factory=list, max_length=1000)
+    import_report: DxfImportReport | None = None
 
     @model_validator(mode='after')
     def consistency(self):
-        ids = [e.id for e in self.entities] + [a.id for a in self.annotations]
+        ids = ([e.id for e in self.entities] + [a.id for a in self.annotations]
+               + [c.id for c in self.constraints] + [g.id for g in self.gdt])
         if len(set(ids)) != len(ids):
-            raise ValueError('Entity and annotation IDs must be unique')
+            raise ValueError('Sketch record IDs must be unique')
         self.layers = list(dict.fromkeys(['Geometry', ANNOTATION_LAYER, *self.layers, *(e.layer for e in self.entities)]))
         if any(not name or len(name) > 100 or any(c in name for c in '<>/\\":;?*|=\n\r') for name in self.layers + self.hidden_layers):
             raise ValueError('Invalid layer name')
         by_id = {e.id: e for e in self.entities}
+        for constraint in self.constraints:
+            for ref in constraint.refs:
+                entity = by_id.get(ref.entity_id)
+                if entity is None or (ref.vertex is not None and ref.vertex >= len(entity.points)):
+                    raise ValueError('Constraint references missing geometry or vertex')
         for a in self.annotations:
             if a.status != 'valid':
                 continue  # Flagged native state can be saved; DXF export rejects it explicitly.
@@ -179,4 +315,5 @@ class Sketch(StrictModel):
                 raise ValueError('Annotation measured value does not match referenced geometry')
             if a.units != ('deg' if a.type == 'angular' else self.units):
                 raise ValueError('Annotation units do not match drawing units')
+        validate_gdt(self.gdt, self.entities, self.annotations)
         return self

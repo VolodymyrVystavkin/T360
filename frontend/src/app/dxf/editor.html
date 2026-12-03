@@ -176,8 +176,81 @@
           {{ sketch.entities.length }} entities</span
         >
       </section>
-      @if (['line', 'rectangle', 'circle', 'measure', 'polyline', 'arc'].includes(tool)) {
+      @if (sizedEdit) {
         <div class="drawing-input">
+          <label
+            >{{
+              tool === 'fillet' ? 'Radius' : tool === 'chamfer' ? 'Equal setback' : 'Signed offset'
+            }}
+            ({{ sketch.units || 'drawing units' }})
+            <input
+              type="number"
+              step="any"
+              [(ngModel)]="editSize"
+              (ngModelChange)="refreshDrawingPreview()"
+            />
+          </label>
+          @if (tool === 'offset') {
+            <p class="hint">Positive is left of a line’s direction or outward from a center.</p>
+          } @else {
+            <p class="hint">Use two lines with a shared endpoint.</p>
+          }
+          <button type="button" (click)="applySizedEdit()">Apply {{ tool }}</button>
+          <button type="button" (click)="setTool('select')">Cancel</button>
+        </div>
+      }
+      @if (
+        transformTool ||
+        [
+          'line',
+          'rectangle',
+          'centerRectangle',
+          'polygon',
+          'circle',
+          'threePointCircle',
+          'measure',
+          'polyline',
+          'arc',
+          'continueArc',
+        ].includes(tool)
+      ) {
+        <div class="drawing-input">
+          @if (onePointTransform) {
+            <label
+              >{{ tool === 'rotate' ? 'Rotation, CCW (°)' : 'Scale factor' }}
+              <input
+                type="number"
+                step="any"
+                [(ngModel)]="transformAmount"
+                (ngModelChange)="refreshDrawingPreview()"
+              />
+            </label>
+          }
+          @if (tool === 'pattern') {
+            <label
+              >Total instances
+              <input
+                type="number"
+                min="2"
+                max="100"
+                step="1"
+                [(ngModel)]="patternCount"
+                (ngModelChange)="refreshDrawingPreview()"
+            /></label>
+            <p class="hint">The distance between the two picks sets the spacing.</p>
+          }
+          @if (tool === 'polygon') {
+            <label
+              >Sides
+              <input
+                type="number"
+                min="3"
+                max="128"
+                step="1"
+                [(ngModel)]="polygonSides"
+                (ngModelChange)="refreshDrawingPreview()"
+            /></label>
+          }
           @if (tool === 'circle') {
             <label
               >Size mode<select [(ngModel)]="circleSizeMode">
@@ -214,6 +287,8 @@
             @if (
               arcMethod === 'Start, Center, End' ||
               arcMethod === 'Start, Center, Length' ||
+              arcMethod === 'Center, Start, End' ||
+              arcMethod === 'Center, Start, Length' ||
               arcMethod === 'Start, End, Radius'
             ) {
               <label class="check"
@@ -293,7 +368,8 @@
         >Snap tolerance (pixels)<input type="number" min="1" max="50" [(ngModel)]="snapTolerance"
       /></label>
       <p class="hint">
-        Priority: endpoint, midpoint, center, quadrant, nearest, grid. Hidden layers are excluded.
+        Snaps include intersections. With a starting point, line and polyline tools can snap
+        perpendicular or tangent.
       </p>
       <label class="check"
         ><input type="checkbox" [(ngModel)]="grid" (change)="render()" /> Show grid</label
@@ -356,6 +432,31 @@
           maxlength="100"
         /><button (click)="addLayer()" [disabled]="!canEdit" aria-label="Add layer">+</button>
       </div>
+      <sketch-geometry-panel
+        [sketch]="sketch"
+        [version]="geometryVersion"
+        [snapshot]="snapshotGeometry"
+        [selected]="selectionIds"
+        [editable]="canEdit"
+        [measurement]="geometryMeasurement"
+        (sourceSelected)="highlightGeometry($event)"
+        (measured)="showMeasurement($event)"
+        (roleChanged)="setFeatureRole($event.id, $event.role)"
+        (study)="geometryStudyOpen = true; rightPanelOpen = true"
+        (clear)="clearMeasurement()"
+      />
+      <sketch-constraint-panel
+        [sketch]="sketch"
+        [ids]="selectionIds"
+        [version]="geometryVersion"
+        [constraints]="constraints"
+        [units]="sketch.units"
+        [editable]="canEdit"
+        [busy]="busy"
+        [result]="constraintResult"
+        (solve)="solveConstraints($event)"
+        (select)="highlightGeometry($event)"
+      />
       <details class="entity-explorer">
         <summary>Entity explorer · {{ sketch.entities.length }}</summary>
         @for (item of sketch.entities.slice(0, explorerLimit); track item.id) {
@@ -376,6 +477,13 @@
       </details>
       <details class="file-actions">
         <summary>File actions</summary>
+        <label class="button"
+          >Import native sketch
+          <input type="file" accept=".json" (change)="importNative($event)" [disabled]="busy" />
+        </label>
+        <button type="button" (click)="exportNative()" [disabled]="busy">
+          Export native sketch
+        </button>
         <button (click)="fresh()" [disabled]="busy">New drawing</button
         ><button (click)="demo()" [disabled]="busy">Load example</button
         ><button (click)="save()">Save in browser</button
@@ -385,6 +493,7 @@
         <strong>Geometry you can edit</strong>
         <p>Lines, circles, arcs and straight polylines. Draw rectangles as closed profiles.</p>
         <p>Scroll to zoom · Pan tool to move · Esc to select</p>
+        <p>Drag left to right for a window. Drag right to left to include crossing geometry.</p>
       </div>
     </aside>
     <div class="viewport">
@@ -427,6 +536,13 @@
           <ui-icon name="right" />
         </button>
       </div>
+      @if (geometryStudyOpen && geometryMeasurement) {
+        <geometry-study
+          [measurement]="geometryMeasurement"
+          [sketch]="sketch"
+          [snapshot]="snapshotGeometry"
+        />
+      }
       <fieldset class="property-fields" [disabled]="!canEdit">
         @if (currentAnnotation; as a) {
           <div class="entity-type">{{ a.type }} dimension</div>
@@ -626,13 +742,22 @@
       <span>X {{ cursor[0].toFixed(2) }} · Y {{ cursor[1].toFixed(2) }}</span
       ><span>{{ sketch.units || 'Units required' }}</span
       ><span>{{ zoom.toFixed(2) }} px/unit</span><span>{{ tool }}</span
-      ><span>{{ finished ? 'Finished' : 'Editing' }}</span
-      ><span>{{ selectedCount }} selected</span><span>{{ saveStatus }}</span>
+      ><span>{{ finished ? 'Finished' : 'Editing' }}</span>
+      @if (constraintResult; as solved) {
+        <span>{{ constraintStatusLabels[solved.status] }}</span>
+      }
+      <span>{{ selectedCount }} selected</span><span>{{ saveStatus }}</span>
     </div>
   </div>
   @if (sketch.warnings.length) {
     <div class="warnings">
       <strong>Interchange report</strong>
+      @if (sketch.import_report; as report) {
+        <p>
+          DXF {{ report.version }} · {{ report.editable_entity_count }} editable entities ·
+          {{ report.flattened_insert_count }} expanded inserts
+        </p>
+      }
       @for (warning of sketch.warnings; track $index) {
         <p>{{ warning }}</p>
       }

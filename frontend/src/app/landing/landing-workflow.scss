@@ -1,0 +1,66 @@
+:host {
+  display: block;
+}
+.steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.5rem;
+  border-bottom: 1px solid #dce1e7;
+}
+button {
+  min-width: 0;
+  padding: 0.9rem 0.3rem;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  color: #505963;
+  font-size: clamp(0.875rem, 2vw, 1rem);
+  font-weight: 650;
+  transition:
+    color var(--landing-motion, 180ms),
+    border-color var(--landing-motion, 180ms);
+}
+button[aria-selected='true'] {
+  border-color: #1264e5;
+  color: #074aaa;
+}
+button:hover {
+  color: #074aaa;
+}
+.stage {
+  display: grid;
+  grid-template-columns: minmax(0, 0.65fr) minmax(0, 1.35fr);
+  gap: clamp(1.75rem, 6vw, 6rem);
+  align-items: center;
+  padding-top: clamp(1.8rem, 4vw, 3rem);
+}
+h3 {
+  margin: 0 0 1rem;
+  font-size: clamp(1.75rem, 3.2vw, 2.8rem);
+  font-weight: 650;
+  line-height: 1.08;
+  letter-spacing: -0.05em;
+}
+p {
+  margin: 0;
+  color: #535b65;
+  font-size: 1rem;
+  line-height: 1.65;
+  max-width: 40ch;
+}
+t360-engineering-figure {
+  animation: enter var(--landing-motion, 180ms) ease-out both;
+}
+@keyframes enter {
+  from {
+    opacity: 0.45;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (max-width: 760px) {
+  .stage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

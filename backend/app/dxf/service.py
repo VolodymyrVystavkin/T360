@@ -19,8 +19,10 @@ def read_dxf(text):
     doc = ezdxf.read(io.StringIO(text))
     entities, skipped, dimensions = [], Counter(), []
     reserved_layer_geometry = 0
+    flattened_inserts = 0
     modelspace = doc.modelspace()
     def expanded(sources, prefix='', depth=0, inherited_layer='0'):
+        nonlocal flattened_inserts
         for index, source in enumerate(sources):
             path = f'{prefix}/{source.dxf.handle or index}'
             if source.dxftype() == 'INSERT':
@@ -32,6 +34,7 @@ def read_dxf(text):
                     continue
                 try:
                     children = source.virtual_entities(skipped_entity_callback=lambda entity, reason: skipped.update([f'INSERT {entity.dxftype()} {reason}']))
+                    flattened_inserts += 1
                     yield from expanded(children, path, depth+1, source.dxf.layer if source.dxf.layer != '0' else inherited_layer)
                 except (ValueError, ezdxf.DXFError):
                     skipped['INSERT unsupported transform'] += 1
@@ -63,6 +66,13 @@ def read_dxf(text):
             item['revision'] = metadata['revision']
         if isinstance(metadata, dict) and 'construction' in metadata:
             item['construction'] = metadata['construction']
+        if isinstance(metadata, dict) and not in_block:
+            role = metadata.get('feature_role')
+            if role == 'reference' or role == 'hole' and kind == 'CIRCLE' or (
+                role == 'boundary' and (kind == 'CIRCLE' or
+                                         kind in ('POLYLINE', 'LWPOLYLINE') and source.is_closed)
+            ):
+                item['feature_role'] = role
         elevation = source.dxf.get('elevation', 0) if source.dxf.is_supported('elevation') else 0
         elevated = any(elevation) if hasattr(elevation, '__iter__') else elevation not in (0, None)
         if elevated or tuple(source.dxf.get('extrusion', (0, 0, 1)) if source.dxf.is_supported('extrusion') else (0, 0, 1)) != (0, 0, 1):
@@ -109,6 +119,11 @@ def read_dxf(text):
               'entities': entities, 'warnings': warnings, 'layers': list(dict.fromkeys(['Geometry', ANNOTATION_LAYER, *(layer.dxf.name for layer in doc.layers if not layer.dxf.name.startswith('*'))])),
               'hidden_layers': [layer.dxf.name for layer in doc.layers if layer.is_off()]}
     sketch['annotations'] = read_dimensions(doc, sketch, dimensions)
+    sketch['import_report'] = {
+        'version': doc.dxfversion, 'original_insunits': doc.units,
+        'editable_entity_count': len(entities), 'flattened_insert_count': flattened_inserts,
+        'unsupported': [{'entity_or_reason': kind, 'count': count} for kind, count in skipped.items()],
+    }
     return sketch
 
 
@@ -134,7 +149,8 @@ def write_dxf(sketch):
         elif kind == 'arc': source = model.add_arc(points[0], entity['radius'], entity['start_angle'], entity['end_angle'], dxfattribs=attrs)
         elif kind == 'polyline': source = model.add_lwpolyline(points, close=entity['closed'], dxfattribs=attrs)
         put_metadata(doc, source, {'id': entity['id'], 'revision': entity.get('revision', 1),
-                                  'construction': entity.get('construction', False)})
+                                  'construction': entity.get('construction', False),
+                                  'feature_role': entity.get('feature_role')})
     write_dimensions(doc, sketch)
     output = io.StringIO()
     doc.write(output)

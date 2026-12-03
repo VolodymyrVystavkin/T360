@@ -1,0 +1,120 @@
+@switch (kind()) {
+  @case ('sketch') {
+    <figure class="figure drawing">
+      <figcaption><strong>Plate sketch</strong><span>XY plane · mm</span></figcaption>
+      <img
+        src="/landing/sketch-plate.svg"
+        width="680"
+        height="450"
+        loading="lazy"
+        decoding="async"
+        alt="Constrained rectangular plate with editable width, height and hole diameter dimensions"
+      />
+    </figure>
+  }
+  @case ('model') {
+    <figure class="figure model">
+      <figcaption><strong>Bearing support</strong><span>Isometric view</span></figcaption>
+      <img
+        src="/landing/modeling-detail.webp"
+        width="960"
+        height="620"
+        loading="lazy"
+        decoding="async"
+        alt="Isometric CAD render of an original machined bearing support with a through-bore and mounting holes"
+      />
+    </figure>
+  }
+  @case ('analysis') {
+    <figure class="figure analysis">
+      <figcaption><strong>Dimensional stack</strong><span>Seeded example</span></figcaption>
+      <div class="result">
+        <dl>
+          <div>
+            <dt>Worst-case range</dt>
+            <dd>78–82 <small>mm</small></dd>
+          </div>
+          <div>
+            <dt>RSS half-width</dt>
+            <dd>±1.41 <small>mm</small></dd>
+          </div>
+          <div>
+            <dt>Simulated yield</dt>
+            <dd>74.69<small>%</small></dd>
+          </div>
+        </dl>
+        <svg
+          viewBox="0 0 520 205"
+          role="img"
+          aria-label="Seeded Monte Carlo histogram of the example dimensional stack, centered on 80 millimeters"
+        >
+          <rect x="144" y="18" width="232" height="140" fill="#EDF4FF" />
+          <path d="M28 18H492M28 65H492M28 111H492M28 158H492" stroke="#D9E1EC" fill="none" />
+          <path d="M144 18V158M376 18V158" stroke="#6289BE" stroke-dasharray="4 4" />
+          @for (count of histogram; track $index) {
+            <rect
+              [attr.x]="30 + $index * 15.4"
+              [attr.y]="158 - count / 10"
+              width="11"
+              [attr.height]="count / 10"
+              rx="1"
+              [attr.fill]="$index >= 8 && $index <= 21 ? '#1264E5' : '#869DBA'"
+            />
+          }
+          <g fill="#43536A" font-size="13" text-anchor="middle">
+            <text x="29" y="181">78</text>
+            <text x="144" y="181">79</text>
+            <text x="260" y="181">80</text>
+            <text x="376" y="181">81</text>
+            <text x="491" y="181">82</text>
+          </g>
+        </svg>
+        <p>Independent uniform inputs · 20,000 samples · output limits 79–81 mm</p>
+      </div>
+    </figure>
+  }
+  @case ('gdt') {
+    <figure class="figure drawing">
+      <figcaption><strong>Geometry-linked drawing</strong><span>Datum references</span></figcaption>
+      <img
+        src="/landing/annotation-plate.svg"
+        width="680"
+        height="450"
+        loading="lazy"
+        decoding="async"
+        alt="Dimensioned plate drawing with a hole size tolerance, two datum symbols and a linked positional feature control frame"
+      />
+    </figure>
+  }
+  @case ('compare') {
+    <figure class="figure comparison">
+      <figcaption><strong>Hole position study</strong><span>120 × 80 mm plate</span></figcaption>
+      <div class="comparison-content">
+        <div>
+          <svg
+            viewBox="0 0 150 110"
+            role="img"
+            aria-label="Offset hole, with its center 36 millimeters from the left wall"
+          >
+            <rect x="15" y="15" width="120" height="80" rx="1" fill="#E6EEFA" stroke="#7390B4" />
+            <circle cx="51" cy="55" r="20" fill="white" stroke="#1264E5" stroke-width="1.6" />
+            <path d="M15 55H31M15 51V59M31 51V59" stroke="#1264E5" stroke-width="1.5" />
+          </svg>
+          <p>Offset hole<strong>16 mm</strong>minimum clearance</p>
+        </div>
+        <div>
+          <svg
+            viewBox="0 0 150 110"
+            role="img"
+            aria-label="Centered hole, with its center 60 millimeters from the left wall"
+          >
+            <rect x="15" y="15" width="120" height="80" rx="1" fill="#E6EEFA" stroke="#7390B4" />
+            <circle cx="75" cy="55" r="20" fill="white" stroke="#1264E5" stroke-width="1.6" />
+            <path d="M75 15V35M71 15H79M71 35H79" stroke="#1264E5" stroke-width="1.5" />
+          </svg>
+          <p>Centered hole<strong>20 mm</strong>minimum clearance</p>
+        </div>
+      </div>
+    </figure>
+  }
+}

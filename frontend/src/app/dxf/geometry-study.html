@@ -1,0 +1,89 @@
+<section class="study">
+  <h3>2D tolerance study</h3>
+  <p class="hint">
+    {{ measurementLabels[measurement().recipe.kind] }} · {{ measurement().value | number: '1.0-6' }}
+    {{ measurement().units }}
+  </p>
+  <form (ngSubmit)="run()" (input)="invalidate()" (change)="invalidate()">
+    <fieldset [disabled]="busy()">
+      <legend>Circle variations ({{ measurement().units }})</legend>
+      @for (row of rows(); track row.entity_id + row.parameter) {
+        <div class="variation">
+          <label class="check" [title]="row.entity_id">
+            <input type="checkbox" [(ngModel)]="row.enabled" [name]="'on-' + $index" />
+            {{ labels[row.parameter] }} · circle {{ row.entity_id.slice(0, 8) }}
+          </label>
+          @if (row.enabled) {
+            <label
+              >Distribution
+              <select [(ngModel)]="row.distribution" [name]="'kind-' + $index">
+                <option value="uniform">Uniform</option>
+                <option value="normal">Normal</option>
+              </select>
+            </label>
+            <label
+              >{{ row.distribution === 'uniform' ? 'Minimum deviation' : 'Mean deviation' }}
+              <input
+                type="number"
+                step="any"
+                [(ngModel)]="row.first"
+                [name]="'first-' + $index"
+                required
+              />
+            </label>
+            <label
+              >{{ row.distribution === 'uniform' ? 'Maximum deviation' : 'Standard deviation' }}
+              <input
+                type="number"
+                step="any"
+                [(ngModel)]="row.second"
+                [name]="'second-' + $index"
+                required
+              />
+            </label>
+          }
+        </div>
+      }
+      @if (pairedNormal(rows())) {
+        <label
+          >Correlation (optional)
+          <input type="number" min="-1" max="1" step="any" [(ngModel)]="rho" name="correlation" />
+        </label>
+      }
+      <label
+        >Lower absolute specification
+        <input type="number" step="any" [(ngModel)]="lower" name="lower" />
+      </label>
+      <label
+        >Upper absolute specification
+        <input type="number" step="any" [(ngModel)]="upper" name="upper" />
+      </label>
+      @if (
+        ['circle_clearance', 'circle_to_line', 'boundary_clearance'].includes(
+          measurement().recipe.kind
+        )
+      ) {
+        <label class="check">
+          <input type="checkbox" [(ngModel)]="rejectInterference" name="interference" /> Reject
+          interference
+        </label>
+      }
+      <label
+        >Samples <input type="number" min="100" max="200000" [(ngModel)]="samples" name="samples"
+      /></label>
+      <label
+        >Seed <input type="number" min="0" max="4294967295" [(ngModel)]="seed" name="seed"
+      /></label>
+      <button type="submit">{{ busy() ? 'Simulating…' : 'Run Monte Carlo' }}</button>
+    </fieldset>
+  </form>
+  @if (error()) {
+    <p role="alert">{{ error() }}</p>
+  }
+  @if (storageNotice()) {
+    <p role="status">{{ storageNotice() }}</p>
+  }
+  @if (result(); as data) {
+    <geometry-study-result [result]="data" />
+  }
+</section>

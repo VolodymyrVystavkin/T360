@@ -1,6 +1,7 @@
 :host {
   display: block;
 }
+.global-account-error { color: var(--error-text); background: var(--error-bg); margin: 0; padding: .65rem 1rem; }
 .app-layout {
   display: grid;
   grid-template-columns: 88px minmax(0, 1fr);
@@ -279,4 +280,22 @@ footer {
     gap: 16px;
     line-height: 1.7;
   }
+}
+.stack-variation {
+  min-width: 116px;
+}
+.stack-variation[open] {
+  min-width: 195px;
+}
+.stack-variation summary {
+  cursor: pointer;
+}
+.stack-variation label {
+  display: block;
+  margin-block: 7px;
+}
+.stack-variation input[type='number'],
+.stack-variation select {
+  display: block;
+  width: 100%;
 }

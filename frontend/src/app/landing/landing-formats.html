@@ -1,0 +1,27 @@
+<table class="format-table">
+  <caption class="visually-hidden">
+    T360 import, export and project capabilities
+  </caption>
+  <thead>
+    <tr>
+      <th scope="col">Format</th>
+      <th scope="col">Import or open</th>
+      <th scope="col">Export or save</th>
+    </tr>
+  </thead>
+  <tbody>
+    @for (format of formats; track format.name) {
+      <tr>
+        <th scope="row">{{ format.name }}</th>
+        <td>
+          @if (format.open) {
+            {{ format.open }}
+          } @else {
+            <span aria-hidden="true">—</span><span class="visually-hidden">Unavailable</span>
+          }
+        </td>
+        <td>{{ format.save }}</td>
+      </tr>
+    }
+  </tbody>
+</table>

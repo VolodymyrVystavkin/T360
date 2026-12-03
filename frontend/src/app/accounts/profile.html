@@ -1,0 +1,84 @@
+<main class="account-shell">
+  <header class="account-heading">
+    <div>
+      <h1>Your profile</h1>
+      <p>Manage the name and avatar on your T360 account.</p>
+    </div>
+    <a class="ui-button" routerLink="/settings/account">Account settings</a>
+  </header>
+  @if (session.account(); as account) {
+    <section class="account-card profile-card" aria-labelledby="profile-heading">
+      <div class="profile-identity">
+        @if (account.avatar_url && !avatarUnavailable()) {
+          <img
+            class="profile-avatar"
+            [src]="account.avatar_url"
+            referrerpolicy="no-referrer"
+            alt=""
+            (error)="avatarUnavailable.set(true)"
+          />
+        } @else {
+          <span class="profile-initials" aria-hidden="true">{{ initials() }}</span>
+        }
+        <div>
+          <h2 id="profile-heading">{{ account.first_name }} {{ account.last_name }}</h2>
+          <p>{{ account.email }}</p>
+        </div>
+      </div>
+      <dl>
+        <dt>Email status</dt>
+        <dd>{{ account.is_email_verified ? 'Verified' : 'Pending' }}</dd>
+        <dt>Member since</dt>
+        <dd>{{ account.created_at | date: 'longDate' }}</dd>
+        @if (account.last_login_at) {
+          <dt>Last sign-in</dt>
+          <dd>{{ account.last_login_at | date: 'medium' }}</dd>
+        }
+      </dl>
+      @if (error()) {
+        <p role="alert" class="account-error">{{ error() }}</p>
+      }
+      <p role="status" class="account-status">{{ notice() }}</p>
+      <form #form="ngForm" (ngSubmit)="save(form)" class="account-form" [attr.aria-busy]="busy()">
+        <div class="account-columns">
+          <label for="profile-first-name"
+            >First name
+            <input
+              id="profile-first-name"
+              name="first_name"
+              autocomplete="given-name"
+              required
+              maxlength="100"
+              [(ngModel)]="firstName"
+            />
+          </label>
+          <label for="profile-last-name"
+            >Last name
+            <input
+              id="profile-last-name"
+              name="last_name"
+              autocomplete="family-name"
+              required
+              maxlength="100"
+              [(ngModel)]="lastName"
+            />
+          </label>
+        </div>
+        <label for="avatar-url"
+          >Avatar URL (optional)
+          <input
+            id="avatar-url"
+            name="avatar"
+            type="url"
+            maxlength="2048"
+            autocomplete="photo"
+            [(ngModel)]="avatar"
+          />
+        </label>
+        <button class="ui-button primary" type="submit" [disabled]="form.invalid || busy()">
+          {{ busy() ? 'Saving…' : 'Save profile' }}
+        </button>
+      </form>
+    </section>
+  }
+</main>

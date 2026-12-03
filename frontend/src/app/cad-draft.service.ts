@@ -1,7 +1,9 @@
-import { Injectable, inject, signal } from '@angular/core';
+import { Injectable, inject, linkedSignal, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { AnalysisResult } from './analysis.service';
 import { Sketch, Entity, normalizeSketch } from './dxf/model';
+import type { Measurement } from './dxf/geometry-api';
+import { WorkspaceStorage } from './core/workspace-storage';
 
 export interface CadFeature {
   id: string; entity_ids: string[]; source_handle: string | null; drawing_id: string;
@@ -21,13 +23,16 @@ export interface DrawingState { name: string; sketch: Sketch }
 @Injectable({ providedIn: 'root' })
 export class CadDraftService {
   private http = inject(HttpClient);
-  drawing = signal<DrawingState | null>(this.read('t360-working-drawing'));
-  draft = signal<CadDraft | null>(this.read('t360-cad-draft'));
-  highlight = signal<{ ids: string[]; annotation: string | null } | null>(null);
-  storageError = signal('');
-  private read(key: string) { try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch { return null; } }
+  private storage = inject(WorkspaceStorage);
+  drawing = linkedSignal(() => this.storage.read<DrawingState>('t360-working-drawing'));
+  draft = linkedSignal(() => this.storage.read<CadDraft>('t360-cad-draft'));
+  highlight = linkedSignal((): { ids: string[]; annotation: string | null; measurement?: Measurement } | null => {
+    this.storage.scope();
+    return null;
+  });
+  storageError = linkedSignal(() => { this.storage.scope(); return ''; });
   private write(key: string, value: unknown) {
-    try { localStorage.setItem(key, JSON.stringify(value)); this.storageError.set(''); }
+    try { this.storage.write(key, value); this.storageError.set(''); }
     catch { this.storageError.set('Browser storage unavailable or full. Keep this tab open; reload persistence is unavailable.'); }
   }
   capture(sketch: Sketch, name: string) {
@@ -89,15 +94,18 @@ export class CadDraftService {
     this.save();
   }
   save() { this.write('t360-cad-draft', this.draft()); }
-  calculate() {
+  calculationInput() {
     const d = this.draft()!;
-    return this.http.post<CadResult>('/api/v1/analysis/calculate', {
+    return {
       sketch: this.drawing()!.sketch, revision: d.extraction.revision, units: d.units,
       relationship: this.relationship(), automatic_relationship: true, statistics: d.statistics,
       terms: this.selectedRows().map(r => ({ feature_id: r.feature.id,
         signature: r.feature.signature, name: r.name, plus: r.plus, minus: r.minus,
         coefficient: r.coefficient, reviewed: r.reviewed })),
       lower_spec: d.lower, upper_spec: d.upper, samples: d.samples, seed: d.seed,
-    });
+    };
+  }
+  calculate(input = this.calculationInput()) {
+    return this.http.post<CadResult>('/api/v1/analysis/calculate', input);
   }
 }

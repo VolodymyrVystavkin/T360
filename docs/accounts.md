@@ -1,0 +1,82 @@
+# Accounts and personal projects
+
+T360 requires a verified account for the workbench. Create an account from the sign-in page. Open the link in your verification email, then select **Verify email** on the T360 page. If you registered with a password and open the link in a different browser, enter the password you chose at signup. If you registered with Google or Microsoft, use the browser where you registered or recover the account by email through **Forgot password**. You can open **Your profile** and **Account settings** from the account menu.
+
+From **Projects**, create or open a project, then open **Sketch**. Use **Save** in Sketch, **Save project** in 3D Model, or **Save current work** in Projects. Reopen a saved project from the Projects list after a page reload. Drafts stay in the current tab until you save them to a project. Signing out clears the private tab workspace.
+
+After running a manual stack, CAD stack, or geometry study, open **Projects** and choose the completed study under **Tolerance studies**. Save the source drawing first for drawing-based studies. T360 recalculates the result from the saved inputs and records the project revision along with the results. Open a saved study to review or export it. **Reload saved version** loads the latest project revision if someone saves the same project from another tab or device.
+
+## Start with Compose and a local inbox
+
+```bash
+docker compose up --build -d --wait
+```
+
+Open `http://localhost:8080` and use **Sign in** to create an account. Compose starts Mailpit at `http://localhost:8025`, where you can open the verification message and click **Verify your email**. Verification and reset messages for the local stack appear in that inbox. Local password accounts also work at `http://127.0.0.1:8080`, and email links use the address where you requested them. Compose loads `compose.override.yaml` automatically for local development. Copy `.env.example` to `.env` if you want to customize the defaults. Compose creates a named PostgreSQL volume and applies the Alembic migration before the API starts. `docker compose down` stops the stack and keeps the volume.
+
+For the Angular development server, point `DATABASE_URL` at a PostgreSQL database reachable from the FastAPI process. Set `T360_AUTH_ENV=development`, `T360_PUBLIC_ORIGIN=http://localhost:4200`, and the local SMTP settings. Run the migration before starting Uvicorn.
+
+```bash
+.venv/bin/alembic -c backend/alembic.ini upgrade head
+.venv/bin/python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000 --no-access-log
+```
+
+Set `DATABASE_URL` or `T360_DB_HOST` to enable sign-in and use the workbench with standalone FastAPI. [Mailpit Docker setup](https://mailpit.axllent.org/docs/install/docker/)
+
+## Production configuration
+
+Serve the frontend and `/api` under the same HTTPS origin through the reverse proxy. Keep the API and PostgreSQL listeners private. Use the deployed origin exactly, including any non-default port, for `T360_PUBLIC_ORIGIN`. Supply secrets through the runtime environment. The values in `.env.example` are for local development.
+
+| Setting | Production value |
+| --- | --- |
+| `T360_AUTH_ENV`, `T360_PUBLIC_ORIGIN` | `production` and the exact public HTTPS origin |
+| `T360_CSRF_SECRET` | At least 32 characters of secret material, shared across backend instances |
+| `T360_DB_PASSWORD` | A deployment-specific password for Compose PostgreSQL |
+| `DATABASE_URL` | Optional PostgreSQL URL for a managed database, using the `postgresql+psycopg` driver. Enable the managed database's TLS settings as appropriate. |
+| `T360_SMTP_HOST`, `T360_SMTP_PORT` | SMTP relay hostname and port |
+| `T360_SMTP_SECURITY` | `starttls` or `tls` |
+| `T360_SMTP_SENDER` | A sender address authorized by the SMTP relay |
+| `T360_SMTP_USER`, `T360_SMTP_PASSWORD` | SMTP credentials when the relay requires them |
+| `T360_FORWARDED_ALLOW_IPS` | IP addresses or CIDRs of trusted proxies. The bundled Nginx replaces `X-Forwarded-For` with its client address. |
+| `T360_CHECK_PWNED_PASSWORDS` | `1` enables the Pwned Passwords range check in addition to the local common-password blocklist. |
+| `T360_TERMS_VERSION`, `T360_TERMS_URL` | Optional current terms version and HTTPS URL |
+
+Start production with the base Compose file and your HTTPS origin, secrets, and SMTP settings. This command loads only `compose.yaml`.
+
+```bash
+docker compose -f compose.yaml up --build -d --wait
+```
+
+Configure the outer proxy to avoid logging request bodies and OAuth callback query strings. The packaged API disables access logging and Nginx logs the URI path. TLS and proxy IP trust affect cookie security and IP rate limits. [OWASP session guidance](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html), [OWASP CSRF guidance](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)
+
+## Google and Microsoft
+
+Configure a web application in each provider you want to offer. Use these exact redirect URIs, replacing `https://t360.example.com` with the configured public origin.
+
+| Provider | Settings | Redirect |
+| --- | --- | --- |
+| Google | `T360_GOOGLE_CLIENT_ID`, `T360_GOOGLE_CLIENT_SECRET` | `https://t360.example.com/api/auth/oauth/google/callback` |
+| Microsoft Entra ID | `T360_MICROSOFT_CLIENT_ID`, `T360_MICROSOFT_CLIENT_SECRET`, `T360_MICROSOFT_TENANT_ID` | `https://t360.example.com/api/auth/oauth/microsoft/callback` |
+
+Microsoft uses one configured tenant. T360 uses a provider's validated subject identifier for sign-in. When an address already belongs to a T360 account, sign in to that account and link the provider from **Account settings** within ten minutes of sign-in. A new provider account requires a T360 verification email before it can access projects. [Google OIDC setup](https://developers.google.com/identity/openid-connect/openid-connect), [Microsoft authorization code flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow)
+
+## Sessions and storage
+
+Standard browser sessions expire after 12 hours or 30 minutes of inactivity by default. **Remember me** creates a persistent cookie and extends those defaults to 30 days and 7 days of inactivity. Adjust the limits through `T360_SESSION_HOURS`, `T360_SESSION_IDLE_MINUTES`, `T360_REMEMBER_DAYS`, and `T360_REMEMBER_IDLE_DAYS`. Each session is revocable from Account settings. A password reset revokes all sessions. A password change issues a fresh session and revokes the others.
+
+Passwords use Argon2id and must be 15–256 characters. Session and email credentials are random and stored as digests. Verification and reset links expire after 24 hours and 30 minutes respectively. Registration, reset requests, and verification resend return generic acknowledgments. The optional Pwned Passwords check transmits a padded query for the first five characters of a password digest. [NIST password guidance](https://pages.nist.gov/800-63-4/sp800-63b.html), [Pwned Passwords range API](https://haveibeenpwned.com/API/v3#PwnedPasswords)
+
+PostgreSQL stores the normalized sketch, annotations, editable 3D feature history, and the inputs and results of each study. Each project document is limited to 5 MiB. The CAD tools handle DXF exchange and STEP export for generated solids. Imported STEP previews are temporary. Account deletion cascades to projects, studies and credentials. Audit events retain timestamps and event types with the deleted account ID cleared.
+
+## API and verification
+
+FastAPI documents the browser routes under `/api/auth`, account routes under `/api/users/me`, and project and study routes under `/api/v1/projects` at `/docs`. Call `/api/auth/config` to initialize browser CSRF cookies. Supply the `XSRF-TOKEN` cookie value as `X-XSRF-TOKEN` with mutation requests and send the matching origin. Angular supplies the header on the existing same-origin proxy.
+
+Opening a workbench link checks the session through `GET /api/auth/me`. After sign-in, T360 returns to the requested workbench URL. The engineering API requires a verified session and validates CSRF on CAD and calculation requests. Missing or expired sessions return `401`, verification and other access failures return `403`, and project, study and session identifiers outside the current account return `404`.
+
+Run the PostgreSQL integration tests against a test database where the login can create schemas. The tests create and remove their own isolated schemas. They use simulated provider responses and capture emails without contacting an external service.
+
+```bash
+T360_TEST_DATABASE_URL='postgresql+psycopg://user:password@localhost/t360_test' \
+  .venv/bin/python -m pytest tests/backend/test_accounts.py -q
+```

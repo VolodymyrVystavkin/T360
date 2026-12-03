@@ -1,4 +1,5 @@
 import { Component, DestroyRef, inject, output, signal } from '@angular/core';
+import { StudyDrafts, WorkspaceStorage } from './core/workspace-storage';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -23,6 +24,9 @@ import { CadDraftService, CadRow, CadResult } from './cad-draft.service';
   styleUrl: './cad-features.scss',
 })
 export class CadFeatures {
+  private studyDrafts = inject(StudyDrafts);
+  private storage = inject(WorkspaceStorage);
+  private scope = this.storage.scope();
   private readonly measurementIcons: Record<string, string> = {
     length: 'M4 12H20 M7 9L4 12L7 15 M17 9L20 12L17 15 M4 5V7 M20 5V7',
     horizontal: 'M4 5V19 M20 5V19 M4 12H20 M7 9L4 12L7 15 M17 9L20 12L17 15',
@@ -95,6 +99,7 @@ export class CadFeatures {
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (extraction) => {
+          if (this.scope !== this.storage.scope()) return;
           this.cad.merge(extraction);
           this.busy.set(false);
         },
@@ -143,14 +148,17 @@ export class CadFeatures {
     d.relationship = this.cad.relationship();
     this.cad.save();
     this.busy.set(true);
+    const input = structuredClone(this.cad.calculationInput());
     this.cad
-      .calculate()
+      .calculate(input)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (result) => {
+          if (this.scope !== this.storage.scope()) return;
           this.result.set(result);
           this.cad.draft()!.calculation = result;
           this.cad.save();
+          this.studyDrafts.record({ kind: 'cad_stack', name: 'CAD tolerance stack', input });
           this.busy.set(false);
         },
         error: (e) => {
