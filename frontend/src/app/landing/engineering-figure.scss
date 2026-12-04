@@ -4,11 +4,11 @@
 }
 .figure {
   margin: 0;
-  border: 1px solid #dce2e9;
-  border-radius: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
   overflow: hidden;
-  background: #f1f5fa;
-  color: #111315;
+  background: var(--surface);
+  color: var(--text);
 }
 figcaption {
   display: flex;
@@ -16,8 +16,8 @@ figcaption {
   flex-wrap: wrap;
   gap: 0.3rem 0.8rem;
   padding: 0.8rem 1.1rem;
-  border-bottom: 1px solid #dce2e9;
-  background: #fff;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-muted);
   font-size: 0.8125rem;
   line-height: 1.45;
 }
@@ -25,31 +25,16 @@ figcaption strong {
   font-weight: 650;
 }
 figcaption span {
-  color: #516074;
+  color: var(--text-secondary);
 }
 img {
   display: block;
   width: 100%;
   height: auto;
 }
-.model {
-  border-color: #303946;
-  background: #161c25;
-}
-.model figcaption {
-  color: #eff4fa;
-  background: #1a202b;
-  border-color: #303946;
-}
-.model figcaption span {
-  color: #abb9cb;
-}
 .model img {
   aspect-ratio: 960 / 620;
   object-fit: cover;
-}
-.analysis {
-  background: #fff;
 }
 .result {
   padding: clamp(0.9rem, 2.6vw, 1.7rem);
@@ -62,7 +47,7 @@ dl {
 }
 dt {
   font-size: 0.8125rem;
-  color: #526070;
+  color: var(--text-secondary);
   line-height: 1.35;
 }
 dd {
@@ -81,9 +66,34 @@ dd small {
   display: block;
   width: 100%;
 }
+.spec-range,
+.plate {
+  fill: var(--brand-subtle);
+}
+.chart-grid {
+  stroke: var(--border-strong);
+}
+.spec-limit,
+.plate {
+  stroke: var(--control-border);
+}
+.histogram-bar,
+.axis-labels {
+  fill: var(--text-secondary);
+}
+.histogram-bar.in-spec {
+  fill: var(--brand);
+}
+.hole {
+  fill: var(--surface);
+}
+.hole,
+.witness {
+  stroke: var(--brand);
+}
 .result p {
   margin: 0.2rem 0 0;
-  color: #526070;
+  color: var(--text-secondary);
   font-size: 0.8125rem;
 }
 .comparison-content {
@@ -98,7 +108,7 @@ dd small {
 }
 .comparison p {
   margin: 0.25rem 0 0.5rem;
-  color: #45566a;
+  color: var(--text-secondary);
   font-size: 0.875rem;
   text-align: center;
   line-height: 1.45;
@@ -106,5 +116,5 @@ dd small {
 .comparison p strong {
   display: block;
   font-size: clamp(1.25rem, 2.5vw, 1.8rem);
-  color: #111315;
+  color: var(--text);
 }

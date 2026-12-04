@@ -1,4 +1,4 @@
-<div class="editor" [attr.aria-busy]="busy">
+<div class="editor">
   <div class="titlebar">
     <div>
       <span class="eyebrow">Precision in every detail</span>
@@ -22,7 +22,13 @@
           accept=".dxf"
           (change)="importFile($event)"
           [disabled]="busy" /></label
-      ><button (click)="exportDxf()" [disabled]="busy || !sketch.units">Export DXF ↗</button>
+      ><button (click)="exportDxf()" [disabled]="busy || !sketch.units">
+        @if (exporting(); as task) {
+          <t360-inline-loader /> {{ task.message }}
+        } @else {
+          Export DXF ↗
+        }
+      </button>
     </div>
   </div>
   @if (cad.storageError()) {
@@ -58,7 +64,13 @@
       >
         ↷ Redo</button
       ><button (click)="fit()"><ui-icon name="fit" />Fit drawing</button
-      ><button (click)="save()">Save</button><button (click)="restore()">Restore</button>
+      ><button (click)="save()" [disabled]="busy || savePending()">
+        @if (saving(); as task) {
+          <t360-inline-loader /> {{ task.message }}
+        } @else {
+          Save
+        }
+      </button><button (click)="restore()">Restore</button>
     </div>
   </div>
   <sketch-ribbon
@@ -112,13 +124,6 @@
       Finished on XY. Inspect, measure, export or analyze this sketch. Choose Edit Sketch to change
       geometry.
     </p>
-  }
-  @if (busy) {
-    <ui-state
-      kind="loading"
-      title="Processing drawing"
-      text="Validating the current operation. Your model coordinates stay unchanged."
-    />
   }
   @if (settingsOpen) {
     <div class="annotation-settings">
@@ -506,10 +511,12 @@
         class="canvas"
         [class.pan-cursor]="tool === 'pan'"
         [class.draw-cursor]="tool !== 'pan' && tool !== 'select'"
+        [inert]="drawingPending()"
+        [attr.aria-busy]="drawingPending()"
         role="application"
         aria-label="DXF drawing canvas. Choose a drawing tool and click two points. Use properties for numeric editing."
       ></div>
-      <div class="viewport-controls" aria-label="Canvas navigation">
+      <div class="viewport-controls" aria-label="Canvas navigation" [inert]="drawingPending()">
         <button aria-label="Zoom out" title="Zoom out" (click)="zoomBy(1 / 1.15)">
           <ui-icon name="minus" /></button
         ><button (click)="fit()" title="Fit drawing"><ui-icon name="fit" />Fit</button
@@ -524,6 +531,7 @@
           {{ snap ? 'on' : 'off' }}</span
         >
       </div>
+      <t360-loading-overlay [operation]="drawingLoading()" />
     </div>
     <aside class="properties" id="properties-panel" [hidden]="!rightPanelOpen">
       <div class="panel-title">

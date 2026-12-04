@@ -1,0 +1,28 @@
+<p class="sr-only" role="status">{{ operation()?.message ?? '' }}</p>
+@if (operation(); as active) {
+  <section
+    class="global t360-loading-screen"
+    aria-label="T360 loading"
+    animate.leave="global-leave"
+  >
+    <div class="t360-loading-screen-content">
+      @if (active.variant !== 'assembly') {
+        <t360-engineering-loader [variant]="active.variant" />
+      }
+      <div class="t360-brand-build" aria-hidden="true">
+        <t360-brand-logo variant="full" [stacked]="true" />
+      </div>
+      <t360-progress-indicator
+        class="t360-loading-screen-progress"
+        [progress]="active.progress"
+        [label]="active.message"
+      />
+      <p class="t360-loading-screen-message">{{ active.message }}</p>
+      @if (active.cancel; as cancel) {
+        <button class="ui-button" type="button" (click)="cancel()">
+          {{ active.cancelLabel ?? 'Cancel' }}
+        </button>
+      }
+    </div>
+  </section>
+}

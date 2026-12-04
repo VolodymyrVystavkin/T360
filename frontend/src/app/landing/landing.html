@@ -9,10 +9,10 @@
           browser-based workspace.
         </p>
         <div class="actions">
-          <a class="button primary" routerLink="/dashboard">{{
+          <a class="ui-button primary landing-action" routerLink="/dashboard">{{
             signedIn() ? 'Open Workspace' : 'Launch T360'
           }}</a>
-          <a class="button secondary" href="#product">Explore the platform</a>
+          <a class="ui-button landing-action" href="#product">Explore the platform</a>
         </div>
       </div>
       <t360-cad-preview />
@@ -159,7 +159,7 @@
       <div class="wrap">
         <h2 id="final-heading">Your next design starts here.</h2>
         <p>One workspace for CAD and tolerance engineering.</p>
-        <a class="button primary" [routerLink]="signedIn() ? '/dashboard' : '/register'">{{
+        <a class="ui-button primary landing-action" [routerLink]="signedIn() ? '/dashboard' : '/register'">{{
           signedIn() ? 'Open Workspace' : 'Get started with T360'
         }}</a>
       </div>

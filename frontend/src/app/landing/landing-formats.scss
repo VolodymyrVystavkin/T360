@@ -2,8 +2,8 @@
   width: 100%;
   border-collapse: collapse;
   table-layout: fixed;
-  background: #fff;
-  border-radius: 8px;
+  background: var(--surface);
+  border-radius: var(--radius-sm);
   overflow: hidden;
   text-align: left;
 }
@@ -13,26 +13,17 @@
   overflow-wrap: anywhere;
 }
 .format-table thead {
-  background: #e9edf1;
-  color: #263746;
+  background: var(--surface-muted);
+  color: var(--text);
 }
 .format-table thead th:first-child {
   width: 19%;
 }
 .format-table tbody tr + tr {
-  border-top: 1px solid #dfe5ea;
+  border-top: 1px solid var(--border);
 }
 .format-table tbody td {
-  color: #4d5661;
-}
-.visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
+  color: var(--text-secondary);
 }
 @media (max-width: 540px) {
   .format-table {

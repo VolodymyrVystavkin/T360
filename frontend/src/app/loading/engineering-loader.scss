@@ -1,0 +1,183 @@
+:host {
+  display: grid;
+  place-items: center;
+  flex: none;
+  --engineering-ink: var(--text-secondary);
+  --engineering-faint: var(--control-border);
+  --engineering-accent: var(--brand);
+  --engineering-face: var(--brand-subtle);
+  --engineering-wall: color-mix(in srgb, var(--brand) 24%, var(--surface-muted));
+  --engineering-surface: var(--surface);
+}
+
+.engineering {
+  display: block;
+  inline-size: var(--engineering-loader-size, 6.5rem);
+  block-size: var(--engineering-loader-size, 6.5rem);
+  overflow: visible;
+  fill: none;
+  stroke: var(--engineering-ink);
+  stroke-width: 1.45;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.axis {
+  stroke: var(--engineering-faint);
+  stroke-dasharray: 3 3;
+  opacity: 0.65;
+}
+
+.faint {
+  stroke: var(--engineering-faint);
+}
+
+.accent {
+  stroke: var(--engineering-accent);
+}
+
+.wireframe-part {
+  transform: rotateY(-12deg);
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: engineering-wireframe 3.8s ease-in-out infinite;
+}
+
+@keyframes engineering-wireframe {
+  48% {
+    transform: rotateY(47deg) rotateZ(-7deg);
+  }
+  76% {
+    transform: rotateY(-40deg) rotateZ(6deg);
+  }
+}
+
+.sketch text {
+  fill: var(--engineering-ink);
+  stroke: none;
+  font: 7.5px var(--mono, monospace);
+}
+
+.sketch-geometry,
+.distribution {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  animation: engineering-trace 2.9s ease-in-out infinite;
+}
+
+.sketch-geometry.accent {
+  animation-delay: 0.24s;
+}
+
+@keyframes engineering-trace {
+  0% {
+    stroke-dashoffset: 1;
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  48%,
+  80% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.solid-top {
+  transform: translateY(-18px);
+  animation: engineering-extrude 3.2s ease-in-out infinite;
+}
+
+.solid-face {
+  fill: var(--engineering-face);
+}
+
+.cut {
+  fill: var(--engineering-surface);
+  stroke: var(--engineering-accent);
+}
+
+.solid-wall {
+  --wall-flat: polygon(0 56.25%, 100% 100%, 100% 100%, 0 56.25%);
+  --wall-solid: polygon(0 0, 100% 43.75%, 100% 100%, 0 56.25%);
+  fill: var(--engineering-wall);
+  animation: engineering-wall 3.2s ease-in-out infinite;
+}
+
+.solid-wall-right {
+  --wall-flat: polygon(0 100%, 100% 45%, 100% 45%, 0 100%);
+  --wall-solid: polygon(0 55%, 100% 0, 100% 45%, 0 100%);
+  fill: var(--engineering-ink);
+}
+
+@keyframes engineering-extrude {
+  0%,
+  17%,
+  100% {
+    transform: translateY(0);
+  }
+  51%,
+  82% {
+    transform: translateY(-18px);
+  }
+}
+
+@keyframes engineering-wall {
+  0%,
+  17%,
+  100% {
+    clip-path: var(--wall-flat);
+  }
+  51%,
+  82% {
+    clip-path: var(--wall-solid);
+  }
+}
+
+.histogram {
+  fill: var(--engineering-accent);
+  fill-opacity: 0.28;
+  stroke: none;
+}
+
+.histogram rect {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: engineering-histogram 2.9s ease-in-out infinite backwards;
+}
+
+.histogram rect:nth-child(2n) {
+  animation-delay: 0.12s;
+}
+
+@keyframes engineering-histogram {
+  0%,
+  100% {
+    transform: scaleY(0.22);
+  }
+  35% {
+    transform: scaleY(0.72);
+  }
+  65%,
+  80% {
+    transform: scaleY(1);
+  }
+}
+
+:host-context([data-loading-paused]) .engineering * {
+  animation-play-state: paused;
+}
+
+:host-context([data-motion='reduced']) .engineering * {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .engineering * {
+    animation: none;
+  }
+}

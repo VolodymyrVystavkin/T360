@@ -1,13 +1,27 @@
 """Send time-limited account links over configured SMTP."""
 from email.message import EmailMessage
+from email.utils import make_msgid
 from html import escape
 import logging
+from pathlib import Path
 import smtplib
 import ssl
 
 from .security import error
 
 logger = logging.getLogger(__name__)
+
+
+def _read_brand_mark() -> bytes | None:
+    packaged = Path(__file__).resolve().with_name('t360-mark.png')
+    # An unpackaged checkout uses the same asset as the browser.
+    checkout = packaged.parents[3] / 'frontend/public/favicon-32x32.png'
+    for path in (packaged, checkout):
+        try:
+            return path.read_bytes()
+        except OSError:
+            continue
+    return None
 
 
 def require_email(settings):
@@ -29,12 +43,19 @@ def send_account_email(settings, recipient, purpose, raw_token):
                         else 'Open the link to choose a new password in T360.')
         expiration = f'This link expires in {expires} and can be used once.'
         unexpected = 'If you did not request it, you can ignore this email.'
-        message.set_content(f'{instructions}\n\n{link}\n\n{expiration} {unexpected}')
+        mark = _read_brand_mark()
+        mark_id = make_msgid(domain='t360') if mark else None
+        image = (f'<img src="cid:{mark_id[1:-1]}" alt="" width="32" height="32" '
+                 'style="vertical-align:middle;margin-right:8px">' if mark_id else '')
+        message.set_content(f'Tolerance 360\n\n{instructions}\n\n{link}\n\n{expiration} {unexpected}')
         message.add_alternative(
+            f'<p>{image}<strong>Tolerance 360</strong></p>'
             f'<p><a href="{escape(link)}">{escape(action)}</a></p>'
             f'<p>{instructions}</p><p>{expiration} {unexpected}</p>',
             subtype='html',
         )
+        if mark and mark_id:
+            message.get_payload()[-1].add_related(mark, maintype='image', subtype='png', cid=mark_id)
         tls = ssl.create_default_context()
         smtp = (smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=8, context=tls)
                 if settings.smtp_security == 'tls' else

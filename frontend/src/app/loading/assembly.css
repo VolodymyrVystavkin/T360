@@ -1,0 +1,164 @@
+/* The pre-Angular shell and workspace loader share the same mark and animation. */
+.t360-brand-build {
+  display: grid;
+  justify-items: center;
+  padding: 0.5rem;
+}
+
+.t360-brand-build .brand-lockup-stacked {
+  gap: 1.125rem;
+}
+
+.t360-loading-screen .t360-brand-build {
+  --logo-size: 64px;
+}
+
+.t360-brand-build .logo-mark {
+  position: relative;
+  animation: t360-brand-assemble 2.7s ease-in-out;
+  animation-iteration-count: var(--t360-loading-iterations, infinite);
+  animation-play-state: var(--t360-loading-play-state, running);
+}
+
+.t360-brand-build .logo-mark::before {
+  position: absolute;
+  inset: -0.2em;
+  border: 1px dashed var(--control-border);
+  border-radius: inherit;
+  content: '';
+  opacity: 0;
+  pointer-events: none;
+  animation: t360-brand-outline 2.7s ease-in-out;
+  animation-iteration-count: var(--t360-loading-iterations, infinite);
+  animation-play-state: var(--t360-loading-play-state, running);
+}
+
+@keyframes t360-brand-assemble {
+  0%,
+  70%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  30%,
+  42% {
+    transform: scale(0.9);
+    opacity: 0.78;
+  }
+}
+
+@keyframes t360-brand-outline {
+  0%,
+  100% {
+    transform: scale(1.2);
+    opacity: 0;
+  }
+  32%,
+  42% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  70% {
+    transform: scale(0.94);
+    opacity: 0;
+  }
+}
+
+.t360-loading-screen {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  padding: var(--panel-space);
+  background: var(--app-bg);
+  color: var(--text);
+}
+
+.t360-bootstrap {
+  z-index: 1200;
+}
+
+.t360-loading-screen-content {
+  display: grid;
+  width: min(100%, 20rem);
+  justify-items: center;
+  text-align: center;
+}
+
+.t360-loading-screen-progress {
+  width: min(100%, 11rem);
+  margin-top: 1.5rem;
+}
+
+.t360-loading-screen-message {
+  min-height: 1.5em;
+  margin: 0.85rem 0 0;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+
+.t360-loading-screen .ui-button {
+  margin-top: 0.55rem;
+}
+
+.t360-bootstrap .ui-button[hidden] {
+  display: none;
+}
+
+.t360-bootstrap.is-error .t360-loading-screen-message {
+  color: var(--error-text);
+}
+
+.t360-loading-track {
+  height: 3px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--border);
+  color: var(--brand);
+}
+
+.t360-loading-track > span {
+  display: block;
+  height: 100%;
+  width: 34%;
+  border-radius: inherit;
+  background: currentColor;
+  animation: t360-loading-progress-travel 1.4s ease-in-out;
+  animation-iteration-count: var(--t360-loading-iterations, infinite);
+  animation-play-state: var(--t360-loading-play-state, running);
+}
+
+.t360-loading-track.determinate > span {
+  animation: none;
+  transition: width var(--motion) ease;
+}
+
+@keyframes t360-loading-progress-travel {
+  from {
+    transform: translateX(-105%);
+  }
+  to {
+    transform: translateX(298%);
+  }
+}
+
+:root[data-loading-paused] .t360-brand-build .logo-mark,
+:root[data-loading-paused] .t360-brand-build .logo-mark::before,
+:root[data-loading-paused] .t360-loading-track > span {
+  animation-play-state: paused;
+}
+
+:root[data-motion='reduced'] .t360-brand-build .logo-mark,
+:root[data-motion='reduced'] .t360-brand-build .logo-mark::before,
+:root[data-motion='reduced'] .t360-loading-track > span {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .t360-brand-build .logo-mark,
+  .t360-brand-build .logo-mark::before,
+  .t360-loading-track > span {
+    animation: none;
+  }
+}

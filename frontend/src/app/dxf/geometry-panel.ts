@@ -3,6 +3,9 @@ import { HttpClient } from '@angular/common/http';
 import { Component, DestroyRef, computed, inject, input, output, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
+import { trackLoading } from '../loading/loading-operation';
+import { LoadingOverlay } from '../loading/loading-overlay';
+import { LoadingService } from '../loading/loading.service';
 import {
   BoundarySide,
   GeometryInspection,
@@ -23,13 +26,15 @@ const pointKinds = ['point_distance', 'horizontal', 'vertical'];
 
 @Component({
   selector: 'sketch-geometry-panel',
-  imports: [DecimalPipe, FormsModule],
+  imports: [DecimalPipe, FormsModule, LoadingOverlay],
   templateUrl: './geometry-panel.html',
   styleUrl: './geometry-panel.scss',
 })
 export class GeometryPanel {
   private http = inject(HttpClient);
   private destroy = inject(DestroyRef);
+  private readonly loading = inject(LoadingService);
+  readonly visibleLoading = this.loading.visible('sketch-measurement');
   sketch = input.required<Sketch>();
   version = input.required<number>();
   selected = input.required<string[]>();
@@ -102,7 +107,7 @@ export class GeometryPanel {
   secondVertex = 0;
   offsetX = 0;
   offsetY = 0;
-  busy = signal(false);
+  readonly busy = this.loading.pending('sketch-measurement');
   error = signal('');
   limit = signal(50);
   increaseLimit = (limit: number) => limit + 50;
@@ -131,19 +136,24 @@ export class GeometryPanel {
   inspect() {
     if (this.busy()) return;
     const version = this.version();
-    this.busy.set(true);
     this.error.set('');
     this.http
       .post<GeometryInspection>('/api/v1/geometry/inspect', this.snapshot()())
-      .pipe(takeUntilDestroyed(this.destroy))
+      .pipe(
+        trackLoading(this.loading, {
+          scope: 'sketch-measurement',
+          type: 'profile-recognition',
+          variant: 'sketch',
+          message: 'Recognizing profiles and features in the sketch…',
+        }),
+        takeUntilDestroyed(this.destroy),
+      )
       .subscribe({
         next: (data) => {
           this.inspected.set({ version, data });
-          this.busy.set(false);
         },
         error: (error) => {
           this.error.set(cadError(error, 'Could not inspect the drawing.'));
-          this.busy.set(false);
         },
       });
   }
@@ -172,19 +182,24 @@ export class GeometryPanel {
         this.secondVertex < b.points.length ? this.secondVertex : 0,
       ];
     }
-    this.busy.set(true);
     this.error.set('');
     this.http
       .post<Measurement>('/api/v1/geometry/measure', { sketch: this.snapshot()(), recipe })
-      .pipe(takeUntilDestroyed(this.destroy))
+      .pipe(
+        trackLoading(this.loading, {
+          scope: 'sketch-measurement',
+          type: 'measurement',
+          variant: 'sketch',
+          message: 'Measuring the selected sketch geometry…',
+        }),
+        takeUntilDestroyed(this.destroy),
+      )
       .subscribe({
         next: (measurement) => {
           if (version === this.version()) this.measured.emit(measurement);
-          this.busy.set(false);
         },
         error: (error) => {
           this.error.set(cadError(error, 'Could not measure the selected geometry.'));
-          this.busy.set(false);
         },
       });
   }

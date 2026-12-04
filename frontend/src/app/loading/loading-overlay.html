@@ -1,0 +1,17 @@
+<p class="sr-only announcement" role="status">{{ operation()?.message ?? '' }}</p>
+@if (operation(); as active) {
+  <div class="overlay" [class.blocking]="active.blocking === true">
+    <div class="loading-card">
+      <t360-engineering-loader [variant]="active.variant" />
+      <div class="information">
+        <p>{{ active.message }}</p>
+        <t360-progress-indicator [progress]="active.progress" [label]="active.message" />
+      </div>
+      @if (active.cancel; as cancel) {
+        <button class="ui-button" type="button" (click)="cancel()">
+          {{ active.cancelLabel ?? cancelLabel() }}
+        </button>
+      }
+    </div>
+  </div>
+}

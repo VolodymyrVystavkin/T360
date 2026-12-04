@@ -1,0 +1,64 @@
+<details #menu (keydown.escape)="dismiss($event, menu, trigger)">
+  <summary #trigger class="trigger">Display</summary>
+  <div class="display-panel" aria-label="Viewport display options" role="group">
+    @for (option of visibilityOptions; track option.key) {
+      <label class="toggle">
+        <input
+          #checkbox
+          type="checkbox"
+          [checked]="settings()[option.key]"
+          (change)="setVisibility(option.key, checkbox.checked)"
+        />
+        {{ option.label }}
+      </label>
+    }
+    <details
+      #gridSettings
+      class="grid-settings"
+      (keydown.escape)="dismiss($event, gridSettings, gridTrigger)"
+    >
+      <summary #gridTrigger>Grid Settings</summary>
+      <form novalidate (submit)="applySpacing($event, minor, major)">
+        <label>
+          Minor spacing (mm)
+          <input
+            #minor
+            type="number"
+            step="any"
+            required
+            [value]="settings().minorSpacing"
+            [attr.aria-invalid]="invalid().minor ? 'true' : null"
+            [attr.aria-describedby]="invalid().minor ? 'grid-spacing-error' : null"
+          />
+        </label>
+        <label>
+          Major spacing (mm)
+          <input
+            #major
+            type="number"
+            step="any"
+            required
+            [value]="settings().majorSpacing"
+            [attr.aria-invalid]="invalid().major ? 'true' : null"
+            [attr.aria-describedby]="invalid().major ? 'grid-spacing-error' : null"
+          />
+        </label>
+        <label class="toggle">
+          <input
+            #adaptive
+            type="checkbox"
+            [checked]="settings().adaptiveSpacing"
+            (change)="setVisibility('adaptiveSpacing', adaptive.checked)"
+          />
+          Adaptive spacing
+        </label>
+        @if (invalid().minor || invalid().major) {
+          <small class="error" id="grid-spacing-error" role="alert">
+            Enter finite grid spacings greater than zero.
+          </small>
+        }
+        <button class="ui-button primary" type="submit">Apply spacing</button>
+      </form>
+    </details>
+  </div>
+</details>

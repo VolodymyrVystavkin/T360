@@ -5,7 +5,7 @@
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 0.5rem;
-  border-bottom: 1px solid #dce1e7;
+  border-bottom: 1px solid var(--border);
 }
 button {
   min-width: 0;
@@ -13,19 +13,19 @@ button {
   border: 0;
   border-bottom: 3px solid transparent;
   background: transparent;
-  color: #505963;
+  color: var(--text-secondary);
   font-size: clamp(0.875rem, 2vw, 1rem);
   font-weight: 650;
   transition:
-    color var(--landing-motion, 180ms),
-    border-color var(--landing-motion, 180ms);
+    color var(--motion),
+    border-color var(--motion);
 }
 button[aria-selected='true'] {
-  border-color: #1264e5;
-  color: #074aaa;
+  border-color: var(--brand);
+  color: var(--brand-hover);
 }
 button:hover {
-  color: #074aaa;
+  color: var(--brand-hover);
 }
 .stage {
   display: grid;
@@ -43,13 +43,13 @@ h3 {
 }
 p {
   margin: 0;
-  color: #535b65;
+  color: var(--text-secondary);
   font-size: 1rem;
   line-height: 1.65;
   max-width: 40ch;
 }
 t360-engineering-figure {
-  animation: enter var(--landing-motion, 180ms) ease-out both;
+  animation: enter var(--motion) ease-out both;
 }
 @keyframes enter {
   from {

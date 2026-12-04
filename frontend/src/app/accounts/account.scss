@@ -59,46 +59,38 @@ dt {
 .account-card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: var(--radius);
   min-width: 0;
   padding: clamp(1rem, 3vw, 1.6rem);
 }
 
 .auth-card {
   width: min(100%, 29rem);
-  box-shadow: var(--shadow, 0 6px 24px rgb(0 0 0 / 8%));
+  box-shadow: var(--shadow);
 }
 .profile-card {
   max-width: 42rem;
 }
 .account-brand {
   display: flex;
-  align-items: center;
-  gap: 0.3rem;
+  width: fit-content;
   margin-bottom: 1.4rem;
-  font-size: 1rem;
 }
-.account-brand span,
 .profile-initials {
   display: inline-grid;
   place-items: center;
   flex: none;
-  width: 2rem;
-  height: 2rem;
-  margin-right: 0.3rem;
-  border-radius: 8px;
+  width: 3rem;
+  height: 3rem;
+  border-radius: var(--radius-sm);
   background: var(--brand);
   color: var(--on-brand);
   font-weight: 700;
 }
-.profile-initials {
-  width: 3rem;
-  height: 3rem;
-}
 .profile-avatar {
   width: 3rem;
   height: 3rem;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   object-fit: cover;
 }
 .profile-identity h2 {
@@ -135,18 +127,18 @@ dt {
   padding: 0.62rem 0.7rem;
   background: var(--surface-muted);
   color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-sm);
   font: inherit;
+}
+.account-form input[aria-invalid='true'] {
+  border-color: var(--error);
 }
 .account-form .account-check {
   display: flex;
   align-items: center;
   gap: 0.4rem;
   font-weight: 400;
-}
-.auth-card .ui-button {
-  justify-content: center;
 }
 .auth-card > .ui-button,
 .account-links,
@@ -161,29 +153,29 @@ dt {
   font-size: 0.88rem;
 }
 .account-status:empty {
-  display: none;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
-.account-error {
-  color: var(--error-text, var(--danger));
+.account-status t360-inline-loader {
+  margin-inline-end: 0.4rem;
 }
+.account-error,
 .ui-button.danger {
-  color: var(--error-text, var(--danger));
+  color: var(--error-text);
 }
 .password-field {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 0.45rem;
 }
-.password-field button {
-  color: var(--brand-hover);
-  background: transparent;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+.password-field .ui-button {
   padding: 0 0.55rem;
   font-size: 0.8rem;
-}
-.password-field button:hover {
-  background: var(--brand-subtle);
 }
 .account-rows {
   padding: 0;

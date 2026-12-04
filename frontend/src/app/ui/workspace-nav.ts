@@ -45,7 +45,7 @@ import { UiIcon } from './icon';
       border: 0;
       background: none;
       color: var(--text-secondary);
-      border-radius: 12px;
+      border-radius: var(--radius);
       padding: 12px 4px;
       font-size: 11px;
       line-height: 1.3;

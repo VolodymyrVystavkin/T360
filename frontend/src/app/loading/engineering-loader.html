@@ -1,0 +1,58 @@
+@switch (variant()) {
+  @case ('assembly') {
+    <div class="t360-brand-build">
+      <t360-brand-logo variant="mark" />
+    </div>
+  }
+  @case ('wireframe') {
+    <svg viewBox="0 0 100 100" class="engineering wireframe" focusable="false">
+      <path class="axis" d="M14 51h72M50 19v63" />
+      <g class="wireframe-part">
+        <path class="axis" d="M27 65l23-13 23 13M50 34v18" />
+        <path d="M27 37l23-13 23 13v28L50 78 27 65ZM27 37l23 13 23-13M50 50v28" />
+        <path class="accent" d="M37 37c0 4 6 7 13 7s13-3 13-7-6-7-13-7-13 3-13 7Z" />
+      </g>
+    </svg>
+  }
+  @case ('sketch') {
+    <svg viewBox="0 0 100 100" class="engineering sketch" focusable="false">
+      <path class="axis" d="M13 51h74M50 26v51" />
+      <path class="sketch-geometry" pathLength="1" d="M20 33h60v36H20Z" />
+      <circle class="sketch-geometry accent" pathLength="1" cx="50" cy="51" r="12.5" />
+      <path class="faint" d="M20 31V21m60 10V21M20 24h18m24 0h18m-62 2 4-4m56 4 4-4" />
+      <text x="50" y="26" text-anchor="middle">48</text>
+      <path class="accent faint" d="M59 59l14 16h5" />
+      <text x="86" y="78" text-anchor="middle">Ø20</text>
+    </svg>
+  }
+  @case ('modeling') {
+    <svg viewBox="0 0 100 100" class="engineering modeling" focusable="false">
+      <path class="axis" d="M20 65l23 14 38-22M50 20v57" />
+      <path class="faint" d="M20 60l38-21 23 13-38 22Z" />
+      <path class="solid-wall" d="M20 60v-18l23 14v18Z" />
+      <path class="solid-wall solid-wall-right" d="M43 74V56l38-22v18Z" />
+      <g class="solid-top">
+        <path class="solid-face" d="M20 60l38-21 23 13-38 22Z" />
+        <ellipse class="cut" cx="50" cy="56" rx="10" ry="5.3" />
+      </g>
+    </svg>
+  }
+  @case ('analysis') {
+    <svg viewBox="0 0 100 100" class="engineering analysis" focusable="false">
+      <path class="faint" d="M19 29v44h65m-65-15h65M19 43h65" />
+      <g class="histogram">
+        <rect x="24" y="67" height="6" width="5" />
+        <rect x="32" y="62" height="11" width="5" />
+        <rect x="40" y="55" height="18" width="5" />
+        <rect x="48" y="48" height="25" width="5" />
+        <rect x="56" y="52" height="21" width="5" />
+        <rect x="64" y="60" height="13" width="5" />
+        <rect x="72" y="66" height="7" width="5" />
+      </g>
+      <path class="distribution accent" pathLength="1" d="M23 66c17-1 15-27 28-27s11 26 28 27" />
+    </svg>
+  }
+  @case ('inline') {
+    <t360-inline-loader />
+  }
+}

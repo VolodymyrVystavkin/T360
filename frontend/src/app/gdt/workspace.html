@@ -3,10 +3,11 @@
     <h1>Dimensions &amp; GD&amp;T</h1>
     <button type="button" (click)="openSketch.emit()">Open Sketch</button>
   </header>
+  <t360-loading-overlay [operation]="annotationLoading()" [compact]="true" />
   @if (!sketch()?.entities?.length) {
     <p>Create or import a sketch to link engineering annotations to geometry.</p>
   } @else {
-    <div class="layout">
+    <div class="layout" [attr.aria-busy]="busy() ? 'true' : null">
       <section>
         <h2>{{ cad.drawing()?.name }}</h2>
         <h3>Associative dimensions</h3>

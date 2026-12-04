@@ -1,18 +1,30 @@
 import { Component, computed, effect, inject, input, output, signal } from '@angular/core';
 import { FormsModule, NgForm } from '@angular/forms';
 import { RouterLink } from '@angular/router';
+import { InlineLoader } from '../loading/inline-loader';
+import { LoadingService } from '../loading/loading.service';
+import { BrandLogo } from '../ui/brand-logo';
 import { AuthMode, authTitles } from './auth-routes';
 import { rememberReturnDestination } from './return-destination';
-import { AccountSession, Provider, errorCode, errorMessage, providerName } from './session';
+import { AccountSession, Provider, authFormScope, errorCode, errorMessage, providerName } from './session';
+
+const submitMessages: Record<AuthMode, string> = {
+  login: 'Signing in…',
+  register: 'Creating your account…',
+  'verify-email': 'Verifying your email…',
+  'forgot-password': 'Sending a password reset email…',
+  'reset-password': 'Resetting your password…',
+};
 
 @Component({
   selector: 'account-auth',
-  imports: [FormsModule, RouterLink],
+  imports: [BrandLogo, FormsModule, InlineLoader, RouterLink],
   templateUrl: './auth-page.html',
   styleUrl: './account.scss',
 })
 export class AuthPage {
   readonly session = inject(AccountSession);
+  private readonly loading = inject(LoadingService);
   readonly mode = input.required<AuthMode>();
   readonly token = input('');
   readonly status = input('');
@@ -37,7 +49,8 @@ export class AuthPage {
     () => (this.login() || this.signup()) && !!this.session.config()?.providers.length,
   );
   readonly providerName = providerName;
-  readonly busy = signal(false);
+  readonly busy = this.loading.pending(authFormScope);
+  readonly operation = this.loading.visible(authFormScope);
   readonly error = signal('');
   readonly notice = signal('');
   readonly done = signal(false);
@@ -99,7 +112,10 @@ export class AuthPage {
     const token = this.token();
     const credentials = { password: this.password, confirm_password: this.confirmation };
     const email = this.email.trim();
-    this.busy.set(true);
+    const message = mode === 'verify-email' && !token
+      ? 'Sending a verification email…'
+      : submitMessages[mode];
+    const operation = this.loading.start(this.options('submit', message));
     try {
       if (mode === 'login') {
         await this.session.signIn(email, this.password, this.remember);
@@ -139,7 +155,9 @@ export class AuthPage {
       } else {
         await this.emailLink(mode === 'verify-email' ? 'resend-verification' : 'forgot-password');
       }
+      operation.succeed();
     } catch (error) {
+      operation.fail(error);
       this.error.set(errorMessage(error, 'Could not complete the request. Please try again.'));
       const code = errorCode(error);
       this.resend.set(code === 'verification_required');
@@ -152,21 +170,19 @@ export class AuthPage {
       }
     } finally {
       this.password = this.confirmation = '';
-      this.busy.set(false);
     }
   }
 
   async resendEmail() {
     if (this.busy()) return;
-    this.busy.set(true);
     try {
       this.error.set('');
-      await this.emailLink('resend-verification');
+      await this.loading.run(this.options('resend', 'Sending a verification email…'), () =>
+        this.emailLink('resend-verification'),
+      );
       this.resend.set(false);
     } catch (error) {
       this.error.set(errorMessage(error, 'Could not request an email. Please try again.'));
-    } finally {
-      this.busy.set(false);
     }
   }
 
@@ -185,14 +201,24 @@ export class AuthPage {
       this.error.set('Accept the terms before continuing.');
       return;
     }
-    this.busy.set(true);
     try {
       rememberReturnDestination(this.returnUrl() || null);
-      await this.session.external(provider, 'sign_in', this.remember, this.accepted);
+      await this.loading.run(
+        this.options(provider, `Opening ${providerName[provider]} sign-in…`),
+        () => this.session.external(provider, 'sign_in', this.remember, this.accepted),
+      );
     } catch (error) {
       rememberReturnDestination(null);
       this.error.set(errorMessage(error, 'Could not open this sign-in provider.'));
-      this.busy.set(false);
     }
+  }
+
+  async retrySession() {
+    if (this.busy()) return;
+    await this.session.checkForAccountPage(true);
+  }
+
+  private options(type: string, message: string) {
+    return { scope: authFormScope, type, message, variant: 'inline' as const };
   }
 }

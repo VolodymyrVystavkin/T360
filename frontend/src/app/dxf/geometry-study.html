@@ -4,7 +4,7 @@
     {{ measurementLabels[measurement().recipe.kind] }} · {{ measurement().value | number: '1.0-6' }}
     {{ measurement().units }}
   </p>
-  <form (ngSubmit)="run()" (input)="invalidate()" (change)="invalidate()">
+  <form (ngSubmit)="run()" (input)="invalidate()" (change)="invalidate()" [attr.aria-busy]="busy()">
     <fieldset [disabled]="busy()">
       <legend>Circle variations ({{ measurement().units }})</legend>
       @for (row of rows(); track row.entity_id + row.parameter) {
@@ -74,9 +74,10 @@
       <label
         >Seed <input type="number" min="0" max="4294967295" [(ngModel)]="seed" name="seed"
       /></label>
-      <button type="submit">{{ busy() ? 'Simulating…' : 'Run Monte Carlo' }}</button>
+      <button type="submit">Run Monte Carlo</button>
     </fieldset>
   </form>
+  <t360-loading-overlay [operation]="visibleLoading()" [compact]="true" />
   @if (error()) {
     <p role="alert">{{ error() }}</p>
   }

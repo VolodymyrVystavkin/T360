@@ -1,22 +1,21 @@
 <main class="auth-shell">
-  <section
-    class="account-card auth-card"
-    aria-labelledby="auth-title"
-    [attr.aria-busy]="busy() || session.checking()"
-  >
-    <div class="account-brand">
-      <span aria-hidden="true">T</span> Tolerance <strong>360</strong>
-    </div>
+  <section class="account-card auth-card" aria-labelledby="auth-title">
+    <t360-brand-logo class="account-brand" variant="full" />
     <h1 id="auth-title">{{ title() }}</h1>
     @if (error()) {
       <p class="account-error" role="alert">{{ error() }}</p>
     }
-    <p class="account-status" role="status">{{ busy() ? 'Please wait…' : notice() }}</p>
+    <p class="account-status" role="status">
+      @if (operation()?.type === 'session') {
+        <t360-inline-loader />
+      }
+      {{ operation()?.message || notice() }}
+    </p>
     @if (session.checking()) {
-      <!-- The application shell displays the session status. -->
+      <!-- Session status appears above while the form initializes. -->
     } @else if (session.unavailable() || !session.config()?.enabled) {
       <p>Accounts are currently unavailable.</p>
-      <button class="ui-button" type="button" (click)="session.reload()">Try again</button>
+      <button class="ui-button" type="button" [disabled]="busy()" (click)="retrySession()">Try again</button>
     } @else if (session.account() && (login() || signup())) {
       <p>Signed in as {{ session.account()?.email }}.</p>
       <a class="ui-button primary" routerLink="/projects" [queryParams]="returnParams()">Open projects</a>
@@ -34,7 +33,7 @@
             : 'T360 email is currently unavailable. Try again to check when you can request a link.'
         }}
       </p>
-      <button class="ui-button" type="button" (click)="session.reload()">Try again</button>
+      <button class="ui-button" type="button" [disabled]="busy()" (click)="retrySession()">Try again</button>
       <nav class="account-links" aria-label="Account access">
         <a routerLink="/login" [queryParams]="returnParams()">Back to sign in</a>
       </nav>
@@ -51,7 +50,7 @@
       } @else if (mode() === 'forgot-password') {
         <p>Enter your email address to request a password reset link.</p>
       }
-      <form #form="ngForm" (ngSubmit)="submit(form)" class="account-form">
+      <form #form="ngForm" (ngSubmit)="submit(form)" class="account-form" [attr.aria-busy]="busy()">
         @if (signup()) {
           <div class="account-columns">
             <label for="first-name"
@@ -125,6 +124,7 @@
               [attr.aria-describedby]="signup() || reset() ? 'password-help' : null"
             />
             <button
+              class="ui-button"
               type="button"
               aria-controls="auth-password"
               [attr.aria-pressed]="show()"
@@ -151,6 +151,7 @@
               required
             />
             <button
+              class="ui-button"
               type="button"
               aria-controls="auth-confirmation"
               [attr.aria-pressed]="showConfirm()"
@@ -182,6 +183,9 @@
           </label>
         }
         <button class="ui-button primary" type="submit" [disabled]="busy() || form.invalid">
+          @if (operation()?.type === 'submit') {
+            <t360-inline-loader />
+          }
           {{
             login()
               ? 'Sign in'
@@ -199,6 +203,9 @@
       </form>
       @if (resend() && emailEnabled()) {
         <button class="ui-button" type="button" [disabled]="busy()" (click)="resendEmail()">
+          @if (operation()?.type === 'resend') {
+            <t360-inline-loader />
+          }
           Resend verification email
         </button>
       }
@@ -211,6 +218,9 @@
               [disabled]="busy()"
               (click)="external(provider)"
             >
+              @if (operation()?.type === provider) {
+                <t360-inline-loader />
+              }
               Continue with {{ providerName[provider] }}
             </button>
           }
@@ -219,7 +229,7 @@
       @if (login() && !emailEnabled()) {
         <div class="account-links">
           <small>T360 email is unavailable for registration and recovery.</small>
-          <button class="ui-button" type="button" (click)="session.reload()">Try again</button>
+          <button class="ui-button" type="button" [disabled]="busy()" (click)="retrySession()">Try again</button>
         </div>
       } @else {
         <nav class="account-links" aria-label="Account access">

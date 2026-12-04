@@ -1,0 +1,90 @@
+:host {
+  position: absolute;
+  z-index: 12;
+  inset: 0;
+  pointer-events: none;
+}
+
+:host(.compact) {
+  position: static;
+  display: block;
+}
+
+.announcement {
+  margin: 0;
+}
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-items: center;
+  justify-items: center;
+  padding: 0.75rem;
+}
+
+.overlay.blocking {
+  pointer-events: auto;
+  background: color-mix(in srgb, var(--surface) 68%, transparent);
+}
+
+.loading-card {
+  display: grid;
+  width: min(100%, 16rem);
+  justify-items: center;
+  margin: 0;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  --engineering-loader-size: 5rem;
+}
+
+.information {
+  width: min(100%, 12rem);
+  min-width: 0;
+  text-align: center;
+}
+
+.information p {
+  margin: 0 0 0.75rem;
+  font-size: 0.875rem;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+button {
+  pointer-events: auto;
+  margin-top: 0.75rem;
+}
+
+:host(.compact) .overlay {
+  position: static;
+  display: block;
+  padding: 0;
+}
+
+:host(.compact) .loading-card {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.4rem 0.65rem;
+  box-shadow: none;
+  --engineering-loader-size: 2.75rem;
+}
+
+:host(.compact) .information {
+  width: 100%;
+  text-align: start;
+}
+
+:host(.compact) .information p {
+  margin-bottom: 0.35rem;
+}
+
+:host(.compact) button {
+  margin-top: 0;
+}

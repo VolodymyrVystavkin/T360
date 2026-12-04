@@ -2,16 +2,7 @@
 <header class="site-header">
   <div class="topbar">
     <a class="logo" href="#top" aria-label="T360 home" (click)="goToSection('top')">
-      <svg width="29" height="29" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-        <rect width="32" height="32" rx="6" fill="#1264E5" />
-        <path
-          d="M8 9h16M16 9v14M9 14v8h3M23 14v8h-3"
-          stroke="#FFF"
-          stroke-width="2.2"
-          stroke-linejoin="round"
-        />
-      </svg>
-      <span>T360</span>
+      <t360-brand-logo variant="short" [size]="29" />
     </a>
 
     <button
@@ -24,14 +15,7 @@
       (click)="toggleMobile()"
     >
       @if (mobileOpen()) {
-        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-          <path
-            d="m5 5 10 10M15 5 5 15"
-            stroke="currentColor"
-            stroke-width="1.6"
-            stroke-linecap="round"
-          />
-        </svg>
+        <ui-icon name="close" />
       } @else {
         <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
           <path
@@ -96,7 +80,7 @@
 
       <div class="account-actions">
         @if (account(); as user) {
-          <a class="primary-button" routerLink="/dashboard" (click)="closeNavigation()"
+          <a class="ui-button primary primary-button" routerLink="/dashboard" (click)="closeNavigation()"
             >Open Workspace</a
           >
           <div class="account-disclosure" (focusout)="leaveMenu($event, 'account')">
@@ -127,9 +111,13 @@
                   <a routerLink="/settings/account" (click)="closeNavigation()">Account settings</a>
                 </li>
                 <li>
-                  <button type="button" [disabled]="signingOut()" (click)="signOut()">
-                    {{ signingOut() ? 'Signing out…' : 'Sign out' }}
+                  <button type="button" [disabled]="signingOut()" [attr.aria-busy]="signingOut()" (click)="signOut()">
+                    @if (signOutOperation()) {
+                      <t360-inline-loader />
+                    }
+                    {{ signOutOperation()?.message || 'Sign out' }}
                   </button>
+                  <span class="sr-only" role="status">{{ signOutOperation()?.message }}</span>
                 </li>
               </ul>
               @if (signOutError()) {
@@ -141,7 +129,7 @@
           <a class="nav-link" id="landing-sign-in" routerLink="/login" (click)="closeNavigation()"
             >Sign In</a
           >
-          <a class="primary-button" routerLink="/register" (click)="closeNavigation()"
+          <a class="ui-button primary primary-button" routerLink="/register" (click)="closeNavigation()"
             >Get Started</a
           >
         }

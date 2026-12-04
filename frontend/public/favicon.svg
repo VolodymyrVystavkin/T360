@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <title>T360</title>
+  <!-- The ui/_brand.scss logo-mark at 32px, using the shipped Inter Bold glyph. -->
+  <style>
+    @media (prefers-color-scheme: dark) {
+      .tile { fill: #aaa2ff; }
+      .glyph { fill: #20183a; }
+    }
+  </style>
+  <rect class="tile" width="32" height="32" rx="10" fill="#635bff" />
+  <path class="glyph" fill="#fff" d="M10.311 11.198V8.725H22.193V11.198H17.748V23.275H14.764V11.198Z" />
+</svg>

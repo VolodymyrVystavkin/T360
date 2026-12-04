@@ -4,6 +4,7 @@ import { provideHttpClientTesting, HttpTestingController } from '@angular/common
 import { DxfEditor } from './editor';
 import Konva from 'konva';
 import { ANNOTATION_LAYER, newEntity } from './model';
+import { LoadingService } from '../loading/loading.service';
 
 describe('DXF sketch editing', () => {
   let editor: DxfEditor;
@@ -121,9 +122,28 @@ describe('DXF sketch editing', () => {
     editor.exportDxf();
     const request = TestBed.inject(HttpTestingController).expectOne('/api/v1/drawings/export-dxf');
     expect(request.request.body.units).toBe('in');
+    const exporting = TestBed.inject(LoadingService).active('sketch-export');
+    expect(exporting()?.message).toContain('Exporting DXF');
     request.error(new ProgressEvent('error'));
     expect(editor.busy).toBe(false);
+    expect(exporting()).toBeNull();
     expect(editor.message).toContain('Export failed');
+  });
+  it('stops waiting for a DXF import without replacing the working sketch', () => {
+    const existing = newEntity('circle', [[5, 5]], 3);
+    editor.sketch.entities = [existing];
+    const file = new File(['DXF'], 'part.dxf');
+    const event = { target: { files: [file], value: file.name } } as unknown as Event;
+    editor.importFile(event);
+    const request = TestBed.inject(HttpTestingController).expectOne('/api/v1/drawings/import-dxf');
+    const loading = TestBed.inject(LoadingService).active('sketch');
+    expect(loading()).toMatchObject({ variant: 'sketch', progress: null });
+    expect(loading()?.message).toContain('DXF geometry');
+    loading()?.cancel?.();
+    expect(request.cancelled).toBe(true);
+    expect(loading()).toBeNull();
+    expect(editor.busy).toBe(false);
+    expect(editor.sketch.entities).toEqual([existing]);
   });
   it('generates for selected geometry and allows explicit radius and diameter tools', () => {
     const circle = newEntity('circle', [[0, 0]], 10),

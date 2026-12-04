@@ -1,0 +1,14 @@
+.global {
+  z-index: 1000;
+}
+
+.global-leave {
+  pointer-events: none;
+  animation: exit-loading-screen var(--motion) ease-out both;
+}
+
+@keyframes exit-loading-screen {
+  to {
+    opacity: 0;
+  }
+}

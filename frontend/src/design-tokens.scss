@@ -15,7 +15,9 @@
   --border: #e3e7ef;
   --border-strong: #bac2d2;
   --cad-bg: #18232d;
+  --on-cad: #f0eff7;
   --cad-grid: #263744;
+  --cad-grid-major: #3c4d5e;
   --cad-geometry: #64d8cf;
   --cad-selected: #a78bfa;
   --chart-rss: #7c5dc7;
@@ -23,6 +25,9 @@
   --cad-warning: #ff9aa4;
   --cad-axis-x: #396f69;
   --cad-axis-y: #6a597f;
+  --cad-world-x: var(--cad-warning);
+  --cad-world-y: #6bd5af;
+  --cad-world-z: #84b6fa;
   --cad-muted: #adbdca;
   --error: #d94b57;
   --error-text: #a62535;

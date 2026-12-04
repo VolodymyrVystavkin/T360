@@ -2,6 +2,7 @@ import { Location } from '@angular/common';
 import { Component, computed, inject } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { BrandLogo } from '../ui/brand-logo';
 import { AuthPage } from './auth-page';
 import { AuthMode } from './auth-routes';
 import { safeReturnUrl } from './guards';
@@ -33,7 +34,7 @@ export class AccountRoute {
     : '');
 
   constructor() {
-    void inject(AccountSession).ensureLoaded();
+    void inject(AccountSession).checkForAccountPage();
   }
 
   afterSignIn() {
@@ -53,11 +54,12 @@ export class AccountRoute {
 
 @Component({
   selector: 'account-access-denied',
-  imports: [RouterLink],
+  imports: [BrandLogo, RouterLink],
   styleUrl: './account.scss',
   template: `
     <main class="auth-shell">
       <section class="account-card auth-card" aria-labelledby="access-title">
+        <t360-brand-logo class="account-brand" variant="full" />
         <h1 id="access-title">Access denied</h1>
         <p>Your session does not have permission to open this workspace.</p>
         <div class="account-actions">

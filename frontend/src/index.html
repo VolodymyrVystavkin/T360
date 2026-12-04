@@ -1,22 +1,134 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <title>T360 | Browser CAD &amp; Tolerance Analysis</title>
-  <base href="/">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Create, model and analyze. T360 brings browser-based CAD, dimensional drawings and engineering tolerance analysis into one workspace.">
-  <meta property="og:type" content="website">
-  <meta property="og:site_name" content="T360">
-  <meta property="og:title" content="T360 | Browser CAD &amp; Tolerance Analysis">
-  <meta property="og:description" content="Create, model and analyze. T360 brings browser-based CAD, dimensional drawings and engineering tolerance analysis into one workspace.">
-  <meta property="og:image" content="/landing/hero-bearing.webp">
-  <meta property="og:image:alt" content="Original T360 CAD render of a machined bearing support">
-  <meta property="og:image:width" content="1600">
-  <meta property="og:image:height" content="760">
-  <link rel="icon" type="image/svg+xml" href="/landing/t360-mark.svg">
-</head>
-<body>
-  <app-root></app-root>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <title>T360 | Browser CAD &amp; Tolerance Analysis</title>
+    <base href="/" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="application-name" content="T360" />
+    <meta name="apple-mobile-web-app-title" content="T360" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f7fb" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#151824" />
+    <meta
+      name="description"
+      content="Create, model and analyze. T360 brings browser-based CAD, dimensional drawings and engineering tolerance analysis into one workspace."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="T360" />
+    <meta property="og:title" content="T360 | Browser CAD &amp; Tolerance Analysis" />
+    <meta
+      property="og:description"
+      content="Create, model and analyze. T360 brings browser-based CAD, dimensional drawings and engineering tolerance analysis into one workspace."
+    />
+    <meta property="og:image" content="/landing/hero-bearing.webp" />
+    <meta property="og:image:type" content="image/webp" />
+    <meta
+      property="og:image:alt"
+      content="Original T360 CAD render of a machined bearing support"
+    />
+    <meta property="og:image:width" content="1600" />
+    <meta property="og:image:height" content="760" />
+    <link rel="icon" type="image/x-icon" href="/favicon.ico?v=t360-1" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/android-chrome-192x192.png?v=t360-1" />
+    <link rel="icon" type="image/png" sizes="512x512" href="/android-chrome-512x512.png?v=t360-1" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png?v=t360-1" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=t360-1" />
+    <link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg?v=t360-1" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=t360-1" />
+  </head>
+  <body>
+    <div class="t360-bootstrap t360-loading-screen" id="t360-bootstrap">
+      <div class="t360-loading-screen-content">
+        <div class="t360-brand-build">
+          <div class="brand-lockup brand-lockup-stacked" aria-hidden="true">
+            <span class="logo-mark">T</span>
+            <span class="brand-wordmark">Tolerance <strong>360</strong></span>
+          </div>
+        </div>
+        <div
+          class="t360-loading-screen-progress t360-loading-track"
+          id="t360-bootstrap-progress"
+          role="progressbar"
+          aria-label="Starting T360"
+        >
+          <span></span>
+        </div>
+        <p class="t360-loading-screen-message" role="status" id="t360-bootstrap-message">
+          Starting T360…
+        </p>
+        <button class="ui-button" type="button" id="t360-bootstrap-retry" hidden>
+          Reload page
+        </button>
+        <noscript>
+          <p class="t360-loading-screen-message">Enable JavaScript to open T360.</p>
+          <style>
+            #t360-bootstrap-message,
+            #t360-bootstrap .t360-loading-screen-progress {
+              display: none;
+            }
+            #t360-bootstrap .logo-mark,
+            #t360-bootstrap .logo-mark::before {
+              animation: none;
+            }
+          </style>
+        </noscript>
+      </div>
+    </div>
+    <app-root></app-root>
+    <script>
+      (() => {
+        const root = document.documentElement;
+        const shell = document.getElementById('t360-bootstrap');
+        const progress = document.getElementById('t360-bootstrap-progress');
+        const retry = document.getElementById('t360-bootstrap-retry');
+        const message = document.getElementById('t360-bootstrap-message');
+        const updateVisibility = () => {
+          shell.style.setProperty(
+            '--t360-loading-play-state',
+            document.hidden ? 'paused' : 'running',
+          );
+          if (document.hidden) root.dataset.loadingPaused = 'true';
+          else delete root.dataset.loadingPaused;
+        };
+        const showError = () => {
+          shell.classList.add('is-error');
+          shell.style.setProperty('--t360-loading-iterations', '0');
+          message.textContent = 'T360 could not finish starting. Reload the page to try again.';
+          progress.hidden = true;
+          retry.hidden = false;
+        };
+        const onResourceError = (event) => {
+          if (event.target instanceof HTMLScriptElement && event.target.type === 'module')
+            showError();
+        };
+        try {
+          if (
+            JSON.parse(localStorage.getItem('t360-ui-preferences') || '{}').reduceMotion === true
+          ) {
+            root.dataset.motion = 'reduced';
+            shell.style.setProperty('--t360-loading-iterations', '0');
+          }
+        } catch {
+          /* Use the system preference if storage is unavailable. */
+        }
+        updateVisibility();
+        document.addEventListener('visibilitychange', updateVisibility);
+        retry.addEventListener('click', () => location.reload());
+        window.addEventListener('error', onResourceError, true);
+        window.addEventListener('t360:bootstrap-error', showError);
+        const watchdog = setTimeout(showError, 45000);
+        window.addEventListener(
+          't360:bootstrap-ready',
+          () => {
+            clearTimeout(watchdog);
+            window.removeEventListener('error', onResourceError, true);
+            window.removeEventListener('t360:bootstrap-error', showError);
+            document.removeEventListener('visibilitychange', updateVisibility);
+            shell.remove();
+          },
+          { once: true },
+        );
+      })();
+    </script>
+  </body>
 </html>

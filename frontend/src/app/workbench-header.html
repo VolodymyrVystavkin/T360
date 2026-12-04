@@ -6,7 +6,7 @@
       aria-label="T360 dashboard"
       (click)="goWorkspace('dashboard')"
     >
-      <span class="logo-mark">T</span>Tolerance <strong>360</strong>
+      <t360-brand-logo />
     </button>
     <nav class="app-menu" aria-label="Application menu">
       <details name="workbench-menu">
@@ -51,7 +51,13 @@
           <button type="button" (click)="goWorkspace('projects')">Your projects</button>
           <button type="button" (click)="goWorkspace('profile')">Your profile</button>
           <button type="button" (click)="goWorkspace('settings/account')">Account settings</button>
-          <button type="button" [disabled]="signingOut()" (click)="closeMenus(); signOut.emit()">{{ signingOut() ? 'Signing out…' : 'Sign out' }}</button>
+          <button type="button" [disabled]="signingOut()" [attr.aria-busy]="signingOut()" (click)="signOut.emit()">
+            @if (signOutOperation()) {
+              <t360-inline-loader />
+            }
+            {{ signOutOperation()?.message || 'Sign out' }}
+          </button>
+          <span class="sr-only" role="status">{{ signOutOperation()?.message }}</span>
         </div>
       </details>
     } @else {

@@ -6,5 +6,7 @@ import { legacyRoute } from './app/legacy-location';
 const legacy = legacyRoute(location.hash);
 if (legacy) history.replaceState(history.state, '', legacy);
 
-bootstrapApplication(App, appConfig)
-  .catch((err) => console.error(err));
+bootstrapApplication(App, appConfig).catch((error) => {
+  window.dispatchEvent(new Event('t360:bootstrap-error'));
+  console.error(error);
+});

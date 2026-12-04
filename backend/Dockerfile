@@ -7,6 +7,7 @@ COPY backend/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt \
     && python -c "from build123d import Solid; assert Solid.make_box(1, 1, 1).is_valid"
 COPY backend/app ./app
+COPY frontend/public/favicon-32x32.png ./app/accounts/t360-mark.png
 COPY backend/alembic.ini ./alembic.ini
 COPY backend/migrations ./migrations
 RUN useradd --create-home appuser

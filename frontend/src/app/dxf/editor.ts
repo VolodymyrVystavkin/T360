@@ -22,6 +22,10 @@ import { CadDraftService } from '../cad-draft.service';
 import { ProjectWorkspace } from '../accounts/projects';
 import { errorMessage } from '../accounts/session';
 import { WorkspaceStorage } from '../core/workspace-storage';
+import { InlineLoader } from '../loading/inline-loader';
+import { trackLoading } from '../loading/loading-operation';
+import { LoadingOverlay } from '../loading/loading-overlay';
+import { LoadingService } from '../loading/loading.service';
 
 import {
   Annotation,
@@ -91,6 +95,8 @@ export type { Entity } from './model';
     GeometryPanel,
     GeometryStudy,
     ConstraintPanel,
+    InlineLoader,
+    LoadingOverlay,
   ],
   templateUrl: './editor.html',
   styleUrl: './editor.scss',
@@ -105,6 +111,12 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
   analyze = output<void>();
   private http = inject(HttpClient);
   private changeDetector = inject(ChangeDetectorRef);
+  private readonly loading = inject(LoadingService);
+  readonly drawingLoading = this.loading.visible('sketch');
+  readonly drawingPending = this.loading.pending('sketch');
+  readonly exporting = this.loading.visible('sketch-export');
+  readonly saving = this.loading.visible('sketch-save');
+  readonly savePending = this.loading.pending('sketch-save');
   stage!: Konva.Stage;
   private drawing!: Konva.Layer;
   private interaction?: Konva.Layer;
@@ -201,7 +213,16 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     const { check, ...operation } = request;
     this.http
       .post<ConstraintResult>('/api/v1/sketches/solve', { sketch: this.sketch, ...operation })
-      .pipe(takeUntilDestroyed(this.destroyRef))
+      .pipe(
+        trackLoading(this.loading, {
+          scope: 'sketch',
+          type: 'constraint-solving',
+          variant: 'sketch',
+          message: check ? 'Checking sketch constraints…' : 'Solving sketch constraints…',
+          blocking: true,
+        }),
+        takeUntilDestroyed(this.destroyRef),
+      )
       .subscribe({
         next: (result) => {
           this.busy = false;
@@ -1988,12 +2009,24 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
       return;
     }
     this.busy = true;
-    this.message = 'Validating DXF…';
     this.http
       .post<Sketch>('/api/v1/drawings/import-dxf', file, {
         headers: { 'Content-Type': 'application/dxf' },
       })
-      .pipe(takeUntilDestroyed(this.destroyRef))
+      .pipe(
+        trackLoading(
+          this.loading,
+          {
+            scope: 'sketch',
+            type: 'dxf-import',
+            variant: 'sketch',
+            message: 'Importing and validating DXF geometry…',
+            blocking: true,
+          },
+          () => this.stopWaiting('Stopped waiting for DXF import. Your sketch is still open.'),
+        ),
+        takeUntilDestroyed(this.destroyRef),
+      )
       .subscribe({
         next: (sketch) => {
           const drawing = normalizeSketch({
@@ -2056,7 +2089,6 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
       return;
     }
     this.busy = true;
-    this.message = 'Validating native sketch…';
     from(file.text())
       .pipe(
         map((content) => {
@@ -2076,6 +2108,17 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
           this.http
             .post<Sketch>('/api/v1/drawings/validate-native', sketch)
             .pipe(map((validated) => ({ sketch: validated, name }))),
+        ),
+        trackLoading(
+          this.loading,
+          {
+            scope: 'sketch',
+            type: 'sketch-import',
+            variant: 'sketch',
+            message: 'Opening and validating the native sketch…',
+            blocking: true,
+          },
+          () => this.stopWaiting('Stopped waiting for import. Your sketch is still open.'),
         ),
         takeUntilDestroyed(this.destroyRef),
       )
@@ -2110,22 +2153,33 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
       return;
     }
     this.busy = true;
-    this.http.post('/api/v1/drawings/export-dxf', this.sketch, { responseType: 'blob' }).subscribe({
-      next: (blob) => {
-        this.changeDetector.markForCheck();
-        this.download(blob, `${this.name}.dxf`);
-        this.busy = false;
-        this.message =
-          this.constraints.length || this.sketch.gdt?.length
-            ? 'DXF exported. Keep the native sketch for driving constraints and GD&T records.'
-            : 'DXF exported. Only supported sketch geometry is included.';
-      },
-      error: () => {
-        this.changeDetector.markForCheck();
-        this.busy = false;
-        this.message = 'Export failed. Check geometry values and the backend connection.';
-      },
-    });
+    this.http
+      .post('/api/v1/drawings/export-dxf', this.sketch, { responseType: 'blob' })
+      .pipe(
+        trackLoading(this.loading, {
+          scope: 'sketch-export',
+          type: 'dxf-export',
+          variant: 'inline',
+          message: 'Exporting DXF…',
+        }),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe({
+        next: (blob) => {
+          this.changeDetector.markForCheck();
+          this.download(blob, `${this.name}.dxf`);
+          this.busy = false;
+          this.message =
+            this.constraints.length || this.sketch.gdt?.length
+              ? 'DXF exported. Keep the native sketch for driving constraints and GD&T records.'
+              : 'DXF exported. Only supported sketch geometry is included.';
+        },
+        error: () => {
+          this.changeDetector.markForCheck();
+          this.busy = false;
+          this.message = 'Export failed. Check geometry values and the backend connection.';
+        },
+      });
   }
   analyzeTolerances() {
     if (this.busy) return;
@@ -2134,7 +2188,16 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     this.busy = true;
     this.cad
       .extract(this.sketch)
-      .pipe(takeUntilDestroyed(this.destroyRef))
+      .pipe(
+        trackLoading(this.loading, {
+          scope: 'sketch',
+          type: 'geometry-extraction',
+          variant: 'sketch',
+          message: 'Reading geometry and dimensions for tolerance analysis…',
+          blocking: true,
+        }),
+        takeUntilDestroyed(this.destroyRef),
+      )
       .subscribe({
         next: (extraction) => {
           if (this.scope !== this.storage.scope()) return;
@@ -2151,6 +2214,11 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
         },
       });
   }
+  private stopWaiting(message: string) {
+    this.busy = false;
+    this.message = message;
+    this.changeDetector.markForCheck();
+  }
   async save() {
     this.synchronizeAnnotations();
     if (this.scope.accountId) {
@@ -2162,7 +2230,15 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
       }
       const snapshot = JSON.stringify({ name: this.name, sketch: this.sketch });
       try {
-        await this.projects.save();
+        await this.loading.run(
+          {
+            scope: 'sketch-save',
+            type: 'project-save',
+            variant: 'inline',
+            message: 'Saving the drawing…',
+          },
+          () => this.projects.save(),
+        );
         this.savedSnapshot = snapshot;
         this.saveStatus = snapshot === JSON.stringify({ name: this.name, sketch: this.sketch }) ? 'Saved to project' : 'Unsaved changes';
         this.message = 'Drawing saved to project.';

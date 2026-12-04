@@ -5,6 +5,9 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { csv, downloadText } from '../core/download';
 import { StudyDrafts, WorkspaceStorage } from '../core/workspace-storage';
+import { trackLoading } from '../loading/loading-operation';
+import { LoadingOverlay } from '../loading/loading-overlay';
+import { LoadingService } from '../loading/loading.service';
 import { Measurement, cadError, measurementLabels } from './geometry-api';
 import { Sketch } from './model';
 
@@ -166,7 +169,7 @@ export class GeometryStudyReport {
 
 @Component({
   selector: 'geometry-study',
-  imports: [FormsModule, DecimalPipe, GeometryStudyReport],
+  imports: [FormsModule, DecimalPipe, GeometryStudyReport, LoadingOverlay],
   templateUrl: './geometry-study.html',
   styleUrl: './geometry-study.scss',
 })
@@ -176,6 +179,8 @@ export class GeometryStudy {
   private scope = this.storage.scope();
   private http = inject(HttpClient);
   private destroy = inject(DestroyRef);
+  private readonly loading = inject(LoadingService);
+  readonly visibleLoading = this.loading.visible('geometry-study');
   private archive = inject(GeometryStudyArchive);
   snapshot = input.required<() => Sketch>();
   measurement = input.required<Measurement>();
@@ -226,7 +231,7 @@ export class GeometryStudy {
   rejectInterference = true;
   samples = 10000;
   seed = 42;
-  busy = signal(false);
+  readonly busy = this.loading.pending('geometry-study');
   result = signal<GeometryStudyResult | null>(null);
   error = signal('');
   storageNotice = signal('');
@@ -262,7 +267,6 @@ export class GeometryStudy {
             [this.rho, 1],
           ]
         : null;
-    this.busy.set(true);
     const input = {
         sketch: structuredClone(this.snapshot()()),
         recipe: this.measurement().recipe,
@@ -276,7 +280,22 @@ export class GeometryStudy {
     };
     this.http
       .post<GeometryStudyResult>('/api/v1/geometry/study', input)
-      .pipe(takeUntilDestroyed(this.destroy))
+      .pipe(
+        trackLoading(
+          this.loading,
+          {
+            scope: 'geometry-study',
+            type: 'monte-carlo',
+            variant: 'analysis',
+            message: 'Running Monte Carlo on the measured geometry…',
+            blocking: true,
+          },
+          () => {
+            this.storageNotice.set('Stopped waiting for the geometry study.');
+          },
+        ),
+        takeUntilDestroyed(this.destroy),
+      )
       .subscribe({
         next: (result) => {
           if (this.scope !== this.storage.scope()) return;
@@ -284,11 +303,9 @@ export class GeometryStudy {
           this.studyDrafts.record({ kind: 'geometry', name: 'Geometry tolerance study', input });
           if (!this.archive.record(result))
             this.storageNotice.set('Report available until this browser session ends.');
-          this.busy.set(false);
         },
         error: (error) => {
           this.error.set(cadError(error, 'Could not run the geometry study.'));
-          this.busy.set(false);
         },
       });
   }

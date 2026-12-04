@@ -48,9 +48,9 @@
           role="img"
           aria-label="Seeded Monte Carlo histogram of the example dimensional stack, centered on 80 millimeters"
         >
-          <rect x="144" y="18" width="232" height="140" fill="#EDF4FF" />
-          <path d="M28 18H492M28 65H492M28 111H492M28 158H492" stroke="#D9E1EC" fill="none" />
-          <path d="M144 18V158M376 18V158" stroke="#6289BE" stroke-dasharray="4 4" />
+          <rect x="144" y="18" width="232" height="140" class="spec-range" />
+          <path d="M28 18H492M28 65H492M28 111H492M28 158H492" class="chart-grid" fill="none" />
+          <path d="M144 18V158M376 18V158" class="spec-limit" stroke-dasharray="4 4" />
           @for (count of histogram; track $index) {
             <rect
               [attr.x]="30 + $index * 15.4"
@@ -58,10 +58,11 @@
               width="11"
               [attr.height]="count / 10"
               rx="1"
-              [attr.fill]="$index >= 8 && $index <= 21 ? '#1264E5' : '#869DBA'"
+              class="histogram-bar"
+              [class.in-spec]="$index >= 8 && $index <= 21"
             />
           }
-          <g fill="#43536A" font-size="13" text-anchor="middle">
+          <g class="axis-labels" font-size="13" text-anchor="middle">
             <text x="29" y="181">78</text>
             <text x="144" y="181">79</text>
             <text x="260" y="181">80</text>
@@ -96,9 +97,9 @@
             role="img"
             aria-label="Offset hole, with its center 36 millimeters from the left wall"
           >
-            <rect x="15" y="15" width="120" height="80" rx="1" fill="#E6EEFA" stroke="#7390B4" />
-            <circle cx="51" cy="55" r="20" fill="white" stroke="#1264E5" stroke-width="1.6" />
-            <path d="M15 55H31M15 51V59M31 51V59" stroke="#1264E5" stroke-width="1.5" />
+            <rect x="15" y="15" width="120" height="80" rx="1" class="plate" />
+            <circle cx="51" cy="55" r="20" class="hole" stroke-width="1.6" />
+            <path d="M15 55H31M15 51V59M31 51V59" class="witness" stroke-width="1.5" />
           </svg>
           <p>Offset hole<strong>16 mm</strong>minimum clearance</p>
         </div>
@@ -108,9 +109,9 @@
             role="img"
             aria-label="Centered hole, with its center 60 millimeters from the left wall"
           >
-            <rect x="15" y="15" width="120" height="80" rx="1" fill="#E6EEFA" stroke="#7390B4" />
-            <circle cx="75" cy="55" r="20" fill="white" stroke="#1264E5" stroke-width="1.6" />
-            <path d="M75 15V35M71 15H79M71 35H79" stroke="#1264E5" stroke-width="1.5" />
+            <rect x="15" y="15" width="120" height="80" rx="1" class="plate" />
+            <circle cx="75" cy="55" r="20" class="hole" stroke-width="1.6" />
+            <path d="M75 15V35M71 15H79M71 35H79" class="witness" stroke-width="1.5" />
           </svg>
           <p>Centered hole<strong>20 mm</strong>minimum clearance</p>
         </div>

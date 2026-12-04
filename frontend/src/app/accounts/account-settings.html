@@ -9,9 +9,9 @@
   @if (error()) {
     <p role="alert" class="account-error">{{ error() }}</p>
   }
-  <p class="account-status" role="status">{{ pending() ? 'Working…' : notice() }}</p>
+  <p class="account-status" role="status">{{ operation()?.message || notice() || devicesOperation()?.message }}</p>
   @if (session.account(); as account) {
-    <div class="account-grid" [attr.aria-busy]="!!pending()">
+    <div class="account-grid" [attr.aria-busy]="busy()">
       <section class="account-card" aria-labelledby="password-heading">
         <h2 id="password-heading">
           {{ account.has_password ? 'Change password' : 'Set a password' }}
@@ -72,13 +72,16 @@
           <button
             class="ui-button primary"
             type="submit"
-            [disabled]="passwordForm.invalid || !!pending()"
+            [disabled]="passwordForm.invalid || busy()"
           >
+            @if (operation()?.type === 'password') {
+              <t360-inline-loader />
+            }
             Save password
           </button>
         </form>
       </section>
-      <section class="account-card" aria-labelledby="devices-heading">
+      <section class="account-card" aria-labelledby="devices-heading" [attr.aria-busy]="loadingDevices()">
         <h2 id="devices-heading">Active sessions</h2>
         @if (devices(); as active) {
           <ul class="account-rows">
@@ -100,9 +103,12 @@
                 <button
                   class="ui-button"
                   type="button"
-                  [disabled]="!!pending()"
+                  [disabled]="busy()"
                   (click)="revoke(device)"
                 >
+                  @if (operation()?.type === device.id) {
+                    <t360-inline-loader />
+                  }
                   {{ device.current ? 'Sign out' : 'Revoke' }}
                 </button>
               </li>
@@ -110,10 +116,13 @@
               <li>No active sessions found.</li>
             }
           </ul>
-        } @else if (!error()) {
-          <p role="status">Loading sessions…</p>
+        } @else if (devicesOperation()) {
+          <t360-inline-loader />
         }
-        <button class="ui-button" type="button" [disabled]="!!pending()" (click)="signOut(true)">
+        <button class="ui-button" type="button" [disabled]="busy()" (click)="signOut(true)">
+          @if (operation()?.type === 'all') {
+            <t360-inline-loader />
+          }
           Sign out of all devices
         </button>
       </section>
@@ -134,9 +143,12 @@
                   ><button
                     class="ui-button"
                     type="button"
-                    [disabled]="!!pending()"
+                    [disabled]="busy()"
                     (click)="link(provider)"
                   >
+                    @if (operation()?.type === provider) {
+                      <t360-inline-loader />
+                    }
                     Link {{ providerName[provider] }}
                   </button>
                 </li>
@@ -185,13 +197,17 @@
               <button
                 class="ui-button danger"
                 type="submit"
-                [disabled]="deletion.invalid || deleteConfirmation !== 'DELETE' || !!pending()"
+                [disabled]="deletion.invalid || deleteConfirmation !== 'DELETE' || busy()"
               >
+                @if (operation()?.type === 'delete') {
+                  <t360-inline-loader />
+                }
                 Permanently delete
               </button>
               <button
                 class="ui-button"
                 type="button"
+                [disabled]="busy()"
                 (click)="showDeletion.set(false); deletePassword = ''; deleteConfirmation = ''"
               >
                 Cancel

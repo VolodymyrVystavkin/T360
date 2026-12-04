@@ -1,0 +1,101 @@
+:host {
+  display: block;
+  min-inline-size: 0;
+}
+
+.panel-heading {
+  margin: 0;
+  padding: 0.65rem 0.75rem;
+  border-block-end: 1px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--text);
+  font-size: 0.84rem;
+}
+
+details {
+  padding: 0.2rem 0.4rem 0.35rem;
+  border-block-end: 1px solid var(--border);
+}
+
+summary {
+  padding: 0.45rem 0.35rem;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: 0.79rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+summary ui-icon {
+  margin-inline: 0.3rem;
+  color: var(--text-secondary);
+}
+
+ui-icon {
+  inline-size: 1rem;
+  block-size: 1rem;
+}
+
+ol {
+  display: grid;
+  gap: 0.12rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tree-row,
+.remove {
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.76rem;
+  text-align: start;
+}
+
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  inline-size: calc(100% - 0.8rem);
+  min-block-size: 2rem;
+  margin-inline-start: 0.8rem;
+  padding: 0.2rem 0.35rem;
+  overflow-wrap: anywhere;
+}
+
+.tree-row > span {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.tree-row[aria-current='true'] {
+  background: var(--brand-subtle);
+  color: var(--brand-hover);
+  font-weight: 600;
+}
+
+.current-mark {
+  color: var(--brand-hover);
+}
+
+.remove {
+  margin: 0.25rem 0 0.15rem 0.85rem;
+  padding: 0.35rem 0.4rem;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+summary:hover,
+button:hover:enabled {
+  background: var(--surface-muted);
+  color: var(--text);
+}
+
+.empty {
+  margin: 0.25rem 0.35rem 0.35rem 1.15rem;
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+}

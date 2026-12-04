@@ -67,6 +67,7 @@ describe('LandingHeader', () => {
     const fixture = TestBed.createComponent(LandingHeader);
     await fixture.whenStable();
     const element: HTMLElement = fixture.nativeElement;
+    expect(element.querySelector('.logo t360-brand-logo .logo-mark')?.textContent).toBe('T');
     expect(element.querySelector('#landing-sign-in')?.getAttribute('href')).toBe('/login');
     expect(element.querySelector('.primary-button')?.getAttribute('href')).toBe('/register');
 

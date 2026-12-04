@@ -2,16 +2,15 @@
   display: block;
   width: 100%;
   min-width: 0;
-  color-scheme: dark;
 }
 
 .cad-frame {
   overflow: hidden;
   margin: 0;
-  border: 1px solid #343c46;
-  border-radius: 0.75rem;
-  background: #182029;
-  color: #f1f4f6;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
 }
 
 .cad-toolbar,
@@ -24,7 +23,7 @@
 }
 
 .cad-toolbar {
-  border-bottom: 1px solid #343c46;
+  border-bottom: 1px solid var(--border);
 }
 
 .model-name {
@@ -32,22 +31,21 @@
   align-items: center;
   gap: 0.55rem;
   margin: 0;
-  color: #f1f4f6;
   font-size: 0.875rem;
   font-weight: 550;
 }
 
-.model-name svg,
-.axes {
-  flex: none;
-  color: #9caebe;
+.model-name ui-icon {
+  width: 17px;
+  height: 17px;
+  color: var(--text-secondary);
 }
 
 .cad-stage {
   position: relative;
   aspect-ratio: 2.12;
   isolation: isolate;
-  background: #222a32;
+  background: var(--cad-bg);
 }
 
 .cad-stage img,
@@ -77,9 +75,8 @@ canvas.visible:active {
   cursor: grabbing;
 }
 
-canvas:focus-visible,
-button:focus-visible {
-  outline: 2px solid #82b7ff;
+canvas:focus-visible {
+  outline: 2px solid var(--cad-selected);
   outline-offset: -3px;
 }
 
@@ -88,13 +85,18 @@ button:focus-visible {
   inset-inline-start: 1.15rem;
   inset-block-end: 0.9rem;
   opacity: 0.85;
+  color: var(--cad-muted);
   pointer-events: none;
+}
+
+.up-axis {
+  stroke: var(--cad-selected);
 }
 
 .cad-status {
   min-height: 2.65rem;
-  border-top: 1px solid #343c46;
-  color: #bbc5d1;
+  border-top: 1px solid var(--border);
+  color: var(--text-secondary);
   font-size: 0.8125rem;
 }
 
@@ -106,38 +108,15 @@ button:focus-visible {
   flex: 1;
 }
 
-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
+.ui-button {
   flex: none;
   padding: 0.35rem 0.65rem;
-  border: 1px solid #566576;
-  border-radius: 0.35rem;
-  background: #27333f;
-  color: #f2f6fa;
   font-size: 0.875rem;
-}
-
-button:hover {
-  border-color: #7ea7d6;
-  background: #303d4c;
 }
 
 button[aria-disabled='true'] {
   cursor: default;
   opacity: 0.65;
-}
-
-.cad-status button {
-  padding: 0 0.18rem;
-  border: 0;
-  background: transparent;
-  color: #b9d8ff;
-}
-
-.cad-status button:hover {
-  text-decoration: underline;
 }
 
 @media (max-width: 42rem) {

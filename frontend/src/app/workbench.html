@@ -1,5 +1,9 @@
 @if (verified()) {
-  <div [hidden]="session.checking()" [attr.inert]="session.checking() ? '' : null">
+  <div
+    [class.workspace-shell-3d]="workspace === '3d'"
+    [hidden]="session.checking()"
+    [attr.inert]="session.checking() ? '' : null"
+  >
 <workbench-header
   [saveStatus]="
     cad.storageError()
@@ -8,7 +12,6 @@
   "
   [workspace]="workspace"
   [account]="session.account()"
-  [signingOut]="signingOut()"
   [analysisTab]="activeAnalysisTab"
   [context]="
     project.active()?.name || (accountPage ? 'Your account' : workspace === 'dxf'
@@ -38,13 +41,16 @@
       @for (account of [session.account()?.id]; track account) {
         @if (workspace === 'projects') {
           @defer (on immediate) { <personal-projects (navigate)="switchWorkspace($event)" /> }
-          @placeholder { <p role="status">Loading projects…</p> }
+          @placeholder { <t360-deferred-loader message="Opening projects…" variant="inline" /> }
+          @error { <p role="alert">Could not open Projects. Refresh the page to try again.</p> }
         } @else if (workspace === 'profile') {
           @defer (on immediate) { <account-profile /> }
-          @placeholder { <p role="status">Loading profile…</p> }
+          @placeholder { <t360-deferred-loader message="Opening your profile…" variant="inline" /> }
+          @error { <p role="alert">Could not open your profile. Refresh the page to try again.</p> }
         } @else {
           @defer (on immediate) { <account-settings [status]="authStatus" (signedOut)="exitWorkbench()" /> }
-          @placeholder { <p role="status">Loading account settings…</p> }
+          @placeholder { <t360-deferred-loader message="Opening account settings…" variant="inline" /> }
+          @error { <p role="alert">Could not open account settings. Refresh the page to try again.</p> }
         }
       }
     } @else {
@@ -55,9 +61,13 @@
       <workspace-settings />
     } @else if (workspace === '3d') {
       @defer (on immediate) {
-        <solid-workspace (openSketch)="switchWorkspace('dxf')" />
+        <solid-workspace (openSketch)="openSketchFromSolid($event)" />
       } @placeholder {
-        <p>Loading 3D model workspace…</p>
+        <t360-deferred-loader message="Opening the 3D model workspace…" variant="wireframe" />
+      } @error {
+        <ui-state kind="error" title="Could not open the 3D model workspace" text="Reload this page to try again.">
+          <button mat-stroked-button type="button" (click)="retryWorkspace()">Try again</button>
+        </ui-state>
       }
     } @else if (workspace === 'reports') {
       @defer (on immediate) {
@@ -66,20 +76,28 @@
           (openAnalysis)="openCadAnalysis()"
         />
       } @placeholder {
-        <p>Loading reports…</p>
+        <t360-deferred-loader message="Opening engineering reports…" />
+      } @error {
+        <p role="alert">Could not open engineering reports. Refresh the page to try again.</p>
       }
     } @else if (workspace === 'dimensions') {
       @defer (on immediate) {
         <annotation-workspace (openSketch)="switchWorkspace('dxf')" />
       } @placeholder {
-        <p>Loading dimensions…</p>
+        <t360-deferred-loader message="Opening dimensions and GD&amp;T…" variant="sketch" />
+      } @error {
+        <p role="alert">Could not open dimensions and GD&amp;T. Refresh the page to try again.</p>
       }
     } @else {
       @if (workspace === 'dxf') {
         @defer (on immediate) {
-          <dxf-editor (analyze)="openCadAnalysis()" />
+          <dxf-editor #sketchEditor (analyze)="openCadAnalysis()" />
         } @placeholder {
-          <p>Loading DXF editor…</p>
+          <t360-deferred-loader message="Opening the sketch workspace…" variant="sketch" />
+        } @error {
+          <ui-state kind="error" title="Could not open the sketch workspace" text="Reload this page to try again.">
+            <button mat-stroked-button type="button" (click)="retryWorkspace()">Try again</button>
+          </ui-state>
         }
       } @else {
         <main>
@@ -109,7 +127,7 @@
             </div>
           } @else {
             <div id="manual-analysis-panel" role="tabpanel" aria-labelledby="manual-tab">
-              <form #form="ngForm" (ngSubmit)="run(form)" (input)="invalidate()">
+              <form #form="ngForm" (ngSubmit)="run(form)" (input)="invalidate()" [attr.aria-busy]="busy()">
                 <fieldset [disabled]="busy()">
                   <section class="panel">
                     <div class="section-heading">
@@ -344,14 +362,15 @@
                     <div class="run-row">
                       <p>Independent input deviations · Output limits are absolute dimensions</p>
                       <button mat-flat-button type="submit" [disabled]="form.invalid || busy()">
-                        {{ busy() ? 'Analyzing…' : 'Run analysis →' }}
+                        Run analysis →
                       </button>
                     </div>
                   </section>
                 </fieldset>
               </form>
-              @if (busy()) {
-                <mat-progress-bar mode="indeterminate" aria-label="Running tolerance analysis" />
+              <t360-loading-overlay [operation]="analysisLoading()" [compact]="true" />
+              @if (analysisNotice()) {
+                <p role="status">{{ analysisNotice() }}</p>
               }
               @if (error()) {
                 <p class="error" role="alert">{{ error() }}</p>

@@ -20,29 +20,10 @@
 .brand {
   display: flex;
   align-items: center;
-  gap: 6px;
   border: 0;
   background: none;
   padding: 0;
-  font-size: 17px;
-  letter-spacing: -0.5px;
-  color: var(--text);
   white-space: nowrap;
-}
-.brand strong {
-  color: var(--brand);
-}
-.logo-mark {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  background: var(--brand);
-  border-radius: 10px;
-  color: var(--on-brand);
-  font-size: 20px;
-  font-weight: 700;
-  margin-right: 6px;
 }
 .app-menu {
   display: flex;
@@ -170,6 +151,9 @@
   background: var(--brand-subtle);
   color: var(--brand-hover);
 }
+.account-menu t360-inline-loader {
+  margin-inline-end: 0.45rem;
+}
 aside {
   position: relative;
   padding: 20px 48px 20px 24px;
@@ -211,7 +195,7 @@ aside p {
     display: none;
   }
   .brand {
-    font-size: 14px;
+    --brand-wordmark-size: 0.875rem;
   }
   .document-bar {
     padding: 8px 12px;

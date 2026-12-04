@@ -1,0 +1,79 @@
+:host {
+  display: block;
+  min-inline-size: 0;
+}
+
+.panel-heading {
+  margin: 0;
+  padding: 0.65rem 0.75rem;
+  border-block-end: 1px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--text);
+  font-size: 0.84rem;
+}
+
+.panel-section {
+  padding: 0.65rem 0.75rem;
+  border-block-end: 1px solid var(--border);
+}
+
+h3,
+summary {
+  margin: 0 0 0.45rem;
+  color: var(--text);
+  font-size: 0.79rem;
+  font-weight: 600;
+}
+
+summary {
+  cursor: pointer;
+}
+
+details:not([open]) summary {
+  margin-block-end: 0;
+}
+
+p,
+dl,
+dt,
+dd,
+ul {
+  margin: 0;
+  font-size: 0.76rem;
+  overflow-wrap: anywhere;
+}
+
+p,
+dt {
+  color: var(--text-secondary);
+}
+
+.values {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  gap: 0.45rem;
+}
+
+.values dd {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.lineage dd + dt {
+  margin-block-start: 0.5rem;
+}
+
+.lineage ul {
+  display: grid;
+  gap: 0.2rem;
+  padding: 0;
+  list-style: none;
+}
+
+.lineage code {
+  font: 0.72rem var(--mono);
+}
+
+.empty {
+  padding: 0.65rem 0.75rem;
+}

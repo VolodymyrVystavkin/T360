@@ -1,0 +1,36 @@
+:host {
+  display: inline-flex;
+  flex: none;
+  line-height: 1;
+  vertical-align: middle;
+}
+
+.ring {
+  display: block;
+  inline-size: 1em;
+  aspect-ratio: 1;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  animation: loading-inline-turn 0.75s linear infinite;
+}
+
+@keyframes loading-inline-turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+:host-context([data-loading-paused]) .ring {
+  animation-play-state: paused;
+}
+
+:host-context([data-motion='reduced']) .ring {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ring {
+    animation: none;
+  }
+}

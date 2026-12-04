@@ -1,15 +1,19 @@
 import { UiIcon } from './ui/icon';
 import { Component, ElementRef, HostListener, inject, input, output, signal } from '@angular/core';
-import type { Account } from './accounts/session';
+import { signOutScope, type Account } from './accounts/session';
+import { InlineLoader } from './loading/inline-loader';
+import { LoadingService } from './loading/loading.service';
+import { BrandLogo } from './ui/brand-logo';
 
 @Component({
   selector: 'workbench-header',
-  imports: [UiIcon],
+  imports: [BrandLogo, InlineLoader, UiIcon],
   templateUrl: './workbench-header.html',
   styleUrl: './workbench-header.scss',
 })
 export class WorkbenchHeader {
   private element = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly loading = inject(LoadingService);
   closeMenus() {
     this.element.nativeElement.querySelectorAll('details').forEach((menu) => (menu.open = false));
   }
@@ -27,7 +31,8 @@ export class WorkbenchHeader {
   }
   workspace = input('tolerance');
   account = input<Account | null>(null);
-  signingOut = input(false);
+  readonly signingOut = this.loading.pending(signOutScope);
+  readonly signOutOperation = this.loading.visible(signOutScope);
   signOut = output<void>();
   analysisTab = input<'cad' | 'manual'>('manual');
   context = input('');

@@ -1,6 +1,6 @@
 @if (cad.draft(); as d) {
-  <section class="cad-workspace" [attr.aria-busy]="busy()" aria-label="Imported CAD Features">
-    <fieldset [disabled]="busy()">
+  <section class="cad-workspace" aria-label="Imported CAD Features">
+    <fieldset [disabled]="busy()" [attr.aria-busy]="busy()">
       <section class="panel">
         <div class="section-heading">
           <div>
@@ -36,7 +36,11 @@
         }
         <div class="toolbar">
           <button mat-stroked-button type="button" (click)="refresh()" [disabled]="busy()">
-            Refresh from current drawing
+            @if (refreshing(); as operation) {
+              <t360-inline-loader /> {{ operation.message }}
+            } @else {
+              Refresh from current drawing
+            }
           </button>
           <button mat-stroked-button type="button" (click)="openEditor.emit()">
             Open DXF Editor
@@ -291,17 +295,10 @@
             (click)="run()"
             [disabled]="busy() || cad.stale() || !d.extraction.units"
           >
-            {{ busy() ? 'Analyzing…' : 'Calculate tolerances →' }}
+            Calculate tolerances →
           </button>
         </div>
       </section>
-      @if (busy()) {
-        <ui-state
-          kind="loading"
-          title="Calculating tolerance stack"
-          text="Validating source references and running the selected analysis methods."
-        />
-      }
       @if (error()) {
         <ui-state kind="error" title="Check the analysis inputs" [text]="error()" />
       }
@@ -510,6 +507,10 @@
         </div>
       }
     </fieldset>
+    <t360-loading-overlay [operation]="visibleLoading()" [compact]="true" />
+    @if (notice()) {
+      <p role="status">{{ notice() }}</p>
+    }
   </section>
 }
 @if (cad.storageError()) {

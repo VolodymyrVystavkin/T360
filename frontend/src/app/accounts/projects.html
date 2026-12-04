@@ -9,7 +9,8 @@
   @if (error()) {
     <p class="account-error" role="alert">{{ error() }}</p>
   }
-  <p class="account-status" role="status">{{ loading() ? 'Working…' : notice() }}</p>
+  <p class="account-status" role="status">{{ notice() }}</p>
+  <t360-loading-overlay [operation]="visibleLoading()" [compact]="true" />
   <div class="account-grid" [attr.aria-busy]="!!loading()">
     <section class="account-card" aria-labelledby="project-list-heading">
       <h2 id="project-list-heading">Saved projects</h2>

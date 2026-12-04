@@ -2,12 +2,15 @@ import { HttpClient } from '@angular/common/http';
 import { Component, DestroyRef, computed, inject, output, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
+import { finalize } from 'rxjs';
 import { CadDraftService } from '../cad-draft.service';
 import { downloadText } from '../core/download';
 import { WorkspaceStorage } from '../core/workspace-storage';
 import { newId } from '../core/id';
 import { annotationText } from '../dxf/annotations';
 import { cadError } from '../dxf/geometry-api';
+import { LoadingOverlay } from '../loading/loading-overlay';
+import { LoadingService } from '../loading/loading.service';
 import {
   AnnotationReport,
   Characteristic,
@@ -18,7 +21,7 @@ import {
 
 @Component({
   selector: 'annotation-workspace',
-  imports: [FormsModule],
+  imports: [FormsModule, LoadingOverlay],
   templateUrl: './workspace.html',
   styleUrl: './workspace.scss',
 })
@@ -28,6 +31,7 @@ export class AnnotationWorkspace {
   private destroy = inject(DestroyRef);
   private storage = inject(WorkspaceStorage);
   private scope = this.storage.scope();
+  readonly annotationLoading = inject(LoadingService).visible('annotations');
   openSketch = output<void>();
   sketch = computed(() => this.cad.drawing()?.sketch);
   records = computed(() => this.sketch()?.gdt ?? []);
@@ -181,7 +185,7 @@ export class AnnotationWorkspace {
         sketch: current.sketch,
         gdt: records,
       })
-      .pipe(takeUntilDestroyed(this.destroy))
+      .pipe(takeUntilDestroyed(this.destroy), finalize(() => this.busy.set(false)))
       .subscribe({
         next: (report) => {
           if (this.scope !== this.storage.scope()) return;
@@ -191,11 +195,9 @@ export class AnnotationWorkspace {
             this.editing.set('');
             this.report.set({ ...report, revision: sketch.revision });
           } else this.report.set(report);
-          this.busy.set(false);
         },
         error: (error) => {
           this.error.set(cadError(error, 'Could not validate engineering annotations.'));
-          this.busy.set(false);
         },
       });
   }

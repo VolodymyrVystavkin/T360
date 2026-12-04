@@ -1,0 +1,56 @@
+<h2 class="panel-heading">Model Browser</h2>
+<details open>
+  <summary><ui-icon name="cad" /> Sketches</summary>
+  @if (drawingName(); as name) {
+    <button type="button" class="tree-row" [disabled]="busy()" (click)="openSketch.emit()">
+      <ui-icon name="cad" />
+      <span>{{ name }}</span>
+    </button>
+  } @else {
+    <p class="empty">No active sketch.</p>
+    <button type="button" class="tree-row" [disabled]="busy()" (click)="openSketch.emit()">
+      <ui-icon name="cad" />
+      <span>Open Sketch</span>
+    </button>
+  }
+</details>
+<details open>
+  <summary><ui-icon name="layers" /> Feature history</summary>
+  @if (features().length) {
+    <ol>
+      @for (feature of features(); track feature.id; let index = $index) {
+        <li>
+          <button
+            type="button"
+            class="tree-row"
+            [attr.aria-current]="feature.id === displayedFeature() ? 'true' : null"
+            [title]="feature.id"
+            [disabled]="busy()"
+            (click)="featureSelected.emit(feature.id)"
+          >
+            <ui-icon name="cube" />
+            <span>{{ featureNames[feature.kind] }} {{ index + 1 }}</span>
+            @if (feature.id === displayedFeature()) {
+              <ui-icon name="check" class="current-mark" />
+            }
+          </button>
+        </li>
+      }
+    </ol>
+    <button type="button" class="remove" [disabled]="busy()" (click)="removeLastFeature.emit()">
+      Remove last feature
+    </button>
+  } @else {
+    <p class="empty">No features yet.</p>
+  }
+</details>
+@if (importedStep()) {
+  <details open>
+    <summary><ui-icon name="folder" /> Imports</summary>
+    <div class="tree-row" aria-current="true">
+      <ui-icon name="cube" />
+      <span>Imported STEP solid</span>
+      <ui-icon name="check" class="current-mark" />
+    </div>
+  </details>
+}

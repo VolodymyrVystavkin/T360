@@ -1,0 +1,96 @@
+:host {
+  flex: none;
+}
+
+summary {
+  cursor: pointer;
+}
+
+.trigger {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.35rem 0.55rem;
+  background: var(--surface);
+}
+
+.trigger:hover,
+details[open] > .trigger {
+  background: var(--surface-muted);
+}
+
+.display-panel {
+  position: absolute;
+  inset-inline-end: 0.5rem;
+  inset-block-start: 100%;
+  inline-size: min(14rem, calc(100% - 1rem));
+  max-block-size: 55dvh;
+  overflow: auto;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-menu);
+}
+
+@media (min-width: 960px) {
+  :host > details {
+    position: relative;
+  }
+
+  .display-panel {
+    inset-inline: 0 auto;
+    inset-block-start: calc(100% + 0.25rem);
+    inline-size: 14rem;
+  }
+}
+
+:host-context([inert]) .display-panel {
+  display: none;
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-block-size: 1.85rem;
+}
+
+.toggle input {
+  margin: 0;
+}
+
+.grid-settings {
+  margin-block-start: 0.45rem;
+  padding-block-start: 0.55rem;
+  border-block-start: 1px solid var(--border);
+}
+
+.grid-settings summary {
+  font-weight: 600;
+}
+
+form {
+  display: grid;
+  gap: 0.5rem;
+  padding-block-start: 0.5rem;
+}
+
+input[type='number'] {
+  display: block;
+  inline-size: 100%;
+  margin-block-start: 0.2rem;
+  padding: 0.3rem;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.error {
+  color: var(--error-text);
+}
+
+[aria-invalid='true'] {
+  border-color: var(--error);
+}

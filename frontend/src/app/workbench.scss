@@ -10,6 +10,29 @@
 .workspace-content {
   min-width: 0;
 }
+@media (min-width: 960px) and (min-height: 560px) {
+  .workspace-shell-3d:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    block-size: 100dvh;
+    overflow: hidden;
+  }
+  .workspace-shell-3d > :not(.app-layout) {
+    flex: none;
+  }
+  .workspace-shell-3d .app-layout {
+    flex: 1;
+    min-block-size: 0;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .workspace-shell-3d .app-layout > workspace-nav {
+    min-block-size: 0;
+    overflow: auto;
+  }
+  .workspace-shell-3d .workspace-content {
+    min-block-size: 0;
+  }
+}
 main {
   max-width: 1400px;
   margin: auto;

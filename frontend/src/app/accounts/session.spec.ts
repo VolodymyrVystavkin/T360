@@ -3,8 +3,9 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { firstValueFrom } from 'rxjs';
 import { WorkspaceStorage } from '../core/workspace-storage';
+import { LoadingService } from '../loading/loading.service';
 import { protectedApiInterceptor } from './protected-api.interceptor';
-import { Account, AccountConfig, AccountSession } from './session';
+import { Account, AccountConfig, AccountSession, authFormScope, signOutScope } from './session';
 
 const engineer: Account = {
   id: 'engineer-id',
@@ -65,12 +66,42 @@ describe('Account session and protected HTTP requests', () => {
     expect(session.ensureLoaded()).toBe(initial);
     expect(session.checking()).toBe(true);
     expect(session.account()).toBeNull();
+    expect(TestBed.inject(LoadingService).operations()).toEqual([]);
     const request = await sessionRequest();
     request.flush(engineer);
     await initial;
     await session.ensureLoaded();
     expect(session.checking()).toBe(false);
     expect(session.account()).toEqual(engineer);
+  });
+
+  it('tracks explicit account recovery inline and releases it when the service is down', async () => {
+    const check = session.checkForAccountPage(true);
+    const loading = TestBed.inject(LoadingService);
+    expect(loading.active(authFormScope)()).toMatchObject({ type: 'session', blocking: false });
+    const request = http.expectOne('/api/auth/config');
+    expect(request.request.timeout).toBeGreaterThan(0);
+    request.flush(null, { status: 503, statusText: 'Service Unavailable' });
+    await check;
+    expect(session.unavailable()).toBe(true);
+    expect(loading.active(authFormScope)()).toBeNull();
+  });
+
+  it('tracks shared logout and preserves the account when logout is rejected', async () => {
+    session.setAccount(engineer);
+    const action = session.signOut(true);
+    const loading = TestBed.inject(LoadingService);
+    expect(loading.active(signOutScope)()).toMatchObject({ type: 'all', blocking: false });
+    http.expectOne('/api/auth/logout-all').flush(null, { status: 503, statusText: 'Service Unavailable' });
+    await expect(action).rejects.toMatchObject({ status: 503 });
+    expect(loading.active(signOutScope)()).toBeNull();
+    expect(session.account()).toEqual(engineer);
+
+    const retry = session.signOut();
+    http.expectOne('/api/auth/logout').flush(null, { status: 204, statusText: 'No Content' });
+    await retry;
+    expect(loading.active(signOutScope)()).toBeNull();
+    expect(session.account()).toBeNull();
   });
 
   it('clears a stale session on a 401 from the backend without treating it as an outage', async () => {

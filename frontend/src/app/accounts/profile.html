@@ -38,7 +38,7 @@
       @if (error()) {
         <p role="alert" class="account-error">{{ error() }}</p>
       }
-      <p role="status" class="account-status">{{ notice() }}</p>
+      <p role="status" class="account-status">{{ operation()?.message || notice() }}</p>
       <form #form="ngForm" (ngSubmit)="save(form)" class="account-form" [attr.aria-busy]="busy()">
         <div class="account-columns">
           <label for="profile-first-name"
@@ -76,7 +76,10 @@
           />
         </label>
         <button class="ui-button primary" type="submit" [disabled]="form.invalid || busy()">
-          {{ busy() ? 'Saving…' : 'Save profile' }}
+          @if (operation()) {
+            <t360-inline-loader />
+          }
+          Save profile
         </button>
       </form>
     </section>

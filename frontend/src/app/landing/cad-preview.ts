@@ -1,10 +1,12 @@
 import { Component, DestroyRef, ElementRef, inject, signal, viewChild } from '@angular/core';
+import { UiIcon } from '../ui/icon';
 import type { renderCadPreview } from './cad-preview-renderer';
 
 type Preview = ReturnType<typeof renderCadPreview>;
 
 @Component({
   selector: 't360-cad-preview',
+  imports: [UiIcon],
   templateUrl: './cad-preview.html',
   styleUrl: './cad-preview.scss',
 })

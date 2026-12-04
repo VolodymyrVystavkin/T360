@@ -1,61 +1,73 @@
 <main class="solid-workspace">
-  <header>
-    <div>
-      <h1>3D Model</h1>
+  <header class="workspace-heading">
+    <h1>3D Model</h1>
+    @if (sketch()) {
       <small>{{ cadLabel }}</small>
-    </div>
-    <div class="actions">
-      <button type="button" (click)="openSketch.emit()">Open Sketch</button>
-      @if (project.active()) {
-        <button type="button" [disabled]="busy() || project.saving()" (click)="saveProject()">Save project</button>
-      }
-      <label class="file-button"
-        >Import STEP<input
-          type="file"
-          accept=".step,.stp"
-          [disabled]="busy()"
-          (change)="importStep($event)"
-      /></label>
-      <button type="button" [disabled]="busy() || !model()?.drawing_id" (click)="exportStep()">
-        Export STEP
-      </button>
-    </div>
+    }
   </header>
-  @if (error()) {
-    <p class="error" role="alert">{{ error() }}</p>
-  }
-  @if (message()) {
-    <p class="status" role="status">{{ message() }}</p>
-  }
-  <div class="work-area" [attr.aria-busy]="busy()">
-    <aside class="panel" aria-label="Solid feature tree">
-      <h2>Model tree</h2>
-      @for (feature of features(); track feature.id) {
-        <button
-          type="button"
-          class="feature"
-          [class.active]="feature.id === body()?.id"
-          [disabled]="busy()"
-          (click)="build(features(), feature.id)"
-          [title]="feature.id"
+
+  <t360-cad-ribbon [tabs]="ribbonTabs()">
+    <ng-template cadRibbonControls="view" cadRibbonGroup="Display">
+      <t360-viewport-display
+        [settings]="displayOptions()"
+        (settingsChange)="displayOptions.set($event)"
+      />
+    </ng-template>
+  </t360-cad-ribbon>
+
+  <input #stepInput type="file" accept=".step,.stp" (change)="importStep($event)" hidden />
+  <div class="workspace-notices">
+    @if (error()) {
+      <p class="error" role="alert">{{ error() }}</p>
+    }
+    @if (saving() || exporting(); as task) {
+      <p class="status" role="status"><t360-inline-loader /> {{ task.message }}</p>
+    } @else if (message()) {
+      <p class="status" role="status">{{ message() }}</p>
+    }
+  </div>
+
+  <div class="work-area">
+    <section class="view" aria-label="3D view">
+      <div class="model-view">
+        <solid-viewport
+          #viewport
+          [model]="model()"
+          [mode]="mode()"
+          [selection]="selection()"
+          [display]="displayOptions()"
+          [inert]="modelPending()"
+          [attr.aria-busy]="modelPending()"
+          (selected)="pick($event)"
+        />
+        <t360-loading-overlay [operation]="visibleLoading()" />
+      </div>
+    </section>
+    <aside class="browser-pane" aria-label="Model browser">
+      <t360-model-browser
+        [drawingName]="sketch() ? cadLabel : null"
+        [features]="features()"
+        [model]="model()"
+        [busy]="busy()"
+        (featureSelected)="build(features(), $event)"
+        (removeLastFeature)="removeLast()"
+        (openSketch)="openSketch.emit(undefined)"
+      />
+    </aside>
+    <aside class="properties-pane" aria-label="Model properties">
+      @if (featureEditorOpen() && sketch()?.units) {
+        <form
+          #featureEditor
+          class="feature-editor"
+          tabindex="-1"
+          aria-label="Add solid feature"
+          (ngSubmit)="add()"
         >
-          {{ label(feature) }}
-        </button>
-      } @empty {
-        <p>Choose a closed sketch profile to create a solid.</p>
-      }
-      @if (features().length) {
-        <button type="button" (click)="removeLast()" [disabled]="busy()">
-          Remove last feature
-        </button>
-      }
-      @if (model() && !model()?.drawing_id) {
-        <p class="status">Imported STEP solid</p>
-      }
-      @if (sketch()?.units) {
-        <form (ngSubmit)="add()" aria-label="Add solid feature">
+          <div class="feature-editor-heading">
+            <h2>Add feature</h2>
+            <button class="ui-button" type="button" (click)="closeFeatureEditor()">Close</button>
+          </div>
           <fieldset [disabled]="busy()">
-            <legend>Add feature</legend>
             <label
               >Operation<select
                 [ngModel]="operation"
@@ -160,6 +172,7 @@
               }
             }
             <button
+              class="ui-button primary"
               type="submit"
               [disabled]="
                 (fromProfile && !profileId) ||
@@ -173,74 +186,25 @@
           </fieldset>
         </form>
       }
-    </aside>
-    <section class="view">
-      <div class="view-toolbar">
-        @for (view of ['iso', 'top', 'front', 'right']; track view) {
-          <button type="button" (click)="viewport.view($any(view))" [disabled]="!model()">
-            {{ view === 'iso' ? 'Isometric' : view }}
-          </button>
-        }
-        <label
-          >Projection<select
-            [ngModel]="orthographic"
-            (ngModelChange)="orthographic = $event; viewport.projection($event)"
-          >
-            <option [ngValue]="false">Perspective</option>
-            <option [ngValue]="true">Orthographic</option>
-          </select></label
-        >
-        <label
-          >Select<select [ngModel]="mode" (ngModelChange)="selectMode($event)">
-            <option value="solid">Solid</option>
-            <option value="face">Face</option>
-            <option value="edge">Edge</option>
-          </select></label
-        >
-      </div>
-      <solid-viewport
-        #viewport
-        [model]="model()"
-        [mode]="mode"
-        [selection]="selection()"
-        (selected)="pick($event)"
-      />
-      <p class="view-status">
-        {{ busy() ? 'Running CAD kernel…' : 'Drag to orbit · Right drag to pan · Scroll to zoom' }}
-      </p>
-    </section>
-    <aside class="panel" aria-label="Kernel measurements">
-      <h2>Properties</h2>
-      @if (body(); as solid) {
-        <dl>
-          <dt>Solids</dt>
-          <dd>{{ solid.volumes }}</dd>
-          <dt>Volume</dt>
-          <dd>{{ solid.volume | number: '1.0-5' }} mm³</dd>
-          <dt>Surface area</dt>
-          <dd>{{ solid.surface_area | number: '1.0-5' }} mm²</dd>
-          <dt>Extents</dt>
-          <dd>
-            {{ solid.maximum[0] - solid.minimum[0] | number: '1.0-4' }} ×
-            {{ solid.maximum[1] - solid.minimum[1] | number: '1.0-4' }} ×
-            {{ solid.maximum[2] - solid.minimum[2] | number: '1.0-4' }} mm
-          </dd>
-          @if (selectedFace(); as face) {
-            <dt>Selected face area</dt>
-            <dd>{{ face.area | number: '1.0-5' }} mm²</dd>
-          }
-          @if (selectedEdge(); as edge) {
-            <dt>Selected edge length</dt>
-            <dd>{{ edge.length | number: '1.0-5' }} mm</dd>
-          }
-        </dl>
-        <p>{{ model()?.kernel }}</p>
-        @if (solid.entity_ids.length) {
-          <small title="Source sketch IDs">Sources {{ solid.entity_ids.join(', ') }}</small>
-        }
-      } @else {
-        <p>Build or import a solid to inspect its kernel measurements.</p>
-      }
+      <t360-solid-properties [model]="model()" [selection]="selection()" />
     </aside>
   </div>
+
+  <footer class="view-status" aria-label="Viewport status">
+    <p>
+      {{ viewport.currentView()?.label ?? 'Free orbit' }} ·
+      {{ orthographic() ? 'Orthographic' : 'Perspective' }}
+    </p>
+    <p>Drag to orbit · Right drag to pan · Scroll to zoom</p>
+    <p>
+      World XY · Z-up · mm
+      @if (
+        displayOptions().showGrid && !viewport.unavailable() && viewport.gridSpacing();
+        as spacing
+      ) {
+        · Grid {{ formatGridSpacing(spacing.minor) }} minor /
+        {{ formatGridSpacing(spacing.major) }} major
+      }
+    </p>
+  </footer>
 </main>

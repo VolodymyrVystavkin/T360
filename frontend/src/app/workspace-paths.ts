@@ -19,6 +19,25 @@ const workspaces = {
 
 export const protectedPaths: readonly string[] = Object.keys(workspaces);
 
+const workspaceTitles: Record<(typeof workspaces)[keyof typeof workspaces], string> = {
+  dashboard: 'Dashboard',
+  dxf: 'Sketch',
+  '3d': '3D Model',
+  tolerance: 'Tolerance Analysis',
+  dimensions: 'Dimensions & GD&T',
+  reports: 'Engineering Reports',
+  projects: 'Projects',
+  profile: 'Profile',
+  settings: 'Workspace Settings',
+  'settings/account': 'Account Settings',
+};
+
+export function workspaceTitle(workspace: string | null): string {
+  return workspace && Object.hasOwn(workspaceTitles, workspace)
+    ? workspaceTitles[workspace as keyof typeof workspaceTitles]
+    : 'Workbench';
+}
+
 // Use one route configuration so moving between workspaces keeps the open analysis form.
 export const matchWorkspace: UrlMatcher = (segments) => {
   const path = segments.map((segment) => segment.path).join('/');

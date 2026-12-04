@@ -112,6 +112,35 @@ describe('Engineering analysis workspace', () => {
     expect(app.result()).toBeNull();
   });
 
+  it('shows indeterminate Monte Carlo progress and clears it when the user stops waiting', async () => {
+    const fixture = TestBed.createComponent(Workbench);
+    const workspace = fixture.componentInstance;
+    const panel = fixture.nativeElement as HTMLElement;
+    fixture.detectChanges();
+    const run = panel.querySelector<HTMLButtonElement>('#manual-analysis-panel button[type="submit"]')!;
+    run.focus();
+    workspace.run({ invalid: false } as NgForm);
+    const request = TestBed.inject(HttpTestingController).expectOne('/api/tolerance/analyze');
+    const stop = await vi.waitFor(() => {
+      fixture.detectChanges();
+      const control = panel.querySelector<HTMLButtonElement>('t360-loading-overlay button');
+      expect(control).not.toBeNull();
+      return control!;
+    }, { timeout: 1500 });
+    expect(stop.textContent?.trim()).toBe('Stop waiting');
+    const progress = panel.querySelector('t360-loading-overlay [role="progressbar"]');
+    expect(progress?.getAttribute('aria-label')).toContain('Monte Carlo');
+    expect(progress?.hasAttribute('aria-valuenow')).toBe(false);
+    stop.focus();
+    stop.click();
+    fixture.detectChanges();
+    expect(request.cancelled).toBe(true);
+    expect(workspace.busy()).toBe(false);
+    expect(panel.querySelector('t360-loading-overlay [role="progressbar"]')).toBeNull();
+    expect(panel.textContent).toContain('Stopped waiting for the tolerance analysis.');
+    await vi.waitFor(() => expect(document.activeElement).toBe(run));
+  });
+
   it('rejects reversed specifications without an API request', () => {
     const app = TestBed.createComponent(Workbench).componentInstance;
     app.input.lower_spec = 2;
@@ -191,9 +220,12 @@ describe('T360 application routing', () => {
     (await nextRequest('/api/auth/config')).flush(config);
     const pendingSession = await nextRequest('/api/auth/me');
 
-    fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('t360-workbench')).toBeNull();
-    expect(fixture.nativeElement.textContent).toContain('Checking your session');
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('t360-workbench')).toBeNull();
+      expect(fixture.nativeElement.querySelector('t360-global-loader').textContent).toContain('Checking your session');
+      expect(fixture.nativeElement.querySelector('.route-content').hasAttribute('inert')).toBe(true);
+    });
     pendingSession.flush(
       { detail: { code: 'sign_in_required' } },
       { status: 401, statusText: 'Unauthorized' },
@@ -214,6 +246,7 @@ describe('T360 application routing', () => {
     await fixture.whenStable();
     expect(router.url).toBe(path);
     expect(fixture.nativeElement.querySelector('t360-workbench')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('.route-content').hasAttribute('inert')).toBe(false);
   });
 
   it('preserves existing workbench state across protected workspace navigation', async () => {
@@ -285,6 +318,10 @@ describe('T360 application routing', () => {
     const address = TestBed.inject(Location);
     expect(address.path(true)).toBe(url);
 
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('account-auth button[type="submit"]')?.disabled).toBe(false);
+    });
     const verify = form.submit({ invalid: false } as NgForm);
     (await nextRequest('/api/auth/verify-email')).flush(null);
     await verify;

@@ -1,4 +1,4 @@
-import { Component, DestroyRef, inject, output, signal } from '@angular/core';
+import { Component, DestroyRef, computed, inject, output, signal } from '@angular/core';
 import { StudyDrafts, WorkspaceStorage } from './core/workspace-storage';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatButtonModule } from '@angular/material/button';
@@ -8,6 +8,10 @@ import { UiState } from './ui/state';
 import { FormsModule } from '@angular/forms';
 import { DecimalPipe, JsonPipe } from '@angular/common';
 import { CadDraftService, CadRow, CadResult } from './cad-draft.service';
+import { InlineLoader } from './loading/inline-loader';
+import { trackLoading } from './loading/loading-operation';
+import { LoadingOverlay } from './loading/loading-overlay';
+import { LoadingService } from './loading/loading.service';
 
 @Component({
   selector: 'cad-features',
@@ -19,6 +23,8 @@ import { CadDraftService, CadRow, CadResult } from './cad-draft.service';
     MatButtonModule,
     MatFormFieldModule,
     MatInputModule,
+    LoadingOverlay,
+    InlineLoader,
   ],
   templateUrl: './cad-features.html',
   styleUrl: './cad-features.scss',
@@ -26,6 +32,11 @@ import { CadDraftService, CadRow, CadResult } from './cad-draft.service';
 export class CadFeatures {
   private studyDrafts = inject(StudyDrafts);
   private storage = inject(WorkspaceStorage);
+  private readonly loading = inject(LoadingService);
+  readonly visibleLoading = this.loading.visible('cad-analysis');
+  readonly refreshing = this.loading.visible('cad-extraction');
+  private readonly extractionPending = this.loading.pending('cad-extraction');
+  private readonly analysisPending = this.loading.pending('cad-analysis');
   private scope = this.storage.scope();
   private readonly measurementIcons: Record<string, string> = {
     length: 'M4 12H20 M7 9L4 12L7 15 M17 9L20 12L17 15 M4 5V7 M20 5V7',
@@ -51,12 +62,14 @@ export class CadFeatures {
   cad = inject(CadDraftService);
   private destroyRef = inject(DestroyRef);
   openEditor = output<void>();
-  busy = signal(false);
+  readonly busy = computed(() => this.extractionPending() || this.analysisPending());
+  notice = signal('');
   error = signal('');
   result = signal<CadResult | null>(
     this.cad.stale() ? null : this.cad.draft()?.calculation || null,
   );
   clearResult() {
+    this.notice.set('');
     this.result.set(null);
     const d = this.cad.draft();
     if (d) d.calculation = null;
@@ -91,21 +104,27 @@ export class CadFeatures {
   refresh() {
     const sketch = this.cad.drawing()?.sketch;
     if (!sketch || this.busy()) return;
-    this.busy.set(true);
     this.clearResult();
     this.error.set('');
     this.cad
       .extract(sketch)
-      .pipe(takeUntilDestroyed(this.destroyRef))
+      .pipe(
+        trackLoading(this.loading, {
+          scope: 'cad-extraction',
+          type: 'geometry-extraction',
+          variant: 'inline',
+          message: 'Refreshing geometry and dimension references…',
+          blocking: true,
+        }),
+        takeUntilDestroyed(this.destroyRef),
+      )
       .subscribe({
         next: (extraction) => {
           if (this.scope !== this.storage.scope()) return;
           this.cad.merge(extraction);
-          this.busy.set(false);
         },
         error: (e) => {
           this.error.set(this.message(e));
-          this.busy.set(false);
         },
       });
   }
@@ -147,11 +166,27 @@ export class CadFeatures {
     }
     d.relationship = this.cad.relationship();
     this.cad.save();
-    this.busy.set(true);
     const input = structuredClone(this.cad.calculationInput());
     this.cad
       .calculate(input)
-      .pipe(takeUntilDestroyed(this.destroyRef))
+      .pipe(
+        trackLoading(
+          this.loading,
+          {
+            scope: 'cad-analysis',
+            type: input.statistics ? 'monte-carlo' : 'tolerance-analysis',
+            variant: 'analysis',
+            message: input.statistics
+              ? 'Evaluating the CAD tolerance stack and running Monte Carlo…'
+              : 'Calculating worst-case bounds for the CAD tolerance stack…',
+            blocking: true,
+          },
+          () => {
+            this.notice.set('Stopped waiting for the CAD tolerance analysis.');
+          },
+        ),
+        takeUntilDestroyed(this.destroyRef),
+      )
       .subscribe({
         next: (result) => {
           if (this.scope !== this.storage.scope()) return;
@@ -159,11 +194,9 @@ export class CadFeatures {
           this.cad.draft()!.calculation = result;
           this.cad.save();
           this.studyDrafts.record({ kind: 'cad_stack', name: 'CAD tolerance stack', input });
-          this.busy.set(false);
         },
         error: (e) => {
           this.error.set(this.message(e));
-          this.busy.set(false);
         },
       });
   }

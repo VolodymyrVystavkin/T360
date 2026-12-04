@@ -12,18 +12,14 @@
 .footer-brand p {
   max-width: 27ch;
   margin: 0.9rem 0 0;
-  color: #535b65;
+  color: var(--text-secondary);
   font-size: 0.92rem;
 }
 .footer-brand a {
   display: inline-flex;
   align-items: center;
-  gap: 0.55rem;
-  font-size: 1.42rem;
-  font-weight: 730;
-  letter-spacing: -0.06em;
   text-decoration: none;
-  color: var(--landing-text);
+  color: var(--text);
 }
 .site-footer nav {
   display: grid;
@@ -37,13 +33,13 @@
 }
 .site-footer nav a {
   width: fit-content;
-  color: #535b65;
+  color: var(--text-secondary);
   font-size: 0.92rem;
   text-decoration: none;
 }
 .site-footer nav a:hover {
   text-decoration: underline;
-  color: #074aaa;
+  color: var(--brand-hover);
 }
 @media (max-width: 820px) {
   .footer-grid {

@@ -12,7 +12,11 @@ import {
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { hasVerifiedAccess } from '../accounts/guards';
-import { AccountSession, errorMessage } from '../accounts/session';
+import { AccountSession, errorMessage, signOutScope } from '../accounts/session';
+import { InlineLoader } from '../loading/inline-loader';
+import { LoadingService } from '../loading/loading.service';
+import { BrandLogo } from '../ui/brand-logo';
+import { UiIcon } from '../ui/icon';
 
 type MenuName = 'product' | 'solutions' | 'resources' | 'account';
 
@@ -34,7 +38,7 @@ interface NavigationMenu {
 
 @Component({
   selector: 't360-landing-header',
-  imports: [RouterLink],
+  imports: [BrandLogo, InlineLoader, RouterLink, UiIcon],
   templateUrl: './landing-header.html',
   styleUrl: './landing-header.scss',
 })
@@ -43,6 +47,7 @@ export class LandingHeader {
   private readonly document = inject(DOCUMENT);
   private readonly injector = inject(Injector);
   private readonly session = inject(AccountSession);
+  private readonly loading = inject(LoadingService);
 
   readonly githubUrl = input<string | null>(null);
   readonly account = computed(() =>
@@ -50,7 +55,8 @@ export class LandingHeader {
   );
   readonly openMenu = signal<MenuName | null>(null);
   readonly mobileOpen = signal(false);
-  readonly signingOut = signal(false);
+  readonly signingOut = this.loading.pending(signOutScope);
+  readonly signOutOperation = this.loading.visible(signOutScope);
   readonly signOutError = signal('');
 
   readonly menus: NavigationMenu[] = [
@@ -205,7 +211,6 @@ export class LandingHeader {
   async signOut() {
     if (this.signingOut()) return;
     this.signOutError.set('');
-    this.signingOut.set(true);
     try {
       await this.session.signOut();
       this.openMenu.set(null);
@@ -217,8 +222,6 @@ export class LandingHeader {
       );
     } catch (error) {
       this.signOutError.set(errorMessage(error, 'Could not sign out. Please try again.'));
-    } finally {
-      this.signingOut.set(false);
     }
   }
 

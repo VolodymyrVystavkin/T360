@@ -1,0 +1,16 @@
+<div class="progress">
+  <div
+    class="t360-loading-track"
+    [class.determinate]="percent() !== null"
+    role="progressbar"
+    [attr.aria-label]="label()"
+    [attr.aria-valuemin]="percent() === null ? null : 0"
+    [attr.aria-valuemax]="percent() === null ? null : 100"
+    [attr.aria-valuenow]="percent()"
+  >
+    <span [style.width.%]="percent()"></span>
+  </div>
+  @if (percent() !== null) {
+    <span class="percent" aria-hidden="true">{{ percent() }}%</span>
+  }
+</div>

@@ -1,0 +1,42 @@
+.brand-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--logo-size, 32px) * 0.375);
+  color: var(--text);
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.brand-lockup-stacked {
+  flex-direction: column;
+}
+
+.logo-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--logo-size, 32px);
+  height: var(--logo-size, 32px);
+  background: var(--brand);
+  border-radius: calc(var(--logo-size, 32px) * 0.3125);
+  color: var(--on-brand);
+  font-family: var(--font);
+  font-size: calc(var(--logo-size, 32px) * 0.625);
+  font-weight: 700;
+  line-height: 1.5;
+  letter-spacing: calc(var(--logo-size, 32px) * -0.015625);
+}
+
+.brand-wordmark {
+  font-size: var(--brand-wordmark-size, 1.0625rem);
+  line-height: 1.5;
+  letter-spacing: -0.5px;
+}
+
+.brand-wordmark strong {
+  color: var(--brand);
+}
+
+.brand-wordmark-short {
+  font-weight: 700;
+}

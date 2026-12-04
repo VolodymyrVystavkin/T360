@@ -1,0 +1,68 @@
+:host {
+  position: absolute;
+  z-index: 1;
+  inset-block-end: 12px;
+  inset-inline-start: 12px;
+  inline-size: 96px;
+  pointer-events: none;
+  user-select: none;
+}
+
+svg {
+  display: block;
+  inline-size: 100%;
+  background: color-mix(in srgb, var(--cad-bg) 92%, transparent);
+  border: 1px solid color-mix(in srgb, var(--cad-muted) 25%, transparent);
+  border-radius: var(--radius-sm);
+}
+
+.axis[data-axis='X'] {
+  color: var(--cad-world-x);
+}
+
+.axis[data-axis='Y'] {
+  color: var(--cad-world-y);
+}
+
+.axis[data-axis='Z'] {
+  color: var(--cad-world-z);
+}
+
+.pivot {
+  fill: var(--cad-muted);
+}
+
+line,
+.end-on,
+.away {
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-width: 1.6;
+}
+
+.end-on {
+  fill: var(--cad-bg);
+}
+
+.toward,
+text {
+  fill: currentColor;
+}
+
+text {
+  font: 700 13px var(--font);
+  text-anchor: middle;
+  dominant-baseline: central;
+  paint-order: stroke;
+  stroke: var(--cad-bg);
+  stroke-width: 2.8px;
+  stroke-linejoin: round;
+}
+
+@media (max-width: 760px) {
+  :host {
+    inset-block-end: 8px;
+    inset-inline-start: 8px;
+    inline-size: 80px;
+  }
+}

@@ -2,6 +2,7 @@ import { HttpClient, HttpContext, HttpContextToken, HttpErrorResponse } from '@a
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { WorkspaceStorage } from '../core/workspace-storage';
+import { LoadingService } from '../loading/loading.service';
 
 export type Provider = 'google' | 'microsoft';
 export const providerName: Record<Provider, string> = { google: 'Google', microsoft: 'Microsoft' };
@@ -40,6 +41,9 @@ export interface BrowserSession {
 }
 
 const accountMarker = 't360-signed-in';
+const accountTimeout = 20_000;
+export const authFormScope = 'auth-form';
+export const signOutScope = 'auth-sign-out';
 export const PROTECTED_REQUEST = new HttpContextToken(() => false);
 
 type SessionState =
@@ -69,6 +73,8 @@ export function errorMessage(error: unknown, fallback: string) {
 export class AccountSession {
   private readonly http = inject(HttpClient);
   private readonly storage = inject(WorkspaceStorage);
+  private readonly loading = inject(LoadingService);
+  private readonly accountFormPending = this.loading.pending(authFormScope);
   private readonly user = signal<Account | null>(null);
   private readonly state = signal<SessionState>('unresolved');
   private readonly denied = signal('');
@@ -92,7 +98,7 @@ export class AccountSession {
   }
 
   loadConfig() {
-    return (this.configRefresh ??= firstValueFrom(this.http.get<AccountConfig>('/api/auth/config'))
+    return (this.configRefresh ??= firstValueFrom(this.http.get<AccountConfig>('/api/auth/config', { timeout: accountTimeout }))
       .then((config) => {
         this.config.set(config);
         return config;
@@ -105,6 +111,27 @@ export class AccountSession {
   ensureLoaded() {
     if (this.refresh) return this.refresh;
     return this.state() === 'unresolved' ? this.reload() : Promise.resolve();
+  }
+
+  checkForAccountPage(retry = false) {
+    const check = retry ? this.reload() : this.ensureLoaded();
+    if (!this.checking() || this.accountFormPending()) return check;
+    const operation = this.loading.start({
+      scope: authFormScope,
+      type: 'session',
+      message: 'Checking your session…',
+      variant: 'inline',
+    });
+    return check.then(
+      () => {
+        if (this.unavailable()) operation.fail('The account service is unavailable.');
+        else operation.succeed();
+      },
+      (error) => {
+        operation.fail(error);
+        throw error;
+      },
+    );
   }
 
   reload() {
@@ -126,7 +153,7 @@ export class AccountSession {
         this.state.set('unavailable');
         return;
       }
-      const user = await firstValueFrom(this.http.get<Account>('/api/auth/me'));
+      const user = await firstValueFrom(this.http.get<Account>('/api/auth/me', { timeout: accountTimeout }));
       if (this.revision === revision) this.updateAccount(user);
     } catch (error) {
       if (this.revision !== revision) return;
@@ -196,7 +223,10 @@ export class AccountSession {
 
   request<T>(method: string, path: string, body?: unknown, protectedRequest = false): Promise<T> {
     const context = protectedRequest ? new HttpContext().set(PROTECTED_REQUEST, true) : undefined;
-    return firstValueFrom(this.http.request<T>(method, path, { body, context }));
+    const timeout = path.startsWith('/api/auth/') || path.startsWith('/api/users/')
+      ? accountTimeout
+      : undefined;
+    return firstValueFrom(this.http.request<T>(method, path, { body, context, timeout }));
   }
 
   async signIn(email: string, password: string, remember_me: boolean) {
@@ -208,14 +238,24 @@ export class AccountSession {
     this.setAccount(user);
   }
 
-  async signOut(all = false) {
+  signOut(all = false) {
     const binding = this.requestBinding();
-    try {
-      await this.request('POST', all ? '/api/auth/logout-all' : '/api/auth/logout', undefined, true);
-    } catch (error) {
-      if (!(error instanceof HttpErrorResponse && error.status === 401)) throw error;
-    }
-    if (this.matchesBinding(binding)) this.setAccount(null);
+    return this.loading.run(
+      {
+        scope: signOutScope,
+        type: all ? 'all' : 'current',
+        message: all ? 'Signing out all devices…' : 'Signing out…',
+        variant: 'inline',
+      },
+      async () => {
+        try {
+          await this.request('POST', all ? '/api/auth/logout-all' : '/api/auth/logout', undefined, true);
+        } catch (error) {
+          if (!(error instanceof HttpErrorResponse && error.status === 401)) throw error;
+        }
+        if (this.matchesBinding(binding)) this.setAccount(null);
+      },
+    );
   }
 
   async external(

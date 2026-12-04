@@ -6,6 +6,8 @@ import { AnalysisResult } from '../analysis.service';
 import { downloadText } from '../core/download';
 import { StudyDraft, StudyDrafts } from '../core/workspace-storage';
 import { GeometryStudyReport, GeometryStudyResult } from '../dxf/geometry-study';
+import { LoadingOverlay } from '../loading/loading-overlay';
+import { LoadingHandle, LoadingService } from '../loading/loading.service';
 import { Project, ProjectSummary, ProjectWorkspace, projectsPath } from './projects';
 import { AccountSession, errorMessage } from './session';
 
@@ -22,9 +24,19 @@ interface SavedStudy extends StudySummary {
   result: GeometryStudyResult | AnalysisResult | { result: AnalysisResult };
 }
 
+const projectMessages = {
+  load: 'Loading saved projects and studies…',
+  open: 'Opening the project and its engineering work…',
+  create: 'Creating the project…',
+  save: 'Saving the project…',
+  delete: 'Removing the project and its saved studies…',
+  study: 'Loading the selected study…',
+  saveStudy: 'Saving the tolerance study…',
+};
+
 @Component({
   selector: 'personal-projects',
-  imports: [DatePipe, DecimalPipe, FormsModule, GeometryStudyReport, RouterLink],
+  imports: [DatePipe, DecimalPipe, FormsModule, GeometryStudyReport, RouterLink, LoadingOverlay],
   templateUrl: './projects.html',
   styleUrl: './account.scss',
 })
@@ -32,11 +44,13 @@ export class ProjectsPage implements OnInit {
   readonly workspace = inject(ProjectWorkspace);
   readonly drafts = inject(StudyDrafts);
   private readonly session = inject(AccountSession);
+  private readonly loader = inject(LoadingService);
+  readonly visibleLoading = this.loader.visible('projects');
   readonly navigate = output<string>();
   readonly projects = signal<ProjectSummary[]>([]);
   readonly studies = signal<StudySummary[]>([]);
   readonly openedStudy = signal<SavedStudy | null>(null);
-  readonly loading = signal('');
+  readonly loading = this.loader.pending('projects');
   readonly error = signal('');
   readonly notice = signal('');
   readonly pageSize = 30;
@@ -62,9 +76,7 @@ export class ProjectsPage implements OnInit {
 
   ngOnInit() {
     this.activeFields();
-    void this.perform('load', async () => {
-      await Promise.all([this.loadProjects(), this.loadStudies()]);
-    });
+    void this.perform('load', () => this.refreshLists());
   }
 
   private activeFields() {
@@ -76,18 +88,33 @@ export class ProjectsPage implements OnInit {
     this.studyName = '';
   }
 
-  private async perform(action: string, run: () => Promise<void>) {
+  private async perform(
+    action: keyof typeof projectMessages,
+    run: (operation: LoadingHandle) => Promise<void>,
+  ) {
     if (this.loading()) return;
-    this.loading.set(action);
     this.error.set('');
     this.notice.set('');
     try {
-      await run();
+      await this.loader.run(
+        {
+          scope: 'projects',
+          type: 'project-' + action,
+          variant: action === 'open' || action === 'load' ? 'assembly' : 'inline',
+          message: projectMessages[action],
+          blocking: true,
+        },
+        run,
+      );
     } catch (error) {
       this.error.set(errorMessage(error, 'Could not update the project. Please try again.'));
-    } finally {
-      this.loading.set('');
     }
+  }
+
+  private async refreshLists() {
+    const results = await Promise.allSettled([this.loadProjects(0), this.loadStudies(0)]);
+    const failure = results.find((result) => result.status === 'rejected');
+    if (failure) throw failure.reason;
   }
 
   async loadProjects(page = this.projectPage()) {
@@ -137,7 +164,7 @@ export class ProjectsPage implements OnInit {
       form.resetForm();
       this.activeFields();
       this.notice.set('Project created. Open the Sketch workspace to start drawing.');
-      await Promise.all([this.loadProjects(0), this.loadStudies(0)]);
+      await this.refreshLists();
     });
   }
 
@@ -147,10 +174,11 @@ export class ProjectsPage implements OnInit {
       !window.confirm('Opening the saved project discards unsaved workspace changes. Continue?')
     )
       return;
-    return this.perform('open', async () => {
+    return this.perform('open', async (operation) => {
       await this.workspace.open(project.id);
       this.activeFields();
       this.notice.set(`${project.name} is open.`);
+      operation.update({ message: 'Loading the project’s saved studies…' });
       await this.loadStudies(0);
     });
   }
@@ -170,7 +198,7 @@ export class ProjectsPage implements OnInit {
       await this.workspace.remove(project);
       this.activeFields();
       this.notice.set('Project deleted.');
-      await Promise.all([this.loadProjects(0), this.loadStudies(0)]);
+      await this.refreshLists();
     });
   }
 
@@ -183,7 +211,7 @@ export class ProjectsPage implements OnInit {
     const project = this.workspace.active();
     const draft = this.drafts.items().find((item) => item.kind === this.studyChoice);
     if (!project || !draft || form.invalid || !this.studyName.trim()) return;
-    return this.perform('study', async () => {
+    return this.perform('saveStudy', async () => {
       const saved = await this.session.request<SavedStudy>(
         'POST',
         `${projectsPath}/${project.id}/studies`,

@@ -1,9 +1,6 @@
 :host {
   display: block;
-  color: #111315;
-  --clearance-blue: #1264e5;
-  --clearance-muted: #64686e;
-  --clearance-line: #dce0e6;
+  color: var(--text);
 }
 
 .demo {
@@ -11,9 +8,9 @@
   grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
   gap: 1px;
   overflow: hidden;
-  border: 1px solid var(--clearance-line);
-  border-radius: 12px;
-  background: var(--clearance-line);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--border);
 }
 
 .diagram {
@@ -23,7 +20,7 @@
   grid-template-rows: auto 1fr;
   margin: 0;
   padding: clamp(1rem, 3vw, 2rem);
-  background: #f3f4f5;
+  background: var(--surface-muted);
 }
 
 .diagram figcaption {
@@ -38,7 +35,7 @@
 .diagram figcaption span,
 .control-note,
 .unit {
-  color: var(--clearance-muted);
+  color: var(--text-secondary);
   font-size: 0.875rem;
 }
 
@@ -52,8 +49,14 @@
   shape-rendering: geometricPrecision;
 }
 
+.grid-dot {
+  fill: var(--border-strong);
+}
+.plate {
+  fill: var(--brand-subtle);
+}
 .geometry text {
-  fill: #4d5664;
+  fill: var(--text-secondary);
   font-size: 5.1px;
   font-weight: 600;
 }
@@ -69,46 +72,46 @@
 
 .dimension,
 .ticks {
-  stroke: #8e99a8;
+  stroke: var(--control-border);
   stroke-width: 0.35;
 }
 .ticks {
   stroke-width: 0.5;
 }
 .plate-outline {
-  stroke: #647490;
+  stroke: var(--control-border);
   stroke-width: 0.6;
 }
 .coordinate-axes {
-  stroke: #63728b;
+  stroke: var(--text-secondary);
   stroke-width: 0.5;
 }
 .geometry .axis-label {
   font-size: 4.25px;
 }
 .hole {
-  fill: #fff;
-  stroke: var(--clearance-blue);
+  fill: var(--surface);
+  stroke: var(--brand);
   stroke-width: 0.85;
 }
 .hole.breach {
-  fill: #f9e0de;
-  stroke: #a4261b;
+  fill: var(--error-bg);
+  stroke: var(--error-text);
 }
 .witness {
-  stroke: #5586cb;
+  stroke: var(--brand-hover);
   stroke-width: 0.55;
   stroke-dasharray: 1.5 1;
 }
 .center-mark {
-  stroke: #3e6daf;
+  stroke: var(--brand-hover);
   stroke-width: 0.55;
 }
 
 .controls {
   min-width: 0;
   padding: clamp(1rem, 3vw, 2.5rem);
-  background: #fff;
+  background: var(--surface);
 }
 
 fieldset,
@@ -153,19 +156,19 @@ legend {
   gap: 0.25rem;
   padding-right: 0.75rem;
   min-height: 2.75rem;
-  border: 1px solid #b9c0ca;
-  border-radius: 5px;
-  background: #fff;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
 }
 
 .input-shell:focus-within {
-  border-color: var(--clearance-blue);
-  outline: 2px solid var(--clearance-blue);
+  border-color: var(--brand);
+  outline: 2px solid var(--brand);
   outline-offset: 2px;
 }
 
 .input-shell:has(input[aria-invalid='true']) {
-  border-color: #a4261b;
+  border-color: var(--error);
 }
 
 input {
@@ -174,11 +177,14 @@ input {
   min-height: 2.625rem;
   padding: 0.25rem 0.625rem;
   border: 0;
-  color: #111315;
+  color: var(--text);
   background: transparent;
-  font: inherit;
+  font-family: var(--mono);
   font-size: 1rem;
   font-variant-numeric: tabular-nums;
+}
+
+input:focus-visible {
   outline: none;
 }
 
@@ -191,13 +197,13 @@ input {
   gap: 0.5rem;
 }
 .sides div {
-  border-top: 1px solid var(--clearance-line);
+  border-top: 1px solid var(--border);
   padding-top: 0.5rem;
   min-width: 0;
 }
 .sides dt,
 .summary dt {
-  color: var(--clearance-muted);
+  color: var(--text-secondary);
   font-size: 0.875rem;
 }
 .sides dd {
@@ -211,8 +217,8 @@ input {
   gap: 0.35rem;
   margin-top: 1rem;
   padding: 0.875rem 1rem;
-  border-radius: 5px;
-  background: #f3f4f5;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
 }
 
 .summary dd {
@@ -233,32 +239,15 @@ input {
   margin: 0;
   font-size: 0.875rem;
   font-weight: 600;
-  color: #9b271d;
+  color: var(--error-text);
 }
 .summary .valid {
-  color: #14624c;
+  color: var(--success-text);
 }
 
 .reset {
   min-height: 2.75rem;
-  margin-top: 0.5rem;
-  padding: 0 0.25rem;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: #0953bb;
-  font: inherit;
-  font-size: 0.875rem;
-  font-weight: 650;
-  cursor: pointer;
-}
-
-.reset:hover {
-  text-decoration: underline;
-}
-.reset:focus-visible {
-  outline: 2px solid var(--clearance-blue);
-  outline-offset: 2px;
+  margin-top: 0.75rem;
 }
 
 @media (max-width: 49rem) {

@@ -207,6 +207,10 @@ Build a mechanical CAD micro-application with build123d/CadQuery over OpenCASCAD
 
 **Week 3 acceptance gate:** Generate three parametric parts, export/import STEP, calculate bounding box and volume; automated CAD regression tests.
 
+**Viewport foundation, Step 1.** Implemented the world XY grid with adaptive millimeter spacing, world axes and origin, and the camera-synchronized XYZ indicator. The existing Three.js viewport, orbit controls, and ViewCube work in an empty scene. This milestone covers viewport references and navigation. [Viewport controls and coordinate conventions](docs/cad-workspaces.md#solid-modeling-and-gdt)
+
+**CAD workspace layout, Step 2.** Added the Model, Inspect, View, and Tools ribbon tabs, the Model Browser, the Properties panel, and a workspace status bar. The viewport fills the remaining desktop space. The ribbon uses the existing Sketch commands, solid operations, and camera controls. [3D workspace guide](docs/cad-workspaces.md#solid-modeling-and-gdt)
+
 ### Week 04 — Geometry, GD&T and engineering evidence
 
 Connect nominal CAD geometry to engineering design intent, limitations of GD&T interpretation and revision tracking.

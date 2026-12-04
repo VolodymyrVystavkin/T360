@@ -1,0 +1,70 @@
+<h2 class="panel-heading">Properties</h2>
+@if (body(); as solid) {
+  <section class="panel-section" aria-label="Selection">
+    <h3>Selection</h3>
+    @if (measure(); as measurement) {
+      <dl class="values">
+        <dt>{{ measurement.label }}</dt>
+        <dd>{{ measurement.value | number: '1.0-5' }} {{ measurement.unit }}</dd>
+      </dl>
+    } @else if (solidSelected()) {
+      <p>Solid selected.</p>
+    } @else {
+      <p>Choose Face or Edge and select geometry in the viewport.</p>
+    }
+  </section>
+  <section class="panel-section" aria-label="Solid measurements">
+    <h3>Solid</h3>
+    <dl class="values">
+      <dt>Solids</dt>
+      <dd>{{ solid.volumes }}</dd>
+      <dt>Volume</dt>
+      <dd>{{ solid.volume | number: '1.0-5' }} mm³</dd>
+      <dt>Surface area</dt>
+      <dd>{{ solid.surface_area | number: '1.0-5' }} mm²</dd>
+      <dt>Extents</dt>
+      <dd>
+        {{ solid.maximum[0] - solid.minimum[0] | number: '1.0-4' }} ×
+        {{ solid.maximum[1] - solid.minimum[1] | number: '1.0-4' }} ×
+        {{ solid.maximum[2] - solid.minimum[2] | number: '1.0-4' }} mm
+      </dd>
+    </dl>
+  </section>
+  <details class="panel-section" open>
+    <summary>Source</summary>
+    <dl class="lineage">
+      <dt>Kernel</dt>
+      <dd>{{ model()?.kernel }}</dd>
+      @if (solid.kind === 'step') {
+        <dt>Model source</dt>
+        <dd>STEP import</dd>
+      }
+      @if (solid.parent_ids.length) {
+        <dt>Parent features</dt>
+        <dd>
+          <ul>
+            @for (id of solid.parent_ids; track id) {
+              <li>
+                <code>{{ id }}</code>
+              </li>
+            }
+          </ul>
+        </dd>
+      }
+      @if (solid.entity_ids.length) {
+        <dt>Source sketch entities</dt>
+        <dd>
+          <ul>
+            @for (id of solid.entity_ids; track id) {
+              <li>
+                <code>{{ id }}</code>
+              </li>
+            }
+          </ul>
+        </dd>
+      }
+    </dl>
+  </details>
+} @else {
+  <p class="empty">Build or import a solid to inspect its kernel measurements.</p>
+}

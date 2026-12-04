@@ -3,8 +3,9 @@
   <button type="button" (click)="inspect()" [disabled]="busy() || !sketch().entities.length">
     Recognize features
   </button>
+  <t360-loading-overlay [operation]="visibleLoading()" [compact]="true" />
   @if (report(); as currentReport) {
-    <ul aria-label="Recognized sketch features">
+    <ul aria-label="Recognized sketch features" [attr.aria-busy]="busy()">
       @for (feature of features().slice(0, limit()); track feature.id) {
         <li>
           <button
@@ -129,7 +130,7 @@
     <p role="alert" class="notice">{{ error() }}</p>
   }
   @if (measurement(); as result) {
-    <div class="measurement" aria-live="polite">
+    <div class="measurement" aria-live="polite" [attr.aria-busy]="busy()">
       <button class="feature" type="button" (click)="sourceSelected.emit(result.entity_ids)">
         <strong>{{ result.value | number: '1.0-6' }} {{ result.units }}</strong>
         <small

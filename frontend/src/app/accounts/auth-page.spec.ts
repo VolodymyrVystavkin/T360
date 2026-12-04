@@ -2,8 +2,9 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import { LoadingService } from '../loading/loading.service';
 import { AuthPage } from './auth-page';
-import { AccountSession } from './session';
+import { AccountSession, authFormScope } from './session';
 
 describe('Email verification', () => {
   beforeEach(() => {
@@ -36,10 +37,22 @@ describe('Email verification', () => {
     });
     await fixture.whenStable();
 
+    expect(fixture.nativeElement.querySelector('t360-brand-logo .logo-mark')?.textContent).toBe('T');
     const form: HTMLFormElement = fixture.nativeElement.querySelector('form');
+    form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
     form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
     const initial = http.expectOne('/api/auth/verify-email');
     expect(initial.request.body).toEqual({ token });
+    const loading = TestBed.inject(LoadingService);
+    expect(loading.pending(authFormScope)()).toBe(true);
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(form.getAttribute('aria-busy')).toBe('true');
+      expect(form.querySelector('t360-inline-loader')).not.toBeNull();
+      expect(fixture.nativeElement.querySelector('.account-status').textContent).toContain(
+        'Verifying your email',
+      );
+    });
     initial.flush(
       {
         detail: {
@@ -49,7 +62,11 @@ describe('Email verification', () => {
       },
       { status: 400, statusText: 'Bad Request' },
     );
-    await fixture.whenStable();
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(loading.pending(authFormScope)()).toBe(false);
+      expect(form.querySelector('t360-inline-loader')).toBeNull();
+    });
 
     const input: HTMLInputElement = fixture.nativeElement.querySelector('#auth-password');
     expect(input.getAttribute('autocomplete')).toBe('current-password');
@@ -63,5 +80,29 @@ describe('Email verification', () => {
 
     expect(completedToken).toBe(token);
     expect(fixture.nativeElement.textContent).toContain('Email verified.');
+  });
+
+  it('tracks the chosen sign-in provider and releases the form after a provider failure', async () => {
+    const session = TestBed.inject(AccountSession);
+    session.config.update((config) => ({ ...config!, providers: ['google', 'microsoft'] }));
+    const fixture = TestBed.createComponent(AuthPage);
+    const http = TestBed.inject(HttpTestingController);
+    fixture.componentRef.setInput('mode', 'login');
+    await fixture.whenStable();
+
+    const element: HTMLElement = fixture.nativeElement;
+    const providers = element.querySelectorAll<HTMLButtonElement>('.provider-list button');
+    providers[0].click();
+    providers[1].click();
+    const request = http.expectOne('/api/auth/oauth/google/start');
+    http.expectNone('/api/auth/oauth/microsoft/start');
+    expect(TestBed.inject(LoadingService).active(authFormScope)()?.message).toBe('Opening Google sign-in…');
+    request.flush(null, { status: 503, statusText: 'Service Unavailable' });
+    await fixture.whenStable();
+
+    expect(providers[0].disabled).toBe(false);
+    expect(element.querySelector('[role="alert"]')?.textContent).toContain(
+      'Could not open this sign-in provider.',
+    );
   });
 });

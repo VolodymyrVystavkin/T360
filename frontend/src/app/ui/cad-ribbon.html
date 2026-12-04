@@ -1,0 +1,60 @@
+<div class="tab-list" role="tablist" aria-label="CAD ribbon">
+  @for (tab of tabs(); track tab.id; let index = $index) {
+    <button
+      type="button"
+      role="tab"
+      [id]="id + '-tab-' + tab.id"
+      [attr.aria-controls]="id + '-panel-' + tab.id"
+      [attr.aria-selected]="selected() === tab.id"
+      [tabindex]="selected() === tab.id ? 0 : -1"
+      (click)="activeTab.set(tab.id)"
+      (keydown)="moveTab($event, index)"
+    >
+      {{ tab.label }}
+    </button>
+  }
+</div>
+@for (panel of panels(); track panel.id) {
+  <div
+    class="ribbon-panel"
+    role="tabpanel"
+    [id]="id + '-panel-' + panel.id"
+    [attr.aria-labelledby]="id + '-tab-' + panel.id"
+    [hidden]="selected() !== panel.id"
+  >
+    @for (group of panel.groups; track group.label; let index = $index) {
+      <div
+        class="ribbon-group"
+        role="group"
+        [attr.aria-labelledby]="id + '-' + panel.id + '-group-' + index"
+      >
+        <div class="commands">
+          @for (command of group.commands; track command.id) {
+            <span class="command" [title]="description(command)">
+              <button
+                type="button"
+                [attr.data-command]="command.id"
+                [attr.aria-keyshortcuts]="command.planned ? null : command.shortcut"
+                [attr.aria-pressed]="command.active ?? null"
+                [class.planned]="command.planned"
+                [disabled]="!enabled(command)"
+                (click)="execute(command)"
+              >
+                <ui-icon [name]="command.icon" />
+                <span>{{ command.label }}</span>
+                @if (command.planned) {
+                  <small>Planned</small>
+                }
+              </button>
+            </span>
+          }
+          @for (control of group.controls; track control) {
+            <ng-container [ngTemplateOutlet]="control.template" />
+          }
+        </div>
+        <p class="group-name" [id]="id + '-' + panel.id + '-group-' + index">{{ group.label }}</p>
+      </div>
+    }
+  </div>
+}
+<ng-content />
