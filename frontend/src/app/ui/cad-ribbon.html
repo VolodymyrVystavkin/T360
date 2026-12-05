@@ -37,6 +37,8 @@
                 [attr.aria-keyshortcuts]="command.planned ? null : command.shortcut"
                 [attr.aria-pressed]="command.active ?? null"
                 [class.planned]="command.planned"
+                [class.primary]="command.emphasis === 'primary'"
+                [class.secondary]="command.emphasis === 'secondary'"
                 [disabled]="!enabled(command)"
                 (click)="execute(command)"
               >

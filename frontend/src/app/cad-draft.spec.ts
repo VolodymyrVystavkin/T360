@@ -2,6 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 import { CadDraftService, CadExtraction } from './cad-draft.service';
+import { CadDocumentStore } from './cad-document/store';
 import { DxfEditor } from './dxf/editor';
 import { provideRouter } from '@angular/router';
 import { Workbench } from './workbench';
@@ -18,33 +19,39 @@ const extraction = (): CadExtraction => ({ drawing_id: 'drawing-1', revision: 1,
 
 describe('Persistent CAD draft integration', () => {
   let service: CadDraftService;
+  let documents: CadDocumentStore;
   let http: HttpTestingController;
   beforeEach(async () => {
     localStorage.clear();
     TestBed.configureTestingModule({ imports: [Workbench, DxfEditor, CadFeatures], providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])] });
     await TestBed.compileComponents();
     service = TestBed.inject(CadDraftService); http = TestBed.inject(HttpTestingController);
+    documents = TestBed.inject(CadDocumentStore);
   });
   afterEach(() => { http.verify(); TestBed.resetTestingModule(); localStorage.clear(); });
 
   it('transfers unsaved editor state and emits navigation after successful extraction', () => {
     const editor = TestBed.createComponent(DxfEditor).componentInstance;
-    editor.sketch = emptySketch(); editor.sketch.drawing_id = 'drawing-1';
-    editor.sketch.entities = [{...newEntity('line', [[0,0],[23,0]]), id: 'line-1'}];
+    const sketch = { ...emptySketch(), drawing_id: 'drawing-1', entities: extraction().features[0].geometry };
+    documents.replaceSketch({ name: 'Drawing', sketch });
+    editor.selected = 'line-1';
+    editor.property('point', '23', 1, 0);
+    expect(service.drawing()!.sketch.entities[0].points[1][0]).toBe(23);
     let navigated = false; editor.analyze.subscribe(() => navigated = true);
     editor.analyzeTolerances();
     const request = http.expectOne('/api/v1/analysis/import-drawing');
     expect(request.request.body.entities[0].points[1][0]).toBe(23);
     expect(navigated).toBe(false);
-    request.flush(extraction());
+    request.flush({ ...extraction(), revision: request.request.body.revision });
     expect(navigated).toBe(true);
+    expect(service.stale()).toBe(false);
     expect(service.drawing()!.sketch.entities[0].points[1][0]).toBe(23);
-    expect(JSON.parse(localStorage.getItem('t360-working-drawing')!).sketch.drawing_id).toBe('drawing-1');
+    expect(JSON.parse(localStorage.getItem('t360-cad-document')!).document.active_sketch_id).toBe('drawing-1');
   });
 
   it('restores drawing and engineering draft after service recreation', () => {
     const sketch = emptySketch(); sketch.drawing_id = 'drawing-1';
-    service.capture(sketch, 'Working drawing'); service.merge(extraction());
+    documents.replaceSketch({ name: 'Working drawing', sketch }); service.merge(extraction());
     const d = service.draft()!;
     d.rows[0].name = 'Housing'; d.rows[0].plus = .12; d.relationship = 'Housing - Shaft'; service.save();
     const another = TestBed.runInInjectionContext(() => new CadDraftService());
@@ -53,15 +60,16 @@ describe('Persistent CAD draft integration', () => {
     expect(another.draft()!.rows[0].plus).toBe(.12);
   });
 
-  it('detects unsaved changes on workspace navigation and increments revisions only when content changes', () => {
+  it('detects committed drawing changes before workspace navigation and keeps source revisions monotonic', () => {
     const sketch = emptySketch(); sketch.drawing_id = 'drawing-1';
     sketch.entities = [{...newEntity('line',[[0,0],[20,0]]),id:'line-1'}];
-    service.capture(sketch, 'Drawing'); service.merge(extraction());
+    documents.replaceSketch({ name: 'Drawing', sketch }); service.merge(extraction());
     expect(service.stale()).toBe(false);
-    sketch.entities[0].points[1][0] = 25; service.capture(sketch, 'Drawing');
-    expect(sketch.revision).toBe(2); expect(service.stale()).toBe(true);
-    service.capture(sketch, 'Drawing'); expect(sketch.revision).toBe(2);
-    sketch.revision = 1; service.capture(sketch, 'Drawing'); expect(sketch.revision).toBe(2);
+    sketch.entities[0].points[1][0] = 25; documents.replaceSketch({ name: 'Drawing', sketch });
+    expect(service.drawing()?.sketch.revision).toBe(2); expect(service.stale()).toBe(true);
+    documents.replaceSketch({ name: 'Drawing', sketch });
+    expect(service.drawing()?.sketch.revision).toBe(2);
+    expect(sketch.revision).toBe(1);
   });
 
   it('refreshes without duplicates and preserves tolerances only while engineering meaning remains valid', () => {
@@ -90,7 +98,7 @@ describe('Persistent CAD draft integration', () => {
     const sketch = emptySketch(); sketch.drawing_id = 'drawing-1';
     sketch.entities = [{...newEntity('line',[[0,0],[20,0]]),id:'line-1'}];
     sketch.hidden_layers = ['Geometry', 'ASME Y14.5'];
-    service.capture(sketch, 'Saved source'); service.merge(extraction());
+    documents.replaceSketch({ name: 'Saved source', sketch }); service.merge(extraction());
     const component = TestBed.createComponent(CadFeatures).componentInstance;
     const row = service.draft()!.rows[0]; row.feature.annotation_id = 'dim-1';
     let opened = false; component.openEditor.subscribe(() => opened = true); component.source(row);
@@ -104,7 +112,7 @@ describe('Persistent CAD draft integration', () => {
   it('requires tolerance bounds and builds the relationship without manual approval', () => {
     service.merge(extraction());
     const c = TestBed.createComponent(CadFeatures).componentInstance;
-    const s = emptySketch(); s.drawing_id = 'drawing-1'; service.capture(s,'Drawing');
+    const s = emptySketch(); s.drawing_id = 'drawing-1'; documents.replaceSketch({ name: 'Drawing', sketch: s });
     service.draft()!.rows[0].selected = true;
     c.run(); expect(c.error()).toContain('tolerance');
     http.expectNone('/api/v1/analysis/calculate');
@@ -125,7 +133,7 @@ describe('Persistent CAD draft integration', () => {
     const data = extraction(); data.features[0].plus = .2; data.features[0].minus = .1;
     data.features.push({...structuredClone(data.features[0]), id:'other', plus:null});
     service.merge(data);
-    const s = emptySketch(); s.drawing_id = 'drawing-1'; service.capture(s, 'Drawing');
+    const s = emptySketch(); s.drawing_id = 'drawing-1'; documents.replaceSketch({ name: 'Drawing', sketch: s });
     const c = TestBed.createComponent(CadFeatures).componentInstance;
     c.run();
     const request = http.expectOne('/api/v1/analysis/calculate');
@@ -137,7 +145,7 @@ describe('Persistent CAD draft integration', () => {
 
   it('generates signed relationships and still requires review for changed sources', () => {
     service.merge(extraction());
-    const s = emptySketch(); s.drawing_id = 'drawing-1'; service.capture(s, 'Drawing');
+    const s = emptySketch(); s.drawing_id = 'drawing-1'; documents.replaceSketch({ name: 'Drawing', sketch: s });
     const row = service.draft()!.rows[0];
     Object.assign(row, {selected:true,plus:.2,minus:.1,coefficient:-2,changed:true});
     expect(service.relationship()).toBe('Stack = (-2 × Line length)');
@@ -173,7 +181,7 @@ describe('Persistent CAD draft integration', () => {
       rss:{lower:19.8,upper:20.2,half_width:.2},
       monte_carlo:{mean:20,standard_deviation:.1,minimum:19.8,maximum:20.2,p025:19.81,p975:20.19,yield_percent:95,
         counts:[1,4,1],bin_edges:[19.8,19.9,20.1,20.2],samples:100,seed:42},insights:[]}};
-    const s = emptySketch(); s.drawing_id = 'drawing-1'; service.capture(s,'Drawing');
+    const s = emptySketch(); s.drawing_id = 'drawing-1'; documents.replaceSketch({ name: 'Drawing', sketch: s });
     const fixture = TestBed.createComponent(Workbench);
     await fixture.whenStable();
     const element: HTMLElement = fixture.nativeElement;
@@ -195,7 +203,7 @@ describe('Persistent CAD draft integration', () => {
 
   it('shows worst-case visualization without fabricated statistical results', async () => {
     service.merge(extraction());
-    const s = emptySketch(); s.drawing_id = 'drawing-1'; service.capture(s,'Drawing');
+    const s = emptySketch(); s.drawing_id = 'drawing-1'; documents.replaceSketch({ name: 'Drawing', sketch: s });
     service.draft()!.calculation = {drawing_id:'drawing-1',revision:1,units:'mm',relationship:'Stack',sources:[],result:{
       nominal:0,worst_case:{lower:0,upper:0,half_width:0},rss:null,monte_carlo:null,insights:[]}};
     const fixture = TestBed.createComponent(CadFeatures); await fixture.whenStable();
@@ -209,7 +217,7 @@ describe('Persistent CAD draft integration', () => {
 
   it('removes a feature from the analysis without deleting drawing geometry', () => {
     const s = emptySketch(); s.entities = [newEntity('line',[[0,0],[20,0]])];
-    service.capture(s,'Drawing'); service.merge(extraction());
+    documents.replaceSketch({ name: 'Drawing', sketch: s }); service.merge(extraction());
     service.draft()!.rows[0].removed = true; service.save();
     expect(service.drawing()!.sketch.entities).toHaveLength(1);
     const c = TestBed.createComponent(CadFeatures).componentInstance; c.restoreRows();

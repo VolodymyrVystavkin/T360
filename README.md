@@ -117,7 +117,7 @@ See the [CAD workspace guide](docs/cad-workspaces.md) and
 with Three.js for viewing. **Dimensions & GD&T** links structured annotations and datum
 records to sketch entities. **Reports** opens completed geometry studies and CAD tolerance results.
 
-Open **http://localhost:4200/sketch** (development) or **http://localhost:8080/sketch** (Docker) for the Angular/Konva editor. Import and export supported DXF geometry, draw lines, circles and rectangles, edit numeric properties, measure, manage layers, undo and redo, and save to your project. Open the tolerance workspace from the navigation.
+Open **http://localhost:4200/cad** (development) or **http://localhost:8080/cad** (Docker) for the CAD workspace. Start an XY sketch from the Model ribbon or open an existing drawing in Sketch. Import and export supported DXF geometry, draw lines, circles and rectangles, edit numeric properties, measure, manage layers, undo and redo, and save to your project. Open the tolerance workspace from the navigation.
 
 Install the updated backend requirements and run `npm ci` in `frontend`, or rebuild with `docker compose up --build`. See [DXF support, API and deployment limits](docs/dxf-editor.md). Public hosting has not been configured; the complete app needs both the UI and Python API.
 

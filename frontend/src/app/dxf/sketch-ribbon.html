@@ -1,75 +1,7 @@
-<div class="sketch-ribbon" aria-label="Sketch ribbon">
-  <section class="ribbon-group" aria-label="Sketch management">
-    <span class="ribbon-heading">Sketch · XY</span>
-    <div class="ribbon-controls">
-      <button
-        (click)="action.emit('start')"
-        [disabled]="state().busy"
-        title="Start a new XY sketch. The previous drawing can be restored with Undo."
-      >
-        Start 2D Sketch
-      </button>
-      @if (state().finished) {
-        <button class="primary" (click)="action.emit('edit')" [disabled]="state().busy">
-          Edit Sketch
-        </button>
-      } @else {
-        <button class="primary" (click)="action.emit('finish')" [disabled]="state().busy">
-          Finish Sketch
-        </button>
-      }
-    </div>
-    <span class="hint">{{
-      state().finished ? 'Finished · geometry locked' : 'Editing · XY plane'
-    }}</span>
-  </section>
-  <section class="ribbon-group" aria-label="Create tools">
-    <span class="ribbon-heading">Create</span>
-    <div class="ribbon-controls">
-      @for (item of ['line', 'polyline', 'rectangle', 'circle', 'arc']; track item) {
-        <button
-          [class.active]="state().tool === item"
-          [attr.aria-pressed]="state().tool === item"
-          [disabled]="!state().canEdit"
-          (click)="toolChange.emit(item)"
-          [title]="'Draw ' + item"
-        >
-          <ui-icon [name]="item" />{{ item }}
-        </button>
-      }
-    </div>
-    <div class="ribbon-controls" aria-label="Profile variants">
-      <button
-        (click)="toolChange.emit('centerRectangle')"
-        [class.active]="state().tool === 'centerRectangle'"
-        [disabled]="!state().canEdit"
-      >
-        Center rectangle
-      </button>
-      <button
-        (click)="toolChange.emit('threePointCircle')"
-        [class.active]="state().tool === 'threePointCircle'"
-        [disabled]="!state().canEdit"
-      >
-        3-point circle
-      </button>
-      <button
-        (click)="toolChange.emit('polygon')"
-        [class.active]="state().tool === 'polygon'"
-        [disabled]="!state().canEdit"
-      >
-        Polygon
-      </button>
-      <button
-        (click)="toolChange.emit('continueArc')"
-        [class.active]="state().tool === 'continueArc'"
-        [disabled]="!state().canEdit || state().selectedCount !== 1"
-      >
-        Continue arc
-      </button>
-    </div>
-    <label class="ribbon-variant"
-      >Arc method
+<t360-cad-ribbon [tabs]="tabs()">
+  <ng-template cadRibbonControls="sketch" cadRibbonGroup="Create">
+    <label class="arc-method">
+      Arc method
       <select
         [ngModel]="state().arcMethod"
         (ngModelChange)="arcChange.emit($event)"
@@ -80,106 +12,20 @@
         }
       </select>
     </label>
-  </section>
-  <section class="ribbon-group" aria-label="Modify tools">
-    <span class="ribbon-heading">Modify</span>
-    <div class="ribbon-controls">
-      <button
-        (click)="toolChange.emit('select')"
-        [disabled]="state().busy"
-        [class.active]="state().tool === 'select'"
-      >
-        Select
-      </button>
-      <button
-        (click)="action.emit('selectAll')"
-        [disabled]="state().busy"
-        title="Select visible geometry (Ctrl/Cmd+A)"
-      >
-        Select all
-      </button>
-      @for (
-        item of [
-          'move',
-          'copy',
-          'rotate',
-          'scale',
-          'mirror',
-          'pattern',
-          'offset',
-          'fillet',
-          'chamfer',
-          'trim',
-          'extend',
-          'split',
-        ];
-        track item
-      ) {
-        <button
-          (click)="toolChange.emit(item)"
-          [class.active]="state().tool === item"
-          [attr.aria-pressed]="state().tool === item"
-          [disabled]="
-            !state().canEdit ||
-            (!['trim', 'extend', 'split'].includes(item) && !state().selectedCount)
-          "
-        >
-          {{ item }}
-        </button>
-      }
-      <button
-        (click)="action.emit('delete')"
-        [disabled]="!state().canEdit || !state().selectedCount"
-        title="Delete selected geometry or dimension"
-      >
-        Delete
-      </button>
-      <button (click)="action.emit('properties')" [disabled]="!state().selectedCount">
-        Properties
-      </button>
-    </div>
-  </section>
-  <section class="ribbon-group" aria-label="Inspect tools">
-    <span class="ribbon-heading">Inspect</span>
-    <div class="ribbon-controls">
-      <button
-        (click)="toolChange.emit('measure')"
-        [class.active]="state().tool === 'measure'"
-        [disabled]="state().busy"
-      >
-        Measure distance
-      </button>
-      <button
-        (click)="toolChange.emit('pan')"
-        [class.active]="state().tool === 'pan'"
-        [disabled]="state().busy"
-      >
-        Pan
-      </button>
-      <button (click)="action.emit('fit')">Fit</button>
-    </div>
-  </section>
-  <section class="ribbon-group" aria-label="Format tools">
-    <span class="ribbon-heading">Format</span>
-    <div class="ribbon-controls">
-      <label class="check"
-        ><input
-          type="checkbox"
-          [ngModel]="state().construction"
-          (ngModelChange)="constructionChange.emit($event)"
-          [disabled]="!state().canEdit"
-        />Construction</label
-      >
-      <label class="check"
-        ><input
-          type="checkbox"
-          [ngModel]="state().grid"
-          (ngModelChange)="gridChange.emit($event)"
-        />Grid</label
-      >
-      <button (click)="action.emit('dimensions')" [attr.aria-pressed]="state().dimensionsVisible">
-        Dimensions {{ !state().dimensionsVisible ? 'off' : 'on' }}
-      </button>
-    </div>
-  </section>
-</div>
+  </ng-template>
+  <ng-template cadRibbonControls="sketch" cadRibbonGroup="Format">
+    <label class="check">
+      <input
+        type="checkbox"
+        [ngModel]="state().construction"
+        (ngModelChange)="constructionChange.emit($event)"
+        [disabled]="!state().canEdit"
+      />
+      Construction
+    </label>
+    <label class="check">
+      <input type="checkbox" [ngModel]="state().grid" (ngModelChange)="gridChange.emit($event)" />
+      Grid
+    </label>
+  </ng-template>
+</t360-cad-ribbon>

@@ -1,4 +1,4 @@
-import { Entity, Point } from './model';
+import { Entity, Point, millimetersPerUnit } from './model';
 
 export const arcMethods = [
   '3-Point',
@@ -242,8 +242,7 @@ function inputLength(text: string, unit?: string | null) {
   if (!match || !Number.isFinite(Number(match[1])))
     throw Error('Enter a length with optional mm, cm, m, in or ft.');
   if (!match[2]) return Number(match[1]);
-  const mm: Record<string, number> = { mm: 1, cm: 10, m: 1000, in: 25.4, ft: 304.8 };
-  if (!unit || !Object.hasOwn(mm, unit))
+  if (!unit || !Object.hasOwn(millimetersPerUnit, unit))
     throw Error('Assign drawing units before using unit suffixes.');
-  return (Number(match[1]) * mm[match[2].toLowerCase()]) / mm[unit];
+  return (Number(match[1]) * millimetersPerUnit[match[2].toLowerCase()]) / millimetersPerUnit[unit];
 }

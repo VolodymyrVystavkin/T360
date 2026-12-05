@@ -1,45 +1,20 @@
 :host {
   display: block;
 }
-.sketch-ribbon {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-top: 0;
+
+.arc-method {
+  display: grid;
+  gap: 0.2rem;
+  font-size: 0.75rem;
 }
-.ribbon-group {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px;
-  border-right: 1px solid var(--border);
-  min-width: 150px;
+
+.arc-method select {
+  max-inline-size: min(100%, 13rem);
 }
-.ribbon-heading {
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  color: var(--text-secondary);
-  letter-spacing: 0.06em;
-}
-.ribbon-controls {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  align-items: center;
-}
-.ribbon-controls button {
-  text-transform: capitalize;
-}
-.ribbon-variant {
+
+.check {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 11px;
-}
-.ribbon-variant select {
-  max-width: 220px;
+  gap: 0.3rem;
+  font-size: 0.75rem;
 }

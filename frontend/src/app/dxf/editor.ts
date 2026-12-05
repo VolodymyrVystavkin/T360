@@ -6,22 +6,24 @@ import {
   ElementRef,
   HostListener,
   OnDestroy,
+  TemplateRef,
   ViewChild,
   inject,
+  input,
   output,
+  signal,
+  viewChild,
 } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { from, map, switchMap } from 'rxjs';
+import { from, map, NEVER, switchMap, takeUntil } from 'rxjs';
 import { UiIcon } from '../ui/icon';
 import { UiState } from '../ui/state';
-import { cadTheme } from '../ui/canvas-theme';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
-import Konva from 'konva';
 import { CadDraftService } from '../cad-draft.service';
-import { ProjectWorkspace } from '../accounts/projects';
-import { errorMessage } from '../accounts/session';
-import { WorkspaceStorage } from '../core/workspace-storage';
+import type { CadDocumentVersion } from '../cad-document/store';
+import { activeFeatures, singleSketchDrawing, untitledDrawing } from '../cad-document/release-one';
 import { InlineLoader } from '../loading/inline-loader';
 import { trackLoading } from '../loading/loading-operation';
 import { LoadingOverlay } from '../loading/loading-overlay';
@@ -47,10 +49,7 @@ import {
   removeOrphanAnnotations,
   annotationText,
   placeAnnotation,
-  textBounds,
-  checkAnnotationCollisions,
 } from './annotations';
-import { dimensionGroup } from './dimension-renderer';
 import {
   entitiesInWindow,
   findSnap,
@@ -64,7 +63,6 @@ import {
   createArc,
   continueArc,
   continuationFrame,
-  arcPreview,
   parseCoordinate,
   polygonPoints,
   rectanglePoints,
@@ -80,9 +78,12 @@ import { GeometryStudy } from './geometry-study';
 import { ConstraintPanel } from './constraint-panel';
 import { ConstraintAction, ConstraintResult, constraintStatusLabels } from './constraint-types';
 import { pruneEngineeringAnnotations } from '../gdt/model';
-import { engineeringSymbols } from '../gdt/render';
 import { finishIssues, isSketchTool, isViewTool, SketchTool } from './sketch-workspace';
 import { RibbonAction, RibbonState, SketchRibbon } from './sketch-ribbon';
+import { SketchTransactions } from './sketch-transactions';
+import type { SketchViewport } from '../solid/viewport-controls';
+import { SketchCanvas, type SketchPointer } from './sketch-canvas';
+import { SketchFileStorage } from './sketch-file-storage';
 export type { Entity } from './model';
 
 @Component({
@@ -97,18 +98,32 @@ export type { Entity } from './model';
     ConstraintPanel,
     InlineLoader,
     LoadingOverlay,
+    NgTemplateOutlet,
   ],
+  providers: [SketchTransactions, SketchFileStorage],
   templateUrl: './editor.html',
   styleUrl: './editor.scss',
 })
 export class DxfEditor implements AfterViewInit, OnDestroy {
-  @ViewChild('canvas') canvas!: ElementRef<HTMLDivElement>;
+  @ViewChild('canvas') private standaloneCanvas!: ElementRef<HTMLDivElement>;
+  private readonly surface = new SketchCanvas();
   cad = inject(CadDraftService);
-  private storage = inject(WorkspaceStorage);
-  private readonly scope = this.storage.scope();
-  private projects = inject(ProjectWorkspace);
+  private readonly transactions = inject(SketchTransactions);
+  private readonly editSession = this.transactions.session;
+  private readonly sessionEnded = this.editSession?.ended ?? NEVER;
+  readonly integrated = !!this.editSession;
+  private readonly scope = this.transactions.scope;
+  private readonly files = inject(SketchFileStorage);
   private destroyRef = inject(DestroyRef);
+  readonly active = input(true);
+  readonly viewport = input<SketchViewport | null>(null);
+  readonly browserPanel = viewChild.required<TemplateRef<unknown>>('drawingPanel');
+  readonly inspectorPanel = viewChild.required<TemplateRef<unknown>>('propertiesPanel');
+  readonly viewportHud = viewChild.required<TemplateRef<unknown>>('viewportHud');
   analyze = output<void>();
+  readonly sketchFinished = output<void>();
+  readonly sketchCanceled = output<void>();
+  readonly sketchSaved = output<void>();
   private http = inject(HttpClient);
   private changeDetector = inject(ChangeDetectorRef);
   private readonly loading = inject(LoadingService);
@@ -117,14 +132,18 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
   readonly exporting = this.loading.visible('sketch-export');
   readonly saving = this.loading.visible('sketch-save');
   readonly savePending = this.loading.pending('sketch-save');
-  stage!: Konva.Stage;
-  private drawing!: Konva.Layer;
-  private interaction?: Konva.Layer;
   private selectionWindow: { start: Point; end: Point } | null = null;
   private skipClick = false;
   private trimPreview: Point[] = [];
-  private observer?: ResizeObserver;
-  sketch: Sketch = emptySketch();
+  get sketch(): Sketch {
+    return this.transactions.working().sketch;
+  }
+  get name() {
+    return this.transactions.working().name;
+  }
+  set name(name: string) {
+    this.transactions.rename(name);
+  }
   geometryVersion = 0;
   geometryMeasurement: Measurement | null = null;
   geometryStudyOpen = false;
@@ -144,11 +163,14 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     if (window.innerWidth < 1200) this.rightPanelOpen = false;
     if (window.innerWidth < 900) this.leftPanelOpen = false;
   }
-  leftPanelOpen = typeof window === 'undefined' || window.innerWidth >= 900;
-  rightPanelOpen = typeof window === 'undefined' || window.innerWidth >= 1200;
+  private readonly leftPanel = signal(typeof window === 'undefined' || window.innerWidth >= 900);
+  private readonly rightPanel = signal(typeof window === 'undefined' || window.innerWidth >= 1200);
+  get leftPanelOpen() { return this.leftPanel(); }
+  set leftPanelOpen(open: boolean) { this.leftPanel.set(open); }
+  get rightPanelOpen() { return this.rightPanel(); }
+  set rightPanelOpen(open: boolean) { this.rightPanel.set(open); }
   saveStatus = 'Unsaved changes';
   private savedSnapshot = '';
-  private theme = cadTheme();
   get selectedCount() {
     return this.selectedAnnotation
       ? 1
@@ -172,11 +194,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     this.rightPanelOpen = true;
     this.render();
   }
-  snapshotGeometry = () => {
-    this.synchronizeAnnotations();
-    this.cad.capture(this.sketch, this.name);
-    return this.sketch;
-  };
+  snapshotGeometry = () => this.sketch;
   highlightGeometry(ids: string[]) {
     this.selectionIds = ids;
     this.selected = ids[0] || '';
@@ -198,9 +216,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     if (!this.requireEditing()) return;
     const item = this.sketch.entities.find((e) => e.id === id);
     if (!item || item.construction || (item.feature_role ?? null) === role) return;
-    this.checkpoint();
-    item.feature_role = role;
-    item.revision = (item.revision ?? 1) + 1;
+    if (!this.transactions.geometry({ replace: [{ ...item, feature_role: role }] })) return;
     this.modelChanged();
   }
   geometryIsConstrained(id: string) {
@@ -208,7 +224,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
   }
   solveConstraints(request: ConstraintAction) {
     if (this.busy || (!request.check && !this.requireEditing())) return;
-    this.synchronizeAnnotations();
+    const version = this.transactions.version();
     this.busy = true;
     const { check, ...operation } = request;
     this.http
@@ -221,16 +237,15 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
           message: check ? 'Checking sketch constraints…' : 'Solving sketch constraints…',
           blocking: true,
         }),
+        takeUntil(this.sessionEnded),
         takeUntilDestroyed(this.destroyRef),
       )
       .subscribe({
         next: (result) => {
           this.busy = false;
+          if (!this.transactions.isCurrent(version)) return;
           if (!check && result.status !== 'conflicting' && result.status !== 'unsatisfiable') {
-            this.checkpoint();
-            const changed = new Map(result.changed_entities.map((item) => [item.id, item]));
-            this.sketch.entities = this.sketch.entities.map((item) => changed.get(item.id) ?? item);
-            this.sketch.constraints = result.constraints;
+            if (!this.transactions.applySolve(result, version)) return;
             this.modelChanged();
           }
           this.constraintResult = result;
@@ -261,36 +276,39 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     return [];
   }
   zoomBy(factor: number) {
-    if (!this.stage) return;
-    const x = this.stage.width() / 2,
-      y = this.stage.height() / 2;
-    const world: Point = [(x - this.offset[0]) / this.zoom, (this.offset[1] - y) / this.zoom];
-    this.zoom = Math.max(0.02, Math.min(200, this.zoom * factor));
-    this.offset = [x - world[0] * this.zoom, y + world[1] * this.zoom];
-    this.render();
+    this.surface.zoomBy(factor);
   }
   annotationStyle = defaultStyle();
   annotationPrecision = 2;
   annotationText = annotationText;
   tool: SketchTool = 'select';
   get canEdit() {
-    return !this.busy && this.sketch.edit_state !== 'finished';
+    return !this.busy && !this.finished;
+  }
+  get canUndo() {
+    return !this.busy && this.transactions.canUndo;
+  }
+  get canRedo() {
+    return !this.busy && this.transactions.canRedo;
   }
   get finished() {
-    return this.sketch.edit_state === 'finished';
+    return this.transactions.finished();
   }
   finishErrors: string[] = [];
   get ribbonState(): RibbonState {
     return {
       tool: this.tool,
       busy: this.busy,
+      saving: this.files.projectSaving(),
       canEdit: this.canEdit,
       finished: this.finished,
       selectedCount: this.selectedCount,
+      selectedGeometry: this.selectionIds.length,
       arcMethod: this.arcMethod,
       construction: this.construction,
-      grid: this.grid,
+      grid: this.grid(),
       dimensionsVisible: !this.hidden.has(ANNOTATION_LAYER),
+      annotationSettings: this.settingsOpen,
     };
   }
   ribbonAction(action: RibbonAction) {
@@ -303,6 +321,12 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
         break;
       case 'finish':
         this.finishSketch();
+        break;
+      case 'cancel':
+        this.cancelSketch();
+        break;
+      case 'save':
+        void this.save();
         break;
       case 'selectAll':
         this.selectAll();
@@ -318,6 +342,15 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
         break;
       case 'dimensions':
         this.toggleLayer(ANNOTATION_LAYER);
+        break;
+      case 'autoDimensions':
+        this.autoDimensions();
+        break;
+      case 'dimensionSelected':
+        this.autoDimensions(true);
+        break;
+      case 'annotationSettings':
+        this.settingsOpen = !this.settingsOpen;
         break;
     }
   }
@@ -427,7 +460,6 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
           : 'Place the end direction; it is projected onto the circle.';
   }
   selected = '';
-  name = 'Untitled drawing';
   message = 'Choose a tool. Click two points to draw or measure.';
   busy = false;
   snap = true;
@@ -435,16 +467,13 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
   orthogonal = false;
   snapTolerance = 8;
   snapCandidate: SnapCandidate | null = null;
-  grid = true;
+  readonly grid = signal(true);
   activeLayer = 'Geometry';
   newLayer = '';
   extraLayers: string[] = [];
-  history: string[] = [];
-  future: string[] = [];
   start: Point | null = null;
   cursor: Point = [0, 0];
-  zoom = 4;
-  offset: Point = [100, 400];
+  get zoom() { return this.surface.zoom; }
   get layers() {
     return [
       ...new Set([
@@ -480,14 +509,28 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
   get current() {
     return this.sketch.entities.find((e) => e.id === this.selected);
   }
+  activateSketchSession() {
+    this.busy = false;
+    this.selected = this.selectedAnnotation = '';
+    this.selectionIds = [];
+    this.extraLayers = [];
+    this.activeLayer = 'Geometry';
+    this.newLayer = this.coordinateInput = '';
+    this.cursor = [0, 0];
+    this.skipClick = false;
+    this.setTool('select');
+    this.modelChanged();
+    this.resumeDrawing();
+    this.render();
+  }
+
   resumeDrawing() {
-    const state = this.cad.drawing();
-    if (state) {
-      this.sketch = normalizeSketch(structuredClone(state.sketch));
+    const state = this.transactions.drawing();
+    if (state && !this.integrated) {
+      this.transactions.edit(() => {}, this.transactions.version(), false);
       this.modelChanged();
-      this.name = state.name;
       this.savedSnapshot = JSON.stringify({ name: this.name, sketch: this.sketch });
-      const saved = this.projects.active()?.project_data;
+      const saved = this.files.projectData();
       const savedDrawing = saved?.drawing_name === state.name &&
         saved.sketch?.drawing_id === state.sketch.drawing_id && saved.sketch?.revision === state.sketch.revision;
       this.saveStatus = this.cad.storageError() ? 'Storage unavailable' : this.scope.accountId
@@ -505,126 +548,132 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
         ...this.sketch.entities.filter((e) => highlight.ids.includes(e.id)).map((e) => e.layer),
         ANNOTATION_LAYER,
       ];
-      if (!highlight.measurement)
-        this.sketch.hidden_layers = this.sketch.hidden_layers.filter((l) => !layers.includes(l));
+      if (!highlight.measurement) {
+        this.transactions.edit((draft) => {
+          draft.hidden_layers = draft.hidden_layers.filter((layer) => !layers.includes(layer));
+        }, this.transactions.version(), false);
+      }
       this.cad.highlight.set(null);
     }
   }
   ngAfterViewInit() {
-    this.resumeDrawing();
-    this.stage = new Konva.Stage({ container: this.canvas.nativeElement, width: 800, height: 600 });
-    this.drawing = new Konva.Layer();
-    this.stage.add(this.drawing);
-    this.interaction = new Konva.Layer({ listening: false });
-    this.stage.add(this.interaction);
-    this.stage.on('click tap', (ev) => {
-      this.click(ev);
-      this.changeDetector.markForCheck();
+    if (!this.integrated) this.resumeDrawing();
+    const viewport = this.viewport();
+    this.surface.mount(viewport?.sketchSurface ?? this.standaloneCanvas.nativeElement, viewport, {
+      active: this.active,
+      redraw: () => this.render(),
+      click: (pointer) => {
+        this.click(pointer);
+        this.changeDetector.markForCheck();
+      },
+      contextMenu: (event) => {
+        this.openPolylineMenu(event);
+        this.changeDetector.markForCheck();
+      },
+      pointerDown: (pointer) => this.beginSelection(pointer),
+      pointerMove: (pointer) => this.movePointer(pointer),
+      pointerUp: (pointer) => this.finishSelection(pointer),
+      pointerLeave: () => {
+        this.snapCandidate = null;
+        this.selectionWindow = null;
+        this.trimPreview = [];
+        this.renderInteraction(false);
+      },
     });
-    this.stage.on('contextmenu', (ev) => {
-      this.openPolylineMenu(ev.evt);
-      this.changeDetector.markForCheck();
-    });
-    this.stage.on('mousedown', (ev) => {
-      this.skipClick = false;
-      if (this.tool !== 'select' || this.busy || ev.evt.button !== 0 || ev.target !== this.stage)
-        return;
-      const point = this.world(false);
-      this.selectionWindow = { start: point, end: point };
-    });
-    this.stage.on('mousemove', (ev) => {
-      const sketchPoint = this.world(!this.lineEdit && this.tool !== 'select');
-      this.cursor = sketchPoint;
-      if (this.selectionWindow) this.selectionWindow.end = sketchPoint;
-      if (this.lineEdit)
-        this.trimPreview =
-          this.lineEditAt(ev.target.attrs['entityId'] || '', sketchPoint)?.preview ?? [];
-      this.renderInteraction();
-      this.changeDetector.markForCheck();
-    });
-    this.stage.on('mouseup', (ev) => {
-      const window = this.selectionWindow;
-      this.selectionWindow = null;
-      if (!window || this.tool !== 'select' || this.busy) return;
-      const finish = this.world(false);
-      if (Math.hypot(finish[0] - window.start[0], finish[1] - window.start[1]) * this.zoom < 5)
-        return;
-      const hidden = this.hidden;
-      const hit = entitiesInWindow(
-        this.sketch.entities.filter((e) => !hidden.has(e.layer)),
-        window.start,
-        finish,
-        finish[0] < window.start[0],
-      );
-      this.selectionIds = ev.evt.shiftKey ? [...new Set([...this.selectionIds, ...hit])] : hit;
-      this.selectedAnnotation = '';
-      this.selected = this.selectionIds.at(-1) || '';
-      this.skipClick = true;
-      this.render();
-    });
-    this.stage.on('mouseleave', () => {
-      this.snapCandidate = null;
-      this.selectionWindow = null;
-      this.trimPreview = [];
-      this.renderInteraction(false);
-    });
-    this.stage.on('wheel', (ev) => {
-      ev.evt.preventDefault();
-      const p = this.stage.getPointerPosition()!;
-      const world = [(p.x - this.offset[0]) / this.zoom, (this.offset[1] - p.y) / this.zoom];
-      this.zoom = Math.max(0.02, Math.min(200, this.zoom * (ev.evt.deltaY < 0 ? 1.15 : 1 / 1.15)));
-      this.offset = [p.x - world[0] * this.zoom, p.y + world[1] * this.zoom];
-      this.render();
-    });
-    this.stage.on('dragend', (ev) => {
-      if (ev.target === this.stage) {
-        this.offset = [this.offset[0] + this.stage.x(), this.offset[1] + this.stage.y()];
-        this.stage.position({ x: 0, y: 0 });
-        this.render();
-      }
-    });
-    this.observer = new ResizeObserver(() => {
-      this.stage.size({
-        width: this.canvas.nativeElement.clientWidth,
-        height: this.canvas.nativeElement.clientHeight,
-      });
-      this.render();
-    });
-    this.observer.observe(this.canvas.nativeElement);
+    this.surface.setTool(this.tool);
     this.fit();
   }
+
   ngOnDestroy() {
-    if (this.scope === this.storage.scope()) this.snapshotGeometry();
-    this.observer?.disconnect();
-    this.stage?.destroy();
+    this.surface.destroy();
   }
+
+  private beginSelection(pointer: SketchPointer) {
+    this.skipClick = false;
+    if (this.tool !== 'select' || this.busy || pointer.button !== 0 || !pointer.background) return;
+    const point = this.world(pointer.point, false);
+    this.selectionWindow = { start: point, end: point };
+  }
+
+  private movePointer(pointer: SketchPointer) {
+    const sketchPoint = this.world(pointer.point, !this.lineEdit && this.tool !== 'select');
+    this.cursor = sketchPoint;
+    if (this.selectionWindow) this.selectionWindow.end = sketchPoint;
+    if (this.lineEdit)
+      this.trimPreview = this.lineEditAt(pointer.entityId ?? '', sketchPoint)?.preview ?? [];
+    this.renderInteraction();
+    this.changeDetector.markForCheck();
+  }
+
+  private finishSelection(pointer: SketchPointer) {
+    const window = this.selectionWindow;
+    this.selectionWindow = null;
+    if (!window || this.tool !== 'select' || this.busy) return;
+    const finish = this.world(pointer.point, false);
+    if (Math.hypot(finish[0] - window.start[0], finish[1] - window.start[1]) * this.zoom < 5)
+      return;
+    const hidden = this.hidden;
+    const hit = entitiesInWindow(
+      this.sketch.entities.filter((e) => !hidden.has(e.layer)),
+      window.start,
+      finish,
+      finish[0] < window.start[0],
+    );
+    this.selectionIds = pointer.shiftKey ? [...new Set([...this.selectionIds, ...hit])] : hit;
+    this.selectedAnnotation = '';
+    this.selected = this.selectionIds.at(-1) || '';
+    this.skipClick = true;
+    this.render();
+  }
+
   finishSketch() {
-    if (!this.canEdit) return;
-    if (this.start || this.drawingPoints.length) {
-      this.message = 'Finish or cancel the current drawing operation before finishing the sketch.';
+    if ((!this.integrated && !this.canEdit) || !this.validateSketch('finishing')) return;
+    if (!this.finished && !this.transactions.edit((draft) => { draft.edit_state = 'finished'; }))
       return;
-    }
-    this.finishErrors = finishIssues(this.sketch);
-    if (this.finishErrors.length) {
-      this.message = 'Resolve invalid geometry and dimension references before finishing.';
-      this.changeDetector.markForCheck();
-      return;
-    }
-    this.checkpoint();
-    this.sketch.edit_state = 'finished';
+    if (!this.publishSketch()) return;
     this.setTool('select');
     this.modelChanged();
-    this.cad.capture(this.sketch, this.name);
     this.message = 'Sketch finished on XY. Select Edit Sketch to change geometry.';
+    this.sketchFinished.emit();
+  }
+
+  cancelSketch() {
+    if (!this.editSession?.current()) return;
+    this.editSession.cancel();
+    this.busy = false;
+    this.sketchCanceled.emit();
+  }
+
+  private validateSketch(action: 'finishing' | 'saving') {
+    if (this.busy) return false;
+    if (this.start || this.drawingPoints.length || this.angularFirst) {
+      this.message = `Finish or cancel the current drawing operation before ${action} the sketch.`;
+      return false;
+    }
+    this.finishErrors = finishIssues(this.sketch);
+    if (!this.finishErrors.length) return true;
+    this.message = `Resolve invalid geometry and dimension references before ${action}.`;
+    this.changeDetector.markForCheck();
+    return false;
+  }
+
+  private publishSketch() {
+    if (!this.editSession || this.editSession.commit()) return true;
+    this.message = 'The CAD document changed during editing. Cancel Sketch and reopen it to continue.';
+    this.changeDetector.markForCheck();
+    return false;
+  }
+
+  renameDrawing(name: string) {
+    this.name = name;
+    this.render();
   }
   editSketch() {
     if (this.busy || !this.finished) return;
-    this.checkpoint();
-    this.sketch.edit_state = 'editing';
+    if (!this.transactions.edit((draft) => { draft.edit_state = 'editing'; })) return;
     this.finishErrors = [];
     this.setTool('select');
     this.modelChanged();
-    this.cad.capture(this.sketch, this.name);
     this.message = 'Editing sketch on XY.';
   }
   private requireEditing() {
@@ -675,7 +724,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     this.arcMenuOpen = false;
     this.snapCandidate = null;
     this.angularFirst = '';
-    this.stage?.draggable(tool === 'pan');
+    this.surface.setTool(tool);
     this.message =
       tool === 'select'
         ? 'Select geometry to edit its properties.'
@@ -686,9 +735,8 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
             : this.drawingPrompt || 'Click the first point, then the second point.';
     this.render();
   }
-  world(applySnap = true): Point {
-    const p = this.stage.getPointerPosition() || { x: 0, y: 0 };
-    let value: Point = [(p.x - this.offset[0]) / this.zoom, (this.offset[1] - p.y) / this.zoom];
+  world(point: Point, applySnap = true): Point {
+    let value = this.surface.screenToPlane(point);
     const ortho = this.orthogonal && ['line', 'polyline'].includes(this.tool) && this.start;
     const hidden = this.hidden;
     if (ortho) value = orthogonalPoint(ortho, value);
@@ -718,11 +766,8 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     }
     return this.snapCandidate?.point || value;
   }
-  screen(p: Point): Point {
-    return [p[0] * this.zoom + this.offset[0], this.offset[1] - p[1] * this.zoom];
-  }
-  click(ev: Konva.KonvaEventObject<MouseEvent>) {
-    if (ev.evt?.button && ev.evt.button !== 0) return;
+  click(pointer: SketchPointer) {
+    if (pointer.button && pointer.button !== 0) return;
     if (this.busy || this.tool === 'pan') return;
     if (this.sizedEdit) return;
     if (this.skipClick) {
@@ -730,9 +775,9 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
       return;
     }
     this.contextMenu = null;
-    const geometryId = ev.target.attrs['entityId'] || '';
+    const geometryId = pointer.entityId ?? '';
     if (this.lineEdit) {
-      this.applyLineEdit(geometryId, this.world(false));
+      this.applyLineEdit(geometryId, this.world(pointer.point, false));
       return;
     }
     if (['dimension', 'diameter', 'radius', 'angular'].includes(this.tool)) {
@@ -740,9 +785,9 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
       return;
     }
     if (this.tool === 'select') {
-      this.selectedAnnotation = ev.target.attrs['annotationId'] || '';
+      this.selectedAnnotation = pointer.annotationId ?? '';
       this.selected = geometryId;
-      if (geometryId && ev.evt?.shiftKey) {
+      if (geometryId && pointer.shiftKey) {
         this.selectionIds = this.selectionIds.includes(geometryId)
           ? this.selectionIds.filter((id) => id !== geometryId)
           : [...this.selectionIds, geometryId];
@@ -751,7 +796,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
       this.render();
       return;
     }
-    const point = this.world();
+    const point = this.world(pointer.point);
     this.cursor = point;
     this.addDrawingPoint(point);
   }
@@ -816,16 +861,12 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
       this.message = (error as Error).message;
       return;
     }
-    this.checkpoint();
     if (copiesGeometry(this.tool)) {
       const copies = entities.map((item) => this.copyGeometry(item));
-      this.sketch.entities.push(...copies);
+      if (!this.transactions.geometry({ add: copies })) return;
       this.selectionIds = copies.map((item) => item.id);
     } else {
-      const changes = new Map(
-        entities.map((item) => [item.id, { ...item, revision: (item.revision ?? 1) + 1 }]),
-      );
-      this.sketch.entities = this.sketch.entities.map((item) => changes.get(item.id) ?? item);
+      if (!this.transactions.geometry({ replace: entities })) return;
       this.selectionIds = this.modifyIds;
     }
     this.selected = this.selectionIds[0];
@@ -869,11 +910,11 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
       this.message = 'The edit would exceed the supported geometry limits.';
       return;
     }
-    this.checkpoint();
-    target.points = fragments[0];
-    target.revision = (target.revision ?? 1) + 1;
-    const second = fragments[1];
-    if (second) this.sketch.entities.push(this.copyGeometry({ ...target, points: second }));
+    const [first, second] = fragments;
+    if (!this.transactions.geometry({
+      replace: [{ ...target, points: first }],
+      add: second ? [this.copyGeometry({ ...target, points: second })] : [],
+    })) return;
     this.selected = id;
     this.selectionIds = [id];
     this.selectedAnnotation = '';
@@ -939,15 +980,8 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
       this.message = (error as Error).message;
       return;
     }
-    this.checkpoint();
     const added = this.copyGeometry(candidates.pop()!);
-    const replacements = new Map(
-      candidates.map((item) => [item.id, { ...item, revision: (item.revision ?? 1) + 1 }]),
-    );
-    this.sketch.entities = [
-      ...this.sketch.entities.map((item) => replacements.get(item.id) ?? item),
-      added,
-    ];
+    if (!this.transactions.geometry({ replace: candidates, add: [added] })) return;
     this.selectionIds = [added.id];
     this.selected = added.id;
     this.selectedAnnotation = '';
@@ -1128,13 +1162,11 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
       this.message = error;
       return false;
     }
-    this.checkpoint();
     item.layer = this.activeLayer === ANNOTATION_LAYER ? 'Geometry' : this.activeLayer;
     item.revision = 1;
     item.construction = this.construction;
-    this.sketch.layers = [...new Set([...this.sketch.layers, item.layer])];
     if (item.type === 'polyline') item.segments = polylineSegments(item.points, item.closed);
-    this.sketch.entities.push(item);
+    if (!this.transactions.geometry({ add: [item], layer: item.layer })) return false;
     this.selected = item.id;
     this.selectionIds = [item.id];
     this.selectedAnnotation = '';
@@ -1173,26 +1205,17 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
       this.message = 'Vertex edit would create invalid or zero-length segments.';
       return;
     }
-    this.checkpoint();
-    item.points = points;
-    item.segments = polylineSegments(points, item.closed);
-    item.revision = (item.revision || 1) + 1;
+    if (!this.transactions.geometry({
+      replace: [{ ...item, points, segments: polylineSegments(points, item.closed) }],
+    })) return;
     this.modelChanged();
-  }
-  checkpoint() {
-    this.history.push(JSON.stringify(this.sketch));
-    if (this.history.length > 100) this.history.shift();
-    this.future = [];
   }
   undo() {
     if (this.busy) return;
     this.drawingPoints = [];
     this.start = null;
     this.contextMenu = null;
-    const value = this.history.pop();
-    if (!value) return;
-    this.future.push(JSON.stringify(this.sketch));
-    this.sketch = normalizeSketch(JSON.parse(value));
+    if (!this.transactions.undo()) return;
     this.selected = '';
     this.selectedAnnotation = '';
     this.selectionIds = [];
@@ -1204,10 +1227,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     this.drawingPoints = [];
     this.start = null;
     this.contextMenu = null;
-    const value = this.future.pop();
-    if (!value) return;
-    this.history.push(JSON.stringify(this.sketch));
-    this.sketch = normalizeSketch(JSON.parse(value));
+    if (!this.transactions.redo()) return;
     this.selected = '';
     this.selectedAnnotation = '';
     this.selectionIds = [];
@@ -1218,22 +1238,16 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     if (!this.requireEditing()) return;
     if (this.busy) return;
     if (this.currentAnnotation) {
-      this.checkpoint();
-      this.sketch.annotations = this.sketch.annotations.filter(
-        (a) => a.id !== this.selectedAnnotation,
-      );
+      if (!this.transactions.edit((draft) => {
+        draft.annotations = draft.annotations.filter((a) => a.id !== this.selectedAnnotation);
+      })) return;
       this.selectedAnnotation = '';
       this.modelChanged();
       return;
     }
     const ids = new Set([...this.selectionIds, this.selected]);
     if (!this.sketch.entities.some((e) => ids.has(e.id))) return;
-    this.checkpoint();
-    this.sketch.entities = this.sketch.entities.filter((e) => !ids.has(e.id));
-    if (this.sketch.constraints)
-      this.sketch.constraints = this.constraints.filter((c) =>
-        c.refs.every((ref) => !ids.has(ref.entity_id)),
-      );
+    if (!this.transactions.geometry({ remove: ids })) return;
     this.selected = '';
     this.selectionIds = [];
     this.modelChanged();
@@ -1248,10 +1262,9 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
   }
   setConstruction(value: boolean) {
     if (!this.requireEditing()) return;
-    if (!this.current || this.busy || !!this.current.construction === value) return;
-    this.checkpoint();
-    this.current.construction = value;
-    this.current.revision = (this.current.revision || 1) + 1;
+    const current = this.current;
+    if (!current || this.busy || !!current.construction === value) return;
+    if (!this.transactions.geometry({ replace: [{ ...current, construction: value }] })) return;
     this.modelChanged();
   }
   property(field: string, raw: string, index = 0, axis = 0) {
@@ -1282,18 +1295,17 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
       return;
     }
     if (JSON.stringify(candidate) === JSON.stringify(current)) return;
-    this.checkpoint();
-    candidate.revision = (current.revision || 1) + 1;
     if (candidate.type === 'polyline')
       candidate.segments = polylineSegments(candidate.points, candidate.closed);
-    this.sketch.entities = this.sketch.entities.map((e) => (e.id === current.id ? candidate : e));
+    if (!this.transactions.geometry({ replace: [candidate] })) return;
     this.modelChanged();
   }
   toggleLayer(layer: string) {
-    this.checkpoint();
-    this.sketch.hidden_layers = this.hidden.has(layer)
-      ? this.sketch.hidden_layers.filter((l) => l !== layer)
-      : [...this.sketch.hidden_layers, layer];
+    if (!this.transactions.edit((draft) => {
+      draft.hidden_layers = draft.hidden_layers.includes(layer)
+        ? draft.hidden_layers.filter((l) => l !== layer)
+        : [...draft.hidden_layers, layer];
+    })) return;
     this.modelChanged();
   }
   addLayer() {
@@ -1302,32 +1314,29 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
       this.message = 'Layer names use letters, numbers, spaces, dots, dashes or underscores.';
       return;
     }
-    this.checkpoint();
-    this.sketch.layers = [...new Set([...this.layers, this.newLayer])];
+    const layers = [...new Set([...this.layers, this.newLayer])];
+    if (!this.transactions.edit((draft) => { draft.layers = layers; })) return;
     this.activeLayer = this.newLayer === ANNOTATION_LAYER ? 'Geometry' : this.newLayer;
     this.newLayer = '';
     this.modelChanged();
   }
   changeUnits(value: string) {
     if (!this.requireEditing()) return;
-    this.checkpoint();
-    this.sketch.units = value || null;
+    if (!this.transactions.edit((draft) => { draft.units = value || null; })) return;
     this.message = 'Units reassigned; coordinate values are unchanged (physical size may change).';
     this.modelChanged();
   }
   fresh() {
     if (this.busy) return;
+    if (!this.transactions.replace({ name: untitledDrawing, sketch: emptySketch() })) return;
     this.drawingPoints = [];
     this.start = null;
     this.contextMenu = null;
-    this.checkpoint();
-    this.sketch = emptySketch();
     this.selectedAnnotation = '';
     this.selectionIds = [];
     this.extraLayers = [];
     this.activeLayer = 'Geometry';
     this.selected = '';
-    this.name = 'Untitled drawing';
     this.setTool('select');
     this.modelChanged();
   }
@@ -1336,7 +1345,6 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     this.drawingPoints = [];
     this.start = null;
     this.contextMenu = null;
-    this.checkpoint();
     const border = entity('polyline', [
       [0, 0],
       [120, 0],
@@ -1344,7 +1352,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
       [0, 80],
     ]);
     border.closed = true;
-    this.sketch = normalizeSketch({
+    const sketch = normalizeSketch({
       units: 'mm',
       entities: [
         border,
@@ -1357,455 +1365,95 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
         entity('circle', [[60, 40]], 20),
       ],
     });
+    if (!this.transactions.replace({ name: 'Mounting plate', sketch })) return;
     this.selectedAnnotation = '';
     this.selectionIds = [];
-    this.name = 'Mounting plate';
     this.setTool('select');
     this.modelChanged();
     this.fit();
   }
   fit() {
-    if (!this.stage) return;
-    const points = this.sketch.entities.flatMap((e) =>
-      e.type === 'circle' || e.type === 'arc'
-        ? [
-            [e.points[0][0] - e.radius, e.points[0][1] - e.radius],
-            [e.points[0][0] + e.radius, e.points[0][1] + e.radius],
-          ]
-        : e.points,
-    );
-    for (const a of this.sketch.annotations) {
-      const b = textBounds(a);
-      points.push([b[0], b[1]], [b[2], b[3]]);
-    }
-    if (!points.length) {
-      this.zoom = 4;
-      this.offset = [100, 400];
-      this.render();
-      return;
-    }
-    let minX = Infinity,
-      maxX = -Infinity,
-      minY = Infinity,
-      maxY = -Infinity;
-    for (const p of points) {
-      minX = Math.min(minX, p[0]);
-      maxX = Math.max(maxX, p[0]);
-      minY = Math.min(minY, p[1]);
-      maxY = Math.max(maxY, p[1]);
-    }
-    this.zoom = Math.min(
-      Math.max(100, this.stage.width() - 100) / Math.max(maxX - minX, 1),
-      Math.max(100, this.stage.height() - 100) / Math.max(maxY - minY, 1),
-    );
-    this.offset = [
-      (this.stage.width() - (minX + maxX) * this.zoom) / 2,
-      (this.stage.height() + (minY + maxY) * this.zoom) / 2,
-    ];
-    this.render();
+    this.surface.fit(this.sketch);
   }
-  private synchronizeAnnotations() {
-    removeOrphanAnnotations(this.sketch);
-    pruneEngineeringAnnotations(this.sketch);
-    if (this.selectedAnnotation && !this.currentAnnotation) this.selectedAnnotation = '';
-    syncAnnotations(this.sketch);
-  }
+
   private modelChanged() {
     this.geometryVersion++;
     this.geometryMeasurement = null;
     this.geometryStudyOpen = false;
     this.constraintResult = null;
-    this.synchronizeAnnotations();
-    checkAnnotationCollisions(this.sketch);
+    if (this.selectedAnnotation && !this.currentAnnotation) this.selectedAnnotation = '';
     this.finishErrors = [];
     this.render();
   }
   render() {
-    if (this.saveStatus !== 'Storage unavailable')
+    if (this.editSession) {
+      this.saveStatus = this.editSession.hasChanges ? 'Uncommitted changes' : 'No uncommitted changes';
+    } else if (this.saveStatus !== 'Storage unavailable') {
       this.saveStatus =
         this.savedSnapshot === JSON.stringify({ name: this.name, sketch: this.sketch })
           ? 'Saved in this browser'
           : 'Unsaved changes';
+    }
     this.changeDetector.markForCheck();
-    if (!this.drawing) {
-      this.renderInteraction();
-      return;
-    }
-    this.drawing.destroyChildren();
-    const width = this.stage.width(),
-      height = this.stage.height();
-    let step = 10 * this.zoom;
-    while (step < 24) step *= 10;
-    while (step > 180) step /= 10;
-    if (this.grid) {
-      for (let x = ((this.offset[0] % step) + step) % step; x < width; x += step)
-        this.drawing.add(
-          new Konva.Line({
-            points: [x, 0, x, height],
-            stroke: this.theme.grid,
-            strokeWidth: 1,
-            listening: false,
-          }),
-        );
-      for (let y = ((this.offset[1] % step) + step) % step; y < height; y += step)
-        this.drawing.add(
-          new Konva.Line({
-            points: [0, y, width, y],
-            stroke: this.theme.grid,
-            strokeWidth: 1,
-            listening: false,
-          }),
-        );
-    }
-    this.drawing.add(
-      new Konva.Line({
-        points: [0, this.offset[1], width, this.offset[1]],
-        stroke: this.theme.axisX,
-        listening: false,
-      }),
-    );
-    this.drawing.add(
-      new Konva.Line({
-        points: [this.offset[0], 0, this.offset[0], height],
-        stroke: this.theme.axisY,
-        listening: false,
-      }),
-    );
-    for (const item of this.sketch.entities) {
-      if (this.hidden.has(item.layer) && !this.geometryMeasurement?.entity_ids.includes(item.id))
-        continue;
-      const highlighted =
-        item.id === this.selected ||
-        this.selectionIds.includes(item.id) ||
-        this.geometryMeasurement?.entity_ids.includes(item.id);
-      const options = {
-        dash: item.construction ? [8, 5] : [],
-        stroke: highlighted ? this.theme.selected : this.theme.geometry,
-        strokeWidth: highlighted ? 2.5 : 1.5,
-        hitStrokeWidth: 12,
-        entityId: item.id,
-      };
-      let node: Konva.Shape;
-      if (item.type === 'circle') {
-        const p = this.screen(item.points[0]);
-        node = new Konva.Circle({ ...options, x: p[0], y: p[1], radius: item.radius * this.zoom });
-      } else {
-        let points = item.points;
-        if (item.type === 'arc') {
-          let sweep = (item.end_angle - item.start_angle + 360) % 360;
-          if (!sweep) sweep = 360;
-          points = Array.from({ length: 97 }, (_, i) => {
-            const a = ((item.start_angle + (sweep * i) / 96) * Math.PI) / 180;
-            return [
-              item.points[0][0] + item.radius * Math.cos(a),
-              item.points[0][1] + item.radius * Math.sin(a),
-            ] as Point;
-          });
-        }
-        node = new Konva.Line({
-          ...options,
-          points: points.flatMap((p) => this.screen(p)),
-          closed: item.closed,
-        });
-      }
-      if (this.tool === 'select') {
-        node.on('mouseenter', () => {
-          node.stroke(this.theme.selected);
-          this.stage.container().style.cursor = 'pointer';
-          this.drawing.batchDraw();
-        });
-        node.on('mouseleave', () => {
-          node.stroke(options.stroke);
-          this.stage.container().style.cursor = '';
-          this.drawing.batchDraw();
-        });
-      }
-      this.drawing.add(node);
-    }
-    if (!this.hidden.has(ANNOTATION_LAYER)) {
-      const designations = new Map(
-        this.sketch.gdt?.flatMap((item) =>
-          item.kind === 'dimension_designation'
-            ? [[item.annotation_id, item.designation] as const]
-            : [],
-        ),
-      );
-      for (const a of this.sketch.annotations) {
-        const entities = this.sketch.entities.filter((e) => a.refs.includes(e.id));
-        // Reference order matters for angular dimensions.
-        const ordered = a.refs
-          .map((id) => entities.find((e) => e.id === id))
-          .filter((e): e is Entity => !!e);
-        const group = dimensionGroup(
-          a,
-          ordered,
-          (p) => this.screen(p),
-          this.zoom,
-          a.id === this.selectedAnnotation,
-          (delta) => {
-            if (!this.requireEditing()) return;
-            a.placement.position = [
-              a.placement.position[0] + delta[0],
-              a.placement.position[1] + delta[1],
-            ];
-            a.placement.manual = true;
-            this.touchAnnotation(a);
-            checkAnnotationCollisions(this.sketch);
-            this.selectedAnnotation = a.id;
-            this.selected = '';
-            this.render();
-          },
-          () => this.checkpoint(),
-          this.theme,
-          designations.get(a.id),
-        );
-        group.draggable(this.tool === 'select' && this.canEdit);
-        this.drawing.add(group);
-      }
-      if (this.sketch.gdt?.length)
-        this.drawing.add(
-          engineeringSymbols(
-            this.sketch,
-            (p) => this.screen(p),
-            this.theme.dimension,
-            this.theme.background,
-          ),
-        );
-    }
-    if (this.start) {
-      const p = this.screen(this.start);
-      this.drawing.add(
-        new Konva.Circle({
-          x: p[0],
-          y: p[1],
-          radius: 4,
-          fill: this.theme.selected,
-          listening: false,
-        }),
-      );
-    }
-    this.drawing.batchDraw();
+    if (!this.surface.mounted) return;
+    const version = this.transactions.version();
+    this.surface.draw({
+      sketch: this.sketch,
+      tool: this.tool,
+      grid: this.grid(),
+      selected: this.selected,
+      selectionIds: this.selectionIds,
+      selectedAnnotation: this.selectedAnnotation,
+      measurement: this.geometryMeasurement,
+      canEdit: this.canEdit,
+      start: this.start,
+      moveAnnotation: (id, delta) => this.moveAnnotation(id, delta, version),
+    });
     this.renderInteraction();
   }
-  private renderInteraction(preview = true) {
-    const layer = this.interaction;
-    if (!layer) return;
-    layer.destroyChildren();
-    const measurement = this.geometryMeasurement;
-    if (measurement?.path.length) {
-      const color =
-        measurement.containment === 'violated' ? this.theme.warning : this.theme.dimension;
-      layer.add(
-        new Konva.Line({
-          points: measurement.path.flatMap((p) => this.screen(p)),
-          stroke: color,
-          strokeWidth: 2,
-          dash: [7, 4],
-          listening: false,
-        }),
-      );
-      for (const point of measurement.path) {
-        const [x, y] = this.screen(point);
-        layer.add(new Konva.Circle({ x, y, radius: 4, fill: color, listening: false }));
-      }
-    }
-    if (preview && this.selectionWindow) {
-      const [x0, y0] = this.screen(this.selectionWindow.start);
-      const [x1, y1] = this.screen(this.selectionWindow.end);
-      layer.add(
-        new Konva.Rect({
-          x: Math.min(x0, x1),
-          y: Math.min(y0, y1),
-          width: Math.abs(x1 - x0),
-          height: Math.abs(y1 - y0),
-          fill: this.theme.selected,
-          opacity: 0.26,
-          stroke: this.theme.selected,
-          dash: x1 < x0 ? [6, 4] : [],
-          strokeWidth: 2,
-          listening: false,
-        }),
-      );
-    }
-    if (preview && this.trimPreview.length === 1) {
-      const [x, y] = this.screen(this.trimPreview[0]);
-      layer.add(
-        new Konva.Circle({ x, y, radius: 4, fill: this.theme.dimension, listening: false }),
-      );
-    } else if (preview && this.trimPreview.length > 1) {
-      layer.add(
-        new Konva.Line({
-          points: this.trimPreview.flatMap((p) => this.screen(p)),
-          stroke: this.theme.warning,
-          strokeWidth: 3,
-          dash: [5, 3],
-          listening: false,
-        }),
-      );
-    }
-    if (
-      !preview ||
-      ['select', 'pan', 'dimension', 'diameter', 'radius', 'angular'].includes(this.tool)
-    ) {
-      layer.batchDraw();
-      return;
-    }
-    const previewStyle = {
-      stroke: this.theme.selected,
-      strokeWidth: 1.5,
-      dash: [6, 4],
-      listening: false,
-    };
-    const addCandidates = (items: Entity[]) => {
-      for (const item of items) {
-        if (geometryError(item)) continue;
-        const [x, y] = this.screen(item.points[0]);
-        layer.add(
-          item.type === 'circle'
-            ? new Konva.Circle({ ...previewStyle, x, y, radius: item.radius * this.zoom })
-            : new Konva.Line({
-                ...previewStyle,
-                points: (item.type === 'arc' ? arcPreview(item) : item.points).flatMap((p) =>
-                  this.screen(p),
-                ),
-                closed: item.closed,
-              }),
-        );
-      }
-    };
-    if (this.tool === 'continueArc') {
-      try {
-        const arc = this.continuation(this.cursor);
-        layer.add(
-          new Konva.Line({
-            ...previewStyle,
-            points: arcPreview(arc).flatMap((p) => this.screen(p)),
-          }),
-        );
-      } catch {
-        // Collinear pointer positions have no valid tangent arc preview.
-      }
-    } else if (this.tool === 'polyline' && this.drawingPoints.length) {
-      layer.add(
-        new Konva.Line({
-          ...previewStyle,
-          points: [...this.drawingPoints, this.cursor].flatMap((p) => this.screen(p)),
-        }),
-      );
-      for (const p of this.drawingPoints) {
-        const [x, y] = this.screen(p);
-        layer.add(
-          new Konva.Circle({ x, y, radius: 3, fill: this.theme.selected, listening: false }),
-        );
-      }
-    } else if (
-      (this.tool === 'arc' || this.tool === 'threePointCircle') &&
-      this.drawingPoints.length
-    ) {
-      layer.add(
-        new Konva.Line({
-          ...previewStyle,
-          points: [...this.drawingPoints, this.cursor].flatMap((p) => this.screen(p)),
-        }),
-      );
-      if (this.drawingPoints.length === 2) {
-        try {
-          if (this.tool === 'threePointCircle') {
-            const circle = createArc('3-Point', [...this.drawingPoints, this.cursor]);
-            const [x, y] = this.screen(circle.points[0]);
-            layer.add(
-              new Konva.Circle({ ...previewStyle, x, y, radius: circle.radius * this.zoom }),
-            );
-          } else {
-            const arc = createArc(
-              this.arcMethod,
-              this.scalarArc ? this.drawingPoints : [...this.drawingPoints, this.cursor],
-              this.arcScalar,
-              this.arcClockwise,
-            );
-            layer.add(
-              new Konva.Line({
-                ...previewStyle,
-                dash: [],
-                points: arcPreview(arc).flatMap((p) => this.screen(p)),
-              }),
-            );
-          }
-        } catch {
-          /* Incomplete/degenerate pointer positions have no arc preview. */
-        }
-      }
-    } else if (this.sizedEdit || this.onePointTransform || (this.start && this.transformTool)) {
-      try {
-        addCandidates(
-          this.sizedEdit
-            ? this.sizedCandidates()
-            : this.transformPreview(this.start ?? this.cursor, this.cursor),
-        );
-      } catch {
-        // Invalid pointer coordinates or a parameter entry have no transform preview.
-      }
-    } else if (this.start) {
-      const first = this.screen(this.start),
-        last = this.screen(this.cursor);
-      const style = {
-        stroke: this.theme.selected,
-        strokeWidth: 1.5,
-        dash: [6, 4],
-        listening: false,
-      };
-      if (this.tool === 'circle')
-        layer.add(
-          new Konva.Circle({
-            ...style,
-            x: first[0],
-            y: first[1],
-            radius: Math.hypot(last[0] - first[0], last[1] - first[1]),
-          }),
-        );
-      else {
-        const closed = ['rectangle', 'centerRectangle', 'polygon'].includes(this.tool);
-        try {
-          const points =
-            this.tool === 'polygon'
-              ? polygonPoints(this.start, this.cursor, this.polygonSides)
-              : closed
-                ? rectanglePoints(this.start, this.cursor, this.tool === 'centerRectangle')
-                : [this.start, this.cursor];
-          layer.add(
-            new Konva.Line({ ...style, points: points.flatMap((p) => this.screen(p)), closed }),
-          );
-        } catch {
-          // A degenerate pointer position has no closed profile preview.
-        }
-      }
-    }
-    if (this.snapCandidate) {
-      const [x, y] = this.screen(this.snapCandidate.point);
-      layer.add(
-        new Konva.Rect({
-          x: x - 5,
-          y: y - 5,
-          width: 10,
-          height: 10,
-          stroke: this.theme.selected,
-          strokeWidth: 2,
-          listening: false,
-        }),
-      );
-      layer.add(
-        new Konva.Text({
-          x: x + 9,
-          y: y + 9,
-          text: this.snapCandidate.kind,
-          fill: this.theme.selected,
-          fontSize: 12,
-          listening: false,
-        }),
-      );
-    }
-    layer.batchDraw();
+
+  private moveAnnotation(id: string, delta: Point, version: CadDocumentVersion) {
+    if (!this.active() || !this.requireEditing()) return;
+    if (!this.transactions.annotation(id, (annotation) => {
+      const [x, y] = annotation.placement.position;
+      annotation.placement.position = [x + delta[0], y + delta[1]];
+      annotation.placement.manual = true;
+    }, version)) return;
+    this.selectedAnnotation = id;
+    this.selected = '';
+    this.modelChanged();
   }
+
+  private renderInteraction(preview = true) {
+    if (!this.surface.mounted) return;
+    const drawing = preview &&
+      !['select', 'pan', 'dimension', 'diameter', 'radius', 'angular'].includes(this.tool);
+    const modifying = this.sizedEdit || this.onePointTransform || (this.start && this.transformTool);
+    this.surface.drawInteraction({
+      measurement: this.geometryMeasurement,
+      selectionWindow: preview ? this.selectionWindow : null,
+      trimPreview: preview ? this.trimPreview : undefined,
+      snap: this.snapCandidate,
+      draft: drawing ? {
+        tool: this.tool,
+        cursor: this.cursor,
+        start: this.start,
+        points: this.drawingPoints,
+        polygonSides: this.polygonSides,
+        arcMethod: this.arcMethod,
+        scalarArc: this.scalarArc,
+        arcScalar: this.arcScalar,
+        arcClockwise: this.arcClockwise,
+        continuation: () => this.continuation(this.cursor),
+        modification: modifying
+          ? () => this.sizedEdit
+            ? this.sizedCandidates()
+            : this.transformPreview(this.start ?? this.cursor, this.cursor)
+          : undefined,
+      } : undefined,
+    });
+  }
+
   private validAnnotationSettings(): boolean {
     const s = this.annotationStyle;
     const valid =
@@ -1826,16 +1474,18 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
       this.message = 'Select geometry first (Shift-click for multiple entities).';
       return;
     }
-    this.checkpoint();
-    const count = autoDimension(
-      this.sketch,
-      selectedOnly ? this.selectionIds : undefined,
-      this.annotationStyle,
-      this.annotationPrecision,
-    );
+    let count = 0;
+    if (!this.transactions.edit((draft) => {
+      count = autoDimension(
+        draft,
+        selectedOnly ? this.selectionIds : undefined,
+        this.annotationStyle,
+        this.annotationPrecision,
+      );
+    })) return;
     this.message = `${count} dimensions added. Existing dimensions retained. Invalid/zero-size geometry is skipped. Label placement is approximate; inspect leader overlaps.${this.sketch.annotations.length >= 2000 ? ' Limit: 2,000 annotations.' : ''}`;
     this.modelChanged();
-    if (this.stage) this.fit();
+    this.fit();
   }
   dimensionClick(id: string) {
     if (!this.requireEditing()) return;
@@ -1907,17 +1557,12 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     }
     a.precision = this.annotationPrecision;
     placeAnnotation(a, this.sketch);
-    this.checkpoint();
-    this.sketch.annotations.push(a);
+    if (!this.transactions.edit((draft) => { draft.annotations.push(a); })) return;
     this.selectedAnnotation = a.id;
     this.selected = '';
     this.selectionIds = [];
     this.message = 'Dimension created. Drag its label or edit placement in properties.';
     this.modelChanged();
-  }
-  touchAnnotation(a: Annotation) {
-    a.revision++;
-    a.updated_at = new Date().toISOString();
   }
   annotationProperty(field: string, raw: string) {
     if (!this.requireEditing()) return;
@@ -1938,20 +1583,20 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
       return;
     if (['plus', 'minus'].includes(field) && number < 0) return;
     if (field === 'color' && !/^#[0-9a-fA-F]{6}$/.test(raw)) return;
-    this.checkpoint();
-    if (field === 'precision') a.precision = number;
-    else if (field === 'x' || field === 'y') {
-      a.placement.position[field === 'x' ? 0 : 1] = number;
-      a.placement.manual = true;
-    } else if (field === 'text_override') a.text_override = raw.trim() ? raw.slice(0, 200) : null;
-    else if (field === 'plus' || field === 'minus') {
-      a.tolerance = { ...(a.tolerance || { plus: 0, minus: 0 }), [field]: number };
-    } else if (field === 'color') a.style.color = raw;
-    else if (field === 'show_units') a.style.show_units = raw === 'true';
-    else if (field === 'text_height' || field === 'arrow_size' || field === 'offset')
-      a.style[field] = number;
-    if (!a.placement.manual) placeAnnotation(a, this.sketch);
-    this.touchAnnotation(a);
+    if (!this.transactions.annotation(a.id, (annotation, draft) => {
+      if (field === 'precision') annotation.precision = number;
+      else if (field === 'x' || field === 'y') {
+        annotation.placement.position[field === 'x' ? 0 : 1] = number;
+        annotation.placement.manual = true;
+      } else if (field === 'text_override') annotation.text_override = raw.trim() ? raw.slice(0, 200) : null;
+      else if (field === 'plus' || field === 'minus') {
+        annotation.tolerance = { ...(annotation.tolerance || { plus: 0, minus: 0 }), [field]: number };
+      } else if (field === 'color') annotation.style.color = raw;
+      else if (field === 'show_units') annotation.style.show_units = raw === 'true';
+      else if (field === 'text_height' || field === 'arrow_size' || field === 'offset')
+        annotation.style[field] = number;
+      if (!annotation.placement.manual) placeAnnotation(annotation, draft);
+    })) return;
     this.modelChanged();
   }
   changeDimensionType(type: Annotation['type']) {
@@ -1974,28 +1619,28 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
       this.message = 'This projection is degenerate for the selected geometry.';
       return;
     }
-    this.checkpoint();
-    a.type = type;
-    this.touchAnnotation(a);
+    if (!this.transactions.annotation(a.id, (annotation) => {
+      annotation.type = type;
+    })) return;
     this.modelChanged();
   }
   clearTolerance() {
     if (!this.requireEditing()) return;
     const a = this.currentAnnotation;
     if (!a) return;
-    this.checkpoint();
-    a.tolerance = null;
-    this.touchAnnotation(a);
+    if (!this.transactions.annotation(a.id, (annotation) => {
+      annotation.tolerance = null;
+    })) return;
     this.modelChanged();
   }
   resetPlacement() {
     if (!this.requireEditing()) return;
     const a = this.currentAnnotation;
     if (!a || a.status !== 'valid') return;
-    this.checkpoint();
-    a.placement.manual = false;
-    placeAnnotation(a, this.sketch);
-    this.touchAnnotation(a);
+    if (!this.transactions.annotation(a.id, (annotation, draft) => {
+      annotation.placement.manual = false;
+      placeAnnotation(annotation, draft);
+    })) return;
     this.modelChanged();
   }
   importFile(event: Event) {
@@ -2008,6 +1653,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
       input.value = '';
       return;
     }
+    const version = this.transactions.version();
     this.busy = true;
     this.http
       .post<Sketch>('/api/v1/drawings/import-dxf', file, {
@@ -2025,6 +1671,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
           },
           () => this.stopWaiting('Stopped waiting for DXF import. Your sketch is still open.'),
         ),
+        takeUntil(this.sessionEnded),
         takeUntilDestroyed(this.destroyRef),
       )
       .subscribe({
@@ -2033,7 +1680,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
             ...sketch,
             entities: sketch.entities.map((e) => ({ ...entity(e.type, e.points), ...e })),
           });
-          this.openSketch(drawing, file.name.replace(/\.dxf$/i, ''));
+          if (!this.openSketch(drawing, file.name.replace(/\.dxf$/i, ''), version)) return;
           this.message = !sketch.entities.length
             ? sketch.warnings[0] || 'This DXF contains no editable geometry.'
             : sketch.units
@@ -2055,22 +1702,21 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
       });
     input.value = '';
   }
-  private openSketch(sketch: Sketch, name: string) {
-    this.checkpoint();
-    this.sketch = normalizeSketch(sketch);
+  private openSketch(sketch: Sketch, name: string, version: CadDocumentVersion): boolean {
+    this.busy = false;
+    if (!this.transactions.replace({ name, sketch }, version)) return false;
     this.selectedAnnotation = '';
     this.selectionIds = [];
     this.extraLayers = [];
     this.selected = '';
-    this.name = name;
-    this.busy = false;
     this.setTool('select');
     this.modelChanged();
     this.fit();
+    return true;
   }
   exportNative() {
     if (this.busy) return;
-    const sketch = this.snapshotGeometry();
+    const sketch = this.sketch;
     this.download(
       new Blob([JSON.stringify({ name: this.name, sketch }, null, 2)], {
         type: 'application/json',
@@ -2088,6 +1734,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
       this.message = 'Choose a native sketch up to 10 MB.';
       return;
     }
+    const version = this.transactions.version();
     this.busy = true;
     from(file.text())
       .pipe(
@@ -2120,11 +1767,12 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
           },
           () => this.stopWaiting('Stopped waiting for import. Your sketch is still open.'),
         ),
+        takeUntil(this.sessionEnded),
         takeUntilDestroyed(this.destroyRef),
       )
       .subscribe({
         next: ({ sketch, name }) => {
-          this.openSketch(sketch, name);
+          if (!this.openSketch(sketch, name, version)) return;
           this.message = 'Native sketch imported.';
         },
         error: (error) => {
@@ -2147,7 +1795,6 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
   }
   exportDxf() {
     if (!this.sketch.units || this.busy) return;
-    this.synchronizeAnnotations();
     if (this.sketch.annotations.some((a) => a.status !== 'valid')) {
       this.message = 'Resolve or delete orphan/invalid annotations before DXF export.';
       return;
@@ -2162,6 +1809,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
           variant: 'inline',
           message: 'Exporting DXF…',
         }),
+        takeUntil(this.sessionEnded),
         takeUntilDestroyed(this.destroyRef),
       )
       .subscribe({
@@ -2183,8 +1831,15 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
   }
   analyzeTolerances() {
     if (this.busy) return;
-    this.synchronizeAnnotations();
-    this.cad.capture(this.sketch, this.name);
+    if (this.editSession) {
+      if (!this.editSession.matchesCommitted() || !this.transactions.drawing()) {
+        this.message = 'Finish or save the sketch before analyzing its geometry.';
+        return;
+      }
+    } else if (!this.transactions.edit(() => {}, this.transactions.version(), false)) {
+      return;
+    }
+    const version = this.transactions.version();
     this.busy = true;
     this.cad
       .extract(this.sketch)
@@ -2196,13 +1851,15 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
           message: 'Reading geometry and dimensions for tolerance analysis…',
           blocking: true,
         }),
+        takeUntil(this.sessionEnded),
         takeUntilDestroyed(this.destroyRef),
       )
       .subscribe({
         next: (extraction) => {
-          if (this.scope !== this.storage.scope()) return;
-          this.cad.merge(extraction);
           this.busy = false;
+          if (!this.transactions.isCurrent(version) || this.editSession?.matchesCommitted() === false)
+            return;
+          this.cad.merge(extraction);
           this.analyze.emit();
           this.changeDetector.markForCheck();
         },
@@ -2220,43 +1877,26 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     this.changeDetector.markForCheck();
   }
   async save() {
-    this.synchronizeAnnotations();
-    if (this.scope.accountId) {
-      if (this.projects.saving()) return;
-      this.cad.capture(this.sketch, this.name);
-      if (!this.projects.active()) {
-        this.message = 'Create a project to save this drawing. Your draft is available in this tab.';
-        return;
-      }
-      const snapshot = JSON.stringify({ name: this.name, sketch: this.sketch });
-      try {
-        await this.loading.run(
-          {
-            scope: 'sketch-save',
-            type: 'project-save',
-            variant: 'inline',
-            message: 'Saving the drawing…',
-          },
-          () => this.projects.save(),
-        );
-        this.savedSnapshot = snapshot;
-        this.saveStatus = snapshot === JSON.stringify({ name: this.name, sketch: this.sketch }) ? 'Saved to project' : 'Unsaved changes';
-        this.message = 'Drawing saved to project.';
-      } catch (error) {
-        this.message = errorMessage(error, 'Could not save the drawing to the project.');
-      }
-      this.changeDetector.markForCheck();
+    if (this.integrated) {
+      if (!this.files.projectSaving() && this.validateSketch('saving') && this.publishSketch())
+        this.sketchSaved.emit();
       return;
     }
-    try {
-      this.storage.write('t360-sketch', { name: this.name, sketch: this.sketch });
-      this.savedSnapshot = JSON.stringify({ name: this.name, sketch: this.sketch });
-      this.saveStatus = 'Saved in this browser';
-      this.message = 'Sketch saved in this browser.';
-    } catch {
-      this.saveStatus = 'Storage unavailable';
-      this.message = 'Browser storage is unavailable or full.';
+    if (!this.transactions.edit(() => {}, this.transactions.version(), false)) return;
+    const drawing = { name: this.name, sketch: this.sketch };
+    const saving = this.files.saveStandalone(drawing);
+    const result = saving instanceof Promise ? await saving : saving;
+    if (!result || this.destroyRef.destroyed || this.transactions.version().scope !== this.scope)
+      return;
+    if (result.status === 'Storage unavailable') {
+      this.saveStatus = result.status;
+    } else if (result.status) {
+      this.savedSnapshot = JSON.stringify(drawing);
+      this.saveStatus = this.savedSnapshot === JSON.stringify({ name: this.name, sketch: this.sketch })
+        ? result.status : 'Unsaved changes';
     }
+    this.message = result.message;
+    this.changeDetector.markForCheck();
   }
   restore() {
     if (this.busy) return;
@@ -2264,37 +1904,37 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     this.start = null;
     this.contextMenu = null;
     try {
-      const saved = this.projects.active()?.project_data;
-      const data = this.scope.accountId
-        ? saved?.sketch && { name: saved.drawing_name, sketch: saved.sketch }
-        : this.storage.read<{ name: string; sketch: Sketch }>('t360-sketch');
+      const saved = this.files.projectData();
+      const base = this.editSession?.current()?.base;
+      const projectDrawing = saved?.sketch && { name: saved.drawing_name, sketch: saved.sketch };
+      const data = projectDrawing ?? (base && singleSketchDrawing(base)) ??
+        (!this.scope.accountId ? this.files.readLegacy() : null);
       if (!data) {
         this.message = this.scope.accountId ? 'No saved project drawing found.' : 'No browser save found.';
         return;
       }
       if (data.sketch.schema_version !== 1 || !Array.isArray(data.sketch.entities)) throw Error();
-      const restored = normalizeSketch(structuredClone(data.sketch));
-      this.checkpoint();
-      this.sketch = restored;
+      const savedFeatures = data.sketch.drawing_id !== this.sketch.drawing_id
+        ? projectDrawing ? saved?.features : activeFeatures(base?.document ?? null)
+        : undefined;
+      if (!this.transactions.replace(data, this.transactions.version(), savedFeatures)) return;
       this.selectedAnnotation = '';
       this.selectionIds = [];
       this.extraLayers = [];
-      this.name = data.name;
       this.selected = '';
       this.setTool('select');
       this.modelChanged();
       this.fit();
       this.savedSnapshot = JSON.stringify({ name: this.name, sketch: this.sketch });
-      this.saveStatus = this.scope.accountId ? 'Restored from project' : 'Saved in this browser';
+      if (!this.integrated)
+        this.saveStatus = this.scope.accountId ? 'Restored from project' : 'Saved in this browser';
       this.message = 'Saved sketch restored.';
     } catch {
       this.message = 'Saved sketch could not be restored.';
     }
   }
-  @HostListener('window:beforeunload') persistWorkingDrawing() {
-    if (this.scope === this.storage.scope()) this.snapshotGeometry();
-  }
   @HostListener('window:keydown', ['$event']) key(event: KeyboardEvent) {
+    if (!this.active()) return;
     if (event.key === 'Escape' && this.selectionWindow) {
       this.selectionWindow = null;
       this.renderInteraction();

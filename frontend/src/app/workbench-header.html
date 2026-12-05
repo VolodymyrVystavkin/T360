@@ -12,7 +12,7 @@
       <details name="workbench-menu">
         <summary>File</summary>
         <div class="dropdown">
-          <button type="button" (click)="goWorkspace('dxf')">Open DXF editor</button>
+          <button type="button" (click)="goSketch()">Open Sketch</button>
           <button type="button" (click)="chooseTab('cad')">Open imported CAD analysis</button>
           <button type="button" (click)="goWorkspace('projects')">Your projects</button>
         </div>
@@ -20,8 +20,7 @@
       <details name="workbench-menu">
         <summary>Workspace</summary>
         <div class="dropdown">
-          <button type="button" (click)="goWorkspace('dxf')">2D DXF editor</button>
-          <button type="button" (click)="goWorkspace('3d')">3D Model</button>
+          <button type="button" (click)="goWorkspace('cad')">CAD Workspace</button>
           <button type="button" (click)="goWorkspace('dimensions')">Dimensions &amp; GD&amp;T</button>
           <button type="button" (click)="chooseTab('cad')">Imported CAD Features</button>
           <button type="button" (click)="chooseTab('manual')">Manual stack</button>
@@ -41,8 +40,8 @@
       <span>{{ context() }}</span
       ><small>{{ saveStatus() }}</small>
     </div>
-    <button type="button" class="ui-button primary open-editor" (click)="goWorkspace('dxf')">
-      <ui-icon name="cad" />Open editor
+    <button type="button" class="ui-button primary open-editor" (click)="goWorkspace('cad')">
+      <ui-icon name="cad" />Open CAD Workspace
     </button>
     @if (account(); as user) {
       <details class="account-menu" name="workbench-menu">
@@ -94,10 +93,9 @@
           <ui-icon name="analysis" />Manual stack
         </button>
       </div>
-    } @else if (workspace() === 'dxf') {
+    } @else if (workspace() === 'cad') {
       <span class="drawing-tab"
-        ><span class="document-icon" aria-hidden="true">◇</span>{{ context()
-        }}<small>DXF</small></span
+        ><span class="document-icon" aria-hidden="true">◇</span>{{ context() }}</span
       >
     }
     @if (workspace() === 'dashboard' || workspace() === 'settings') {
@@ -106,11 +104,7 @@
       }}</span>
     }
     <span class="document-hint">{{
-      workspace() === 'dxf'
-        ? 'Model space · XY plane'
-        : workspace() === 'tolerance'
-          ? 'Signed 1D analysis'
-          : 'T360 engineering workspace'
+      workspace() === 'tolerance' ? 'Signed 1D analysis' : 'T360 engineering workspace'
     }}</span>
   </div>
   @if (helpOpen()) {
@@ -124,9 +118,9 @@
         ×</button
       ><strong>Drawing to analysis</strong>
       <p>
-        Open the DXF editor, import or edit a drawing, then click Analyze Tolerances. In Imported
-        CAD Features, choose measurements, enter tolerance bounds and calculate. Use Manual stack to
-        enter dimensions directly.
+        Open Sketch in the CAD workspace, import or edit a drawing, then click Analyze Tolerances.
+        In Imported CAD Features, choose measurements, enter tolerance bounds and calculate.
+        Use Manual stack to enter dimensions directly.
       </p>
     </aside>
   }

@@ -88,8 +88,7 @@ export class WorkspaceNav {
   items = [
     { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', future: false },
     { id: 'projects', label: 'Projects', icon: 'folder', future: false },
-    { id: 'dxf', label: 'Sketch', icon: 'cad', future: false },
-    { id: '3d', label: '3D Model', icon: 'cube', future: false },
+    { id: 'cad', label: 'CAD Workspace', icon: 'cad', future: false },
     { id: 'dimensions', label: 'Dimensions & GD&T', icon: 'dimension', future: false },
     { id: 'tolerance', label: 'Tolerance Analysis', icon: 'analysis', future: false },
     { id: 'reports', label: 'Reports', icon: 'export', future: false },

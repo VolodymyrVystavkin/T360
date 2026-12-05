@@ -91,11 +91,11 @@
           {{ project.project_data.sketch ? project.project_data.drawing_name : 'No drawing saved' }}
         </p>
         <div class="account-actions">
-          <button class="ui-button" type="button" (click)="navigate.emit('dxf')">
+          <button class="ui-button" type="button" (click)="openSketch.emit()">
             Open sketch
           </button>
-          <button class="ui-button" type="button" (click)="navigate.emit('3d')">
-            Open 3D model
+          <button class="ui-button" type="button" (click)="navigate.emit('cad')">
+            Open CAD Workspace
           </button>
         </div>
         <form #saveForm="ngForm" class="account-form project-save" (ngSubmit)="save(saveForm)">

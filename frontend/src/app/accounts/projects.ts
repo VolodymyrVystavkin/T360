@@ -1,13 +1,11 @@
 import { Injectable, inject, linkedSignal, signal } from '@angular/core';
-import { CadDraftService } from '../cad-draft.service';
 import { StudyDrafts, WorkspaceStorage } from '../core/workspace-storage';
-import { Sketch } from '../dxf/model';
-import { SolidFeature } from '../solid/model';
+import { CadDocumentStore } from '../cad-document/store';
+import { fitsLegacyProject, fromLegacyProject, toLegacyProject } from '../cad-document/release-one';
+import type { CadDocumentDraft, LegacyProjectData } from '../cad-document/release-one';
 import { AccountSession } from './session';
 
 export const projectsPath = '/api/v1/projects';
-export const solidHistoryKey = 't360-solid-features';
-
 export interface ProjectSummary {
   id: string;
   name: string;
@@ -16,19 +14,8 @@ export interface ProjectSummary {
   updated_at: string;
 }
 
-interface ProjectData {
-  sketch: Sketch | null;
-  drawing_name: string;
-  features: SolidFeature[];
-}
-
 export interface Project extends ProjectSummary {
-  project_data: ProjectData;
-}
-
-interface SolidHistory {
-  drawing_id: string;
-  features: SolidFeature[];
+  project_data: LegacyProjectData;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -36,7 +23,7 @@ export class ProjectWorkspace {
   private readonly session = inject(AccountSession);
   private readonly storage = inject(WorkspaceStorage);
   private readonly drafts = inject(StudyDrafts);
-  private readonly cad = inject(CadDraftService);
+  private readonly documents = inject(CadDocumentStore);
   readonly active = linkedSignal((): Project | null => {
     this.storage.scope();
     return null;
@@ -54,7 +41,7 @@ export class ProjectWorkspace {
     if (this.storage.scope() !== scope) return;
     const scratch = scope.projectId === null;
     const drafts = scratch ? this.drafts.items() : [];
-    this.activate(project, scratch ? this.snapshot() : project.project_data);
+    this.activate(project, scratch ? this.documents.snapshot() : undefined);
     this.drafts.items.set(drafts);
   }
 
@@ -82,7 +69,7 @@ export class ProjectWorkspace {
           name: name ?? project.name,
           description: description ?? project.description,
           revision: project.revision,
-          project_data: this.snapshot(),
+          project_data: toLegacyProject(this.documents.snapshot()),
         },
         true,
       );
@@ -101,32 +88,20 @@ export class ProjectWorkspace {
     }
   }
 
-  private activate(project: Project, data = project.project_data) {
+  private activate(project: Project, scratch?: CadDocumentDraft) {
+    const draft = scratch?.document
+      ? { document: { ...scratch.document, document_id: project.id }, finishedSketchIds: scratch.finishedSketchIds }
+      : fromLegacyProject(project.project_data, project.id);
     this.storage.useProject(project.id);
-    if (data.sketch) {
-      this.storage.write(solidHistoryKey, {
-        drawing_id: data.sketch.drawing_id,
-        features: data.features,
-      });
-      this.cad.capture(data.sketch, data.drawing_name);
-    }
+    this.documents.load(draft);
     this.active.set(project);
   }
 
-  private snapshot(): ProjectData {
-    const drawing = this.cad.drawing();
-    const history = this.storage.read<SolidHistory>(solidHistoryKey);
-    return {
-      sketch: drawing?.sketch ?? null,
-      drawing_name: drawing?.name.trim().slice(0, 120) || 'Untitled drawing',
-      features:
-        history && history.drawing_id === drawing?.sketch.drawing_id ? history.features : [],
-    };
-  }
-
   hasUnsavedWork() {
+    const draft = this.documents.snapshot();
+    if (!fitsLegacyProject(draft.document)) return true;
     const saved = this.active()?.project_data;
-    const current = this.snapshot();
+    const current = toLegacyProject(draft);
     return (
       current.sketch?.drawing_id !== saved?.sketch?.drawing_id ||
       current.sketch?.revision !== saved?.sketch?.revision ||

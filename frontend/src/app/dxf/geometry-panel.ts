@@ -3,6 +3,7 @@ import { HttpClient } from '@angular/common/http';
 import { Component, DestroyRef, computed, inject, input, output, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
+import { NEVER, takeUntil } from 'rxjs';
 import { trackLoading } from '../loading/loading-operation';
 import { LoadingOverlay } from '../loading/loading-overlay';
 import { LoadingService } from '../loading/loading.service';
@@ -18,6 +19,7 @@ import {
   measurementLabels,
 } from './geometry-api';
 import { Entity, FeatureRole, Point, Sketch } from './model';
+import { SketchEditSession } from './sketch-edit-session';
 
 const radial = (item: Entity) => item.type === 'circle' || item.type === 'arc';
 const vertexLabels = (item: Entity) =>
@@ -33,6 +35,7 @@ const pointKinds = ['point_distance', 'horizontal', 'vertical'];
 export class GeometryPanel {
   private http = inject(HttpClient);
   private destroy = inject(DestroyRef);
+  private readonly sessionEnded = inject(SketchEditSession, { optional: true })?.ended ?? NEVER;
   private readonly loading = inject(LoadingService);
   readonly visibleLoading = this.loading.visible('sketch-measurement');
   sketch = input.required<Sketch>();
@@ -146,6 +149,7 @@ export class GeometryPanel {
           variant: 'sketch',
           message: 'Recognizing profiles and features in the sketch…',
         }),
+        takeUntil(this.sessionEnded),
         takeUntilDestroyed(this.destroy),
       )
       .subscribe({
@@ -192,6 +196,7 @@ export class GeometryPanel {
           variant: 'sketch',
           message: 'Measuring the selected sketch geometry…',
         }),
+        takeUntil(this.sessionEnded),
         takeUntilDestroyed(this.destroy),
       )
       .subscribe({

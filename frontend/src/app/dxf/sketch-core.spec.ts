@@ -2,6 +2,8 @@ import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { DxfEditor } from './editor';
+import { seedSketch } from './editor-test-support';
+import { CadDocumentStore } from '../cad-document/store';
 import { newEntity, normalizeSketch } from './model';
 import { geometryError } from './geometry-validation';
 import { findSnap } from './snapping';
@@ -9,6 +11,7 @@ import { findSnap } from './snapping';
 describe('sketch core transactions and exact input', () => {
   let editor: DxfEditor;
   beforeEach(() => {
+    localStorage.clear();
     TestBed.configureTestingModule({
       imports: [DxfEditor],
       providers: [provideHttpClient(), provideHttpClientTesting()],
@@ -28,7 +31,7 @@ describe('sketch core transactions and exact input', () => {
     expect(line.points[0]).toEqual([1.25, 2.5]);
     expect(line.points[1][0]).toBeCloseTo(1.25, 10);
     expect(line.points[1][1]).toBeCloseTo(12.5, 10);
-    expect(editor.history).toHaveLength(1);
+    expect(editor.canUndo).toBe(true);
     editor.undo();
     expect(editor.sketch.entities).toHaveLength(0);
     editor.redo();
@@ -39,7 +42,7 @@ describe('sketch core transactions and exact input', () => {
     exact('0,0');
     exact('100,0');
     expect(editor.sketch.entities).toHaveLength(0);
-    expect(editor.history).toHaveLength(0);
+    expect(editor.canUndo).toBe(false);
     expect(editor.start).toEqual([0, 0]);
     exact('100,40');
     expect(editor.sketch.entities[0].points).toEqual([
@@ -80,8 +83,8 @@ describe('sketch core transactions and exact input', () => {
       [30, 20],
     ]);
     const hidden = { ...newEntity('circle', [[40, 10]], 2), layer: 'Hidden' };
-    editor.sketch.entities = [a, b, hidden];
-    editor.sketch.hidden_layers = ['Hidden'];
+    seedSketch(editor, (draft) => { draft.entities = [a, b, hidden]; });
+    seedSketch(editor, (draft) => { draft.hidden_layers = ['Hidden']; });
     editor.autoDimensions();
     const annotations = structuredClone(editor.sketch.annotations);
     editor.key(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true }));
@@ -99,12 +102,14 @@ describe('sketch core transactions and exact input', () => {
     expect(editor.sketch.entities).toHaveLength(1);
   });
   it('does not consume text editing shortcuts including nested contenteditable elements', () => {
-    editor.sketch.entities = [
-      newEntity('line', [
-        [0, 0],
-        [10, 0],
-      ]),
-    ];
+    seedSketch(editor, (draft) => {
+      draft.entities = [
+        newEntity('line', [
+          [0, 0],
+          [10, 0],
+        ]),
+      ];
+    });
     const container = document.createElement('div');
     container.setAttribute('contenteditable', 'true');
     const child = document.createElement('span');
@@ -122,7 +127,7 @@ describe('sketch core transactions and exact input', () => {
       [0, 0],
       [10, 0],
     ]);
-    editor.sketch.entities = [line];
+    seedSketch(editor, (draft) => { draft.entities = [line]; });
     editor.selected = line.id;
     editor.property('point', '20', 1, 0);
     editor.undo();
@@ -130,10 +135,24 @@ describe('sketch core transactions and exact input', () => {
     editor.selected = line.id;
     editor.property('point', '0', 1, 0);
     expect(JSON.stringify(editor.sketch)).toBe(before);
-    expect(editor.future).toHaveLength(1);
-    expect(editor.history).toHaveLength(0);
+    expect(editor.canRedo).toBe(true);
+    expect(editor.canUndo).toBe(false);
     editor.redo();
     expect(editor.sketch.entities[0].points[1]).toEqual([20, 0]);
+  });
+  it('does not undo over a document change committed outside this editor', () => {
+    editor.setTool('line');
+    editor.addDrawingPoint([0, 0]);
+    editor.addDrawingPoint([25, 0]);
+    const documents = TestBed.inject(CadDocumentStore);
+    const before = documents.snapshot();
+    documents.replaceFeatures([{ id: 'replayed-solid', kind: 'extrude', boundary_id: 'profile', depth: 2, hole_ids: [] }]);
+    const after = documents.snapshot();
+    expect(after).not.toBe(before);
+    editor.undo();
+    expect(documents.snapshot()).toBe(after);
+    expect(editor.sketch.entities).toHaveLength(1);
+    expect(documents.features()).toHaveLength(1);
   });
   it('rejects invalid arc sweeps and uses a pixel-bounded origin snap independently of grid', () => {
     expect(geometryError(newEntity('arc', [[0, 0]], 10))).toBeNull();
@@ -154,7 +173,7 @@ describe('sketch core transactions and exact input', () => {
     expect(normalized.plane).toBe('XY');
     expect(normalized.entities[0].construction).toBe(false);
     expect(normalized.entities[0].revision).toBe(1);
-    editor.sketch = normalized;
+    TestBed.inject(CadDocumentStore).replaceSketch({ name: editor.name, sketch: normalized });
     editor.selected = legacy.id;
     editor.setConstruction(true);
     expect(editor.current?.revision).toBe(2);
@@ -166,7 +185,7 @@ describe('sketch core transactions and exact input', () => {
     expect(editor.sketch.annotations).toHaveLength(0);
     editor.fit = () => {};
     editor.save();
-    editor.sketch.entities = [];
+    seedSketch(editor, (draft) => { draft.entities = []; });
     editor.restore();
     expect(editor.sketch.plane).toBe('XY');
     expect(editor.sketch.entities[0].construction).toBe(true);
@@ -181,10 +200,10 @@ describe('sketch core transactions and exact input', () => {
       [0, 10],
       [10, 10],
     ]);
-    editor.sketch.entities = [a, b];
+    seedSketch(editor, (draft) => { draft.entities = [a, b]; });
     editor.selected = b.id;
     editor.selectionIds = [a.id, b.id];
-    editor.click({ target: { attrs: { entityId: b.id } }, evt: { shiftKey: true } } as never);
+    editor.click({ point: [0, 0], entityId: b.id, shiftKey: true });
     expect(editor.selectionIds).toEqual([a.id]);
     expect(editor.selected).toBe(a.id);
     editor.remove();
@@ -198,7 +217,7 @@ describe('sketch core transactions and exact input', () => {
     const before = JSON.stringify(editor.sketch);
     editor.restore();
     expect(JSON.stringify(editor.sketch)).toBe(before);
-    expect(editor.history).toHaveLength(0);
+    expect(editor.canUndo).toBe(false);
     localStorage.removeItem('t360-sketch');
   });
 });

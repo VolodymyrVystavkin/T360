@@ -21,6 +21,10 @@ export class WorkbenchHeader {
     this.closeMenus();
     this.workspaceChange.emit(value);
   }
+  goSketch() {
+    this.closeMenus();
+    this.openSketch.emit();
+  }
   @HostListener('document:click', ['$event']) outsideClick(event: MouseEvent) {
     if (!this.element.nativeElement.contains(event.target as Node)) this.closeMenus();
   }
@@ -38,6 +42,7 @@ export class WorkbenchHeader {
   context = input('');
   saveStatus = input('Local workspace');
   workspaceChange = output<string>();
+  openSketch = output<void>();
   analysisTabChange = output<'cad' | 'manual'>();
   helpOpen = signal(false);
   chooseTab(tab: 'cad' | 'manual', focus = false) {

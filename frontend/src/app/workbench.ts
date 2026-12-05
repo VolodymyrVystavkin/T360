@@ -1,6 +1,4 @@
-import {
-  Component, DestroyRef, afterRenderEffect, computed, inject, linkedSignal, signal, untracked, viewChild,
-} from '@angular/core';
+import { Component, DestroyRef, computed, inject, linkedSignal, signal } from '@angular/core';
 import { WorkspaceNav } from './ui/workspace-nav';
 import { WorkspacePages } from './ui/workspace-pages';
 import { WorkspaceSettings } from './ui/settings';
@@ -9,14 +7,14 @@ import { UiState } from './ui/state';
 import { WorkbenchHeader } from './workbench-header';
 import { CadDraftService } from './cad-draft.service';
 import { CadFeatures } from './cad-features';
-import { DxfEditor } from './dxf/editor';
 import { DecimalPipe, DOCUMENT } from '@angular/common';
 import { FormsModule, NgForm } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { AnalysisInput, AnalysisResult, AnalysisService } from './analysis.service';
-import { SolidWorkspace, type SketchEntryAction } from './solid/workspace';
+import { SolidWorkspace } from './solid/workspace';
+import type { CadWorkspaceEntry } from './solid/workspace-state';
 import { EngineeringReports } from './ui/reports';
 import { AnnotationWorkspace } from './gdt/workspace';
 import { csv, downloadText } from './core/download';
@@ -46,7 +44,6 @@ const accountPages = ['projects', 'profile', 'settings/account'];
     UiState,
     WorkbenchHeader,
     CadFeatures,
-    DxfEditor,
     SolidWorkspace,
     EngineeringReports,
     AnnotationWorkspace,
@@ -89,24 +86,20 @@ export class Workbench {
   private readonly router = inject(Router);
   private readonly params = toSignal(this.route.paramMap, { requireSync: true });
   private readonly query = toSignal(this.route.queryParamMap, { requireSync: true });
+  private readonly cadPath = computed(() => this.params().get('cadPath'));
+  private readonly sketchRequested = computed(
+    () => this.router.lastSuccessfulNavigation()?.extras.state?.['cadEntry'] === 'sketch',
+  );
+  readonly cadEntry = linkedSignal((): CadWorkspaceEntry => {
+    this.storage.scope();
+    const path = this.cadPath();
+    return {
+      mode: path === 'sketch' || path === 'dxf' || (path === 'cad' && this.sketchRequested())
+        ? 'sketch'
+        : 'model',
+    };
+  });
   readonly verified = computed(() => hasVerifiedAccess(this.session));
-  private readonly sketchEditor = viewChild<DxfEditor>('sketchEditor');
-  private readonly sketchEntryAction = signal<SketchEntryAction | null>(null);
-
-  constructor() {
-    afterRenderEffect(() => {
-      const action = this.sketchEntryAction();
-      if (!action) return;
-      if (this.workspace !== 'dxf') {
-        this.sketchEntryAction.set(null);
-        return;
-      }
-      const editor = this.sketchEditor();
-      if (!editor) return;
-      this.sketchEntryAction.set(null);
-      untracked(() => editor.ribbonAction(action));
-    });
-  }
 
   get workspace() {
     return this.params().get('workspace') ?? 'tolerance';
@@ -121,15 +114,15 @@ export class Workbench {
   }
 
   switchWorkspace(value: string) {
-    if (value === this.workspace) return;
-    void this.router.navigateByUrl(value === 'dxf' ? '/sketch' : '/' + value);
+    if (value === this.workspace && (value !== 'cad' || this.cadPath() === 'cad')) return;
+    void this.router.navigateByUrl('/' + value);
   }
 
-  async openSketchFromSolid(action?: SketchEntryAction) {
-    const scope = this.storage.scope();
-    const opened = await this.router.navigateByUrl('/sketch');
-    if (opened && action && this.workspace === 'dxf' && scope === this.storage.scope()) {
-      this.sketchEntryAction.set(action);
+  openCadSketch() {
+    if (this.cadPath() === 'cad') {
+      this.cadEntry.set({ mode: 'sketch' });
+    } else {
+      void this.router.navigateByUrl('/cad', { state: { cadEntry: 'sketch' } });
     }
   }
 

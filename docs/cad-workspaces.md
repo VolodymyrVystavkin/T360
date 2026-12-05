@@ -1,5 +1,17 @@
 # T360 CAD workspaces
 
+Open **CAD Workspace** at `/cad` to work in Model. Choose **Start 2D Sketch** and select **XY Plane**, or choose **Edit Sketch** to open the current drawing. Both actions display the contextual **Sketch** ribbon in the same workspace.
+
+- **Finish Sketch** validates the geometry and dimension references, commits the sketch to the working CAD document and returns to Model.
+- **Save Sketch** validates and commits the sketch with its current editing state, including valid open geometry, then returns to Model. It also saves the active project. Without a project, the work stays available in the account's current tab.
+- **Cancel Sketch** discards the current edit, including imports, constraint solves and undo history from that edit. Leaving the workspace also discards uncommitted sketch changes.
+
+Release 1 works with one active sketch. Finishing or saving a new drawing replaces the active drawing and the features that belong to it. Use **Edit Sketch** to revise geometry that already feeds solid features. In a project, **Tools → Save Project** saves the working document after finishing.
+
+The `/sketch` and `/dxf` bookmarks open the CAD workspace in Sketch. The `/3d` and `/3d-model` bookmarks open it in Model. From an active project, use **Open sketch** or **Open CAD Workspace** to choose the entry view. The source links in Engineering Reports and Dimensions & GD&T open Sketch with the referenced geometry highlighted.
+
+Model and Sketch share the same viewport. Sketch looks straight down on XY in orthographic projection. Scroll to zoom at the pointer, use **Pan** to move the view, and use **Fit** to frame the sketch. Returning to Model restores the previous model camera. The Sketch view also keeps its pan and zoom while the CAD workspace is open.
+
 ## Sketch and native files
 
 Create or import a drawing in **Sketch**. The editor supports straight lines, construction geometry, polylines, corner and center rectangles, circles, three-point circles, regular polygons and circular arcs. Center-first and start-first arc methods share the same construction math. Arc Length means chord length. **Continue arc** uses the last endpoint of a selected line or the counterclockwise endpoint of a selected arc and takes one ending point. Exact input accepts `x,y`, `@dx,dy` and `@distance<angle`. Length suffixes can be converted into assigned drawing units.
@@ -8,7 +20,7 @@ Drag on empty canvas left to right for a selection window and right to left for 
 
 Move and Copy use a base point and a destination. Rotate and Scale use a numeric value and a pivot. Mirror creates copies across a two-point axis. Pattern uses the displacement between two picks as spacing, with the original included in the instance count. Trim, Extend and Split edit individual lines. Trim and Extend use visible lines, straight polyline segments, arcs and circles as cutting geometry. Offset creates a parallel line or concentric circle/arc. Fillet and Chamfer modify two lines that share an endpoint. Each successful edit is one undo operation.
 
-**File actions** offers native JSON import and export. Native files carry entity IDs, units, layer state, annotations, driving constraints and editing state. Browser Save and Restore also use the native model. DXF supports planar lines, circles, circular arcs, straight polylines, supported dimensions and layers. T360 XDATA carries recognized entity metadata, including explicit feature roles. The import report records the DXF version, units code, supported entity count, expanded inserts and omitted types. DXF leaves driving constraints and GD&T records in the native sketch.
+**File actions** offers native JSON import and export. Native files carry entity IDs, units, layer state, annotations, driving constraints and editing state. Imports and **Restore** update the current edit. **Restore** opens the last project save when a project is active, or the current committed sketch in the workspace tab. Native and DXF export download the sketch as it appears in the current edit. DXF supports planar lines, circles, circular arcs, straight polylines, supported dimensions and layers. T360 XDATA carries recognized entity metadata, including explicit feature roles. The import report records the DXF version, units code, supported entity count, expanded inserts and omitted types. DXF leaves driving constraints and GD&T records in the native sketch.
 
 ## Constraints and measurement
 
@@ -26,9 +38,11 @@ Use **Tolerance Analysis** for a signed 1D stack. Each term can have symmetric o
 
 In **Sketch**, measure a supported circular relationship and click **Study 2D variation**. Enter deviations for center X, center Y or diameter as applicable. The API accepts correlated normal inputs through a positive semidefinite correlation matrix. The browser exposes correlation for two enabled normal parameters. The solver resamples the circle geometry and reevaluates the selected relationship. It reports invalid, interfering and outside-specification counts. Interference and specification failures can overlap. The selected acceptance policy determines accepted samples, and yield uses the count of valid samples as its denominator. Reports preserve the seed, assumptions, recipe and geometry trace in JSON and CSV. Reopening the latest report highlights its witness if the working drawing revision still matches.
 
+To send a sketch to **Analyze Tolerances**, finish or save your changes and choose **Open Sketch** in the workbench header. For 2D studies run on a sketch draft, use the result's CSV or JSON export to retain the report. Engineering Reports stores studies of committed geometry.
+
 ## Solid modeling and GD&T
 
-In **3D Model**, choose a closed profile from the working sketch and enter an extrusion depth or an XY revolution axis. Replay supports through cuts from explicit sketch circles, Boolean operations on earlier features, and fillet/chamfer on selected edges of a single solid. The model tree stores feature recipes for the active sketch in browser storage. If an edge changes during replay, its finishing operation requires a new edge selection. Kernel properties include volume, surface area, extents, selected face area and selected edge length. Three.js displays the separate tessellated faces and edges and provides perspective, orthographic and standard views.
+In **Model**, Extrude and Revolve become available when profile inspection recognizes a closed profile in the working sketch. Choose the profile and enter an extrusion depth or an XY revolution axis. Replay supports through cuts from explicit sketch circles, Boolean operations on earlier features, and fillet/chamfer on selected edges of a single solid. The model tree stores feature recipes for the active sketch in browser storage. If an edge changes during replay, its finishing operation requires a new edge selection. Kernel properties include volume, surface area, extents, selected face area and selected edge length. Three.js displays the separate tessellated faces and edges and provides perspective, orthographic and standard views.
 
 Use the **Model** ribbon to open the existing Sketch tools or choose a supported operation and set its parameters in Properties. The **Model Browser** keeps the sketch, ordered feature history, and imported STEP shown as separate groups. **Inspect** controls solid, face, and edge selection. **View** groups camera presets, projection, and Display settings. **Tools** contains STEP exchange and project saving when a project is open. The bottom status bar shows the current orientation, projection, and grid intervals.
 

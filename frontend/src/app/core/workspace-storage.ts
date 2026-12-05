@@ -1,8 +1,13 @@
 import { Injectable, linkedSignal, signal } from '@angular/core';
 
+export interface WorkspaceScope {
+  readonly accountId: string | null;
+  readonly projectId: string | null;
+}
+
 @Injectable({ providedIn: 'root' })
 export class WorkspaceStorage {
-  private readonly context = signal<{ accountId: string | null; projectId: string | null }>({
+  private readonly context = signal<WorkspaceScope>({
     accountId: null,
     projectId: null,
   });

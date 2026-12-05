@@ -23,6 +23,7 @@ export interface CadRibbonCommand {
   readonly planned?: boolean;
   readonly enabled?: boolean;
   readonly active?: boolean;
+  readonly emphasis?: 'primary' | 'secondary';
   readonly action?: () => void;
 }
 

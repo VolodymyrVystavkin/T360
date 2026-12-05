@@ -14,5 +14,6 @@ export class WorkspacePages {
   cad = inject(CadDraftService);
   preferences = inject(UiPreferences);
   navigate = output<string>();
+  openSketch = output<void>();
   cadAnalysis = output<void>();
 }

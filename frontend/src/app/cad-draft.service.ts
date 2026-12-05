@@ -1,9 +1,11 @@
-import { Injectable, inject, linkedSignal, signal } from '@angular/core';
+import { computed, Injectable, inject, linkedSignal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { AnalysisResult } from './analysis.service';
-import { Sketch, Entity, normalizeSketch } from './dxf/model';
+import { Sketch, Entity } from './dxf/model';
 import type { Measurement } from './dxf/geometry-api';
 import { WorkspaceStorage } from './core/workspace-storage';
+import { CadDocumentStore } from './cad-document/store';
+import type { CadAnalysisDrawingSource } from './cad-document/release-one';
 
 export interface CadFeature {
   id: string; entity_ids: string[]; source_handle: string | null; drawing_id: string;
@@ -18,33 +20,22 @@ export interface CadRow { feature: CadFeature; selected: boolean; name: string; 
 export interface CadDraft { extraction: CadExtraction; rows: CadRow[]; relationship: string;
   calculation?: CadResult | null; confirmed: boolean; statistics: boolean; units: string; lower: number; upper: number; samples: number; seed: number }
 export interface CadResult { drawing_id: string; revision: number; units: string; relationship: string; sources: unknown[]; result: Omit<AnalysisResult, 'rss' | 'monte_carlo'> & { rss: AnalysisResult['rss'] | null; monte_carlo: AnalysisResult['monte_carlo'] | null } }
-export interface DrawingState { name: string; sketch: Sketch }
-
 @Injectable({ providedIn: 'root' })
 export class CadDraftService {
   private http = inject(HttpClient);
   private storage = inject(WorkspaceStorage);
-  drawing = linkedSignal(() => this.storage.read<DrawingState>('t360-working-drawing'));
+  private readonly source: CadAnalysisDrawingSource = inject(CadDocumentStore);
+  readonly drawing = this.source.drawing;
   draft = linkedSignal(() => this.storage.read<CadDraft>('t360-cad-draft'));
   highlight = linkedSignal((): { ids: string[]; annotation: string | null; measurement?: Measurement } | null => {
     this.storage.scope();
     return null;
   });
-  storageError = linkedSignal(() => { this.storage.scope(); return ''; });
+  private readonly draftStorageError = linkedSignal(() => { this.storage.scope(); return ''; });
+  readonly storageError = computed(() => this.source.storageError() || this.draftStorageError());
   private write(key: string, value: unknown) {
-    try { this.storage.write(key, value); this.storageError.set(''); }
-    catch { this.storageError.set('Browser storage unavailable or full. Keep this tab open; reload persistence is unavailable.'); }
-  }
-  capture(sketch: Sketch, name: string) {
-    const old = this.drawing();
-    const content = (s: Sketch) => JSON.stringify({ ...s, revision: 0 });
-    if (old?.sketch.drawing_id === sketch.drawing_id) {
-      const changed = content(old.sketch) !== content(sketch);
-      sketch.revision = Math.max(sketch.revision, old.sketch.revision + (changed ? 1 : 0));
-    }
-    const state = { name, sketch: structuredClone(normalizeSketch(sketch)) };
-    this.drawing.set(state);
-    this.write('t360-working-drawing', state);
+    try { this.storage.write(key, value); this.draftStorageError.set(''); }
+    catch { this.draftStorageError.set('Browser storage unavailable or full. Keep this tab open; reload persistence is unavailable.'); }
   }
   stale() {
     const draft = this.draft(), sketch = this.drawing()?.sketch;

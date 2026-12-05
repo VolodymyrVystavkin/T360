@@ -27,6 +27,7 @@ describe('Workspace display preferences and navigation', () => {
   });
   it('renders unavailable workspaces disabled and emits only implemented navigation', async () => {
     const fixture = TestBed.createComponent(WorkspaceNav);
+    fixture.componentRef.setInput('workspace', 'cad');
     await fixture.whenStable();
     const destinations: string[] = [];
     fixture.componentInstance.navigate.subscribe((value) => destinations.push(value));
@@ -36,10 +37,14 @@ describe('Workspace display preferences and navigation', () => {
     future.click();
     expect(destinations).toEqual([]);
     buttons.find((b) => b.textContent?.trim() === 'Dashboard')!.click();
-    buttons.find((b) => b.textContent?.trim() === '3D Model')!.click();
+    const cad = buttons.filter((b) => b.textContent?.trim() === 'CAD Workspace');
+    expect(cad).toHaveLength(1);
+    expect(cad[0].getAttribute('aria-current')).toBe('page');
+    expect(buttons.some((b) => ['Sketch', '3D Model'].includes(b.textContent?.trim() ?? ''))).toBe(false);
+    cad[0].click();
     buttons.find((b) => b.textContent?.trim() === 'Dimensions & GD&T')!.click();
     buttons.find((b) => b.textContent?.trim() === 'Reports')!.click();
-    expect(destinations).toEqual(['dashboard', '3d', 'dimensions', 'reports']);
+    expect(destinations).toEqual(['dashboard', 'cad', 'dimensions', 'reports']);
   });
   it('settings controls update display preferences without engineering inputs', async () => {
     const fixture = TestBed.createComponent(WorkspaceSettings);

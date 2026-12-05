@@ -1,4 +1,5 @@
 import { TestBed } from '@angular/core/testing';
+import { vi } from 'vitest';
 import { WorkbenchHeader } from './workbench-header';
 
 describe('Workbench header navigation', () => {
@@ -6,10 +7,12 @@ describe('Workbench header navigation', () => {
     await TestBed.configureTestingModule({ imports: [WorkbenchHeader] }).compileComponents();
   });
 
-  it('opens the DXF workspace from the File menu', async () => {
+  it('provides one CAD destination and a File shortcut to Sketch', async () => {
     const fixture = TestBed.createComponent(WorkbenchHeader);
     const changes: string[] = [];
+    const openSketch = vi.fn();
     fixture.componentInstance.workspaceChange.subscribe((value) => changes.push(value));
+    fixture.componentInstance.openSketch.subscribe(openSketch);
     await fixture.whenStable();
     const element: HTMLElement = fixture.nativeElement;
     element.querySelector<HTMLElement>('.app-menu summary')!.click();
@@ -18,7 +21,14 @@ describe('Workbench header navigation', () => {
     const item = element.querySelector<HTMLButtonElement>('.dropdown button')!;
     item.click();
     await fixture.whenStable();
-    expect(changes).toEqual(['dxf']);
+    expect(openSketch).toHaveBeenCalledOnce();
+    expect(changes).toEqual([]);
+    const workspace = element.querySelectorAll<HTMLDetailsElement>('.app-menu details')[1];
+    workspace.querySelector('summary')!.click();
+    const cad = workspace.querySelector<HTMLButtonElement>('.dropdown button')!;
+    expect(cad.textContent?.trim()).toBe('CAD Workspace');
+    cad.click();
+    expect(changes).toEqual(['cad']);
   });
 
   it('supports keyboard tab switching and exposes workflow help', async () => {

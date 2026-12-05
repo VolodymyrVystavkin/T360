@@ -2,11 +2,11 @@ import { UrlMatcher, UrlSegment } from '@angular/router';
 
 const workspaces = {
   dashboard: 'dashboard',
-  sketch: 'dxf',
-  dxf: 'dxf',
-  cad: 'dxf',
-  '3d': '3d',
-  '3d-model': '3d',
+  cad: 'cad',
+  sketch: 'cad',
+  dxf: 'cad',
+  '3d': 'cad',
+  '3d-model': 'cad',
   tolerance: 'tolerance',
   'tolerance-analysis': 'tolerance',
   dimensions: 'dimensions',
@@ -21,8 +21,7 @@ export const protectedPaths: readonly string[] = Object.keys(workspaces);
 
 const workspaceTitles: Record<(typeof workspaces)[keyof typeof workspaces], string> = {
   dashboard: 'Dashboard',
-  dxf: 'Sketch',
-  '3d': '3D Model',
+  cad: 'CAD Workspace',
   tolerance: 'Tolerance Analysis',
   dimensions: 'Dimensions & GD&T',
   reports: 'Engineering Reports',
@@ -42,8 +41,10 @@ export function workspaceTitle(workspace: string | null): string {
 export const matchWorkspace: UrlMatcher = (segments) => {
   const path = segments.map((segment) => segment.path).join('/');
   if (!Object.hasOwn(workspaces, path)) return null;
+  const workspace = workspaces[path as keyof typeof workspaces];
+  const posParams = { workspace: new UrlSegment(workspace, {}) };
   return {
     consumed: segments,
-    posParams: { workspace: new UrlSegment(workspaces[path as keyof typeof workspaces], {}) },
+    posParams: workspace === 'cad' ? { ...posParams, cadPath: new UrlSegment(path, {}) } : posParams,
   };
 };

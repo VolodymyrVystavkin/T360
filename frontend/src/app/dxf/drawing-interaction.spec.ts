@@ -3,11 +3,13 @@ import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import Konva from 'konva';
 import { DxfEditor } from './editor';
+import { mockSketchRendering, seedSketch } from './editor-test-support';
 import { ANNOTATION_LAYER, Point } from './model';
 
 describe('polyline and arc editor operations', () => {
   let editor: DxfEditor;
   beforeEach(() => {
+    localStorage.clear();
     localStorage.removeItem('t360-arc-method');
     TestBed.configureTestingModule({
       imports: [DxfEditor],
@@ -30,14 +32,14 @@ describe('polyline and arc editor operations', () => {
     editor.addDrawingPoint([10.25, 2.5]);
     editor.addDrawingPoint([10.25, 12.5]);
     expect(editor.sketch.entities).toHaveLength(0);
-    expect(editor.history).toHaveLength(0);
+    expect(editor.canUndo).toBe(false);
     key(editor, 'Enter');
     expect(editor.sketch.entities).toHaveLength(1);
     const item = structuredClone(editor.sketch.entities[0]);
     expect(item.type).toBe('polyline');
     expect(item.closed).toBe(false);
     expect(item.layer).toBe('Outline');
-    expect(editor.history).toHaveLength(1);
+    expect(editor.canUndo).toBe(true);
     editor.undo();
     expect(editor.sketch.entities).toHaveLength(0);
     editor.redo();
@@ -72,7 +74,7 @@ describe('polyline and arc editor operations', () => {
     expect(editor.drawingPoints).toEqual([]);
     expect(editor.start).toBeNull();
     expect(editor.sketch.entities).toEqual([]);
-    expect(editor.history).toEqual([]);
+    expect(editor.canUndo).toBe(false);
   });
   it('offers a bounded right-click menu without adding vertices and cancels from input focus', () => {
     editor.setTool('polyline');
@@ -109,21 +111,12 @@ describe('polyline and arc editor operations', () => {
     expect(editor.sketch.entities[0].points[2][1]).toBe(12.5);
   });
   it('tracks each polyline segment orthogonally in model coordinates', () => {
-    let pointer = { x: 105, y: 390 };
-    editor.stage = {
-      getPointerPosition: () => pointer,
-      draggable: () => {},
-      destroy: () => {},
-    } as unknown as Konva.Stage;
     editor.setTool('polyline');
     editor.snap = false;
     editor.orthogonal = true;
-    const event = { target: { attrs: {} } } as Konva.KonvaEventObject<MouseEvent>;
-    editor.click(event);
-    pointer = { x: 140, y: 387 };
-    editor.click(event);
-    pointer = { x: 142, y: 350 };
-    editor.click(event);
+    editor.click({ point: [105, 390] });
+    editor.click({ point: [140, 387] });
+    editor.click({ point: [142, 350] });
     editor.finishPolyline();
     expect(editor.sketch.entities[0].points).toEqual([
       [1.25, 2.5],
@@ -185,38 +178,42 @@ describe('polyline and arc editor operations', () => {
     expect(copy.arcMethod).toBe('Start, End, Radius');
   });
   it('previews arcs and polylines without mutating saved geometry or history', () => {
-    vi.spyOn(Konva.Util, 'isCanvasFarblingActive').mockReturnValue(false);
-    const nodes: Konva.Node[] = [];
-    Object.assign(editor, {
-      interaction: {
-        destroyChildren: () => {
-          nodes.length = 0;
-        },
-        add: (node: Konva.Node) => nodes.push(node),
-        batchDraw: () => {},
-      },
-    });
-    editor.setTool('polyline');
-    editor.addDrawingPoint([1, 2]);
-    editor.cursor = [10, 20];
-    editor.refreshDrawingPreview();
-    expect((nodes[0] as Konva.Line).points()).toEqual([104, 392, 140, 320]);
-    expect(editor.sketch.entities).toHaveLength(0);
-    expect(editor.history).toHaveLength(0);
-    editor.chooseArcMethod('Start, Center, Angle');
-    editor.addDrawingPoint([10, 0]);
-    editor.addDrawingPoint([0, 0]);
-    editor.arcScalar = 90;
-    editor.refreshDrawingPreview();
-    expect((nodes.at(-1) as Konva.Line).points()).toHaveLength(194);
-    expect(editor.sketch.entities).toHaveLength(0);
-    editor.setTool('select');
-    expect(nodes).toHaveLength(0);
+    const restoreRendering = mockSketchRendering();
+    try {
+      const fixture = TestBed.createComponent(DxfEditor);
+      const editor = fixture.componentInstance;
+      fixture.detectChanges();
+      const container = fixture.nativeElement.querySelector('.canvas');
+      const stage = Konva.stages.find((stage) => stage.container() === container)!;
+      const layer = stage.getLayers()[1];
+      editor.setTool('polyline');
+      const click = new MouseEvent('click', { clientX: 104, clientY: 392 });
+      stage.setPointersPositions(click);
+      stage.fire('click', { evt: click, target: stage });
+      const move = new MouseEvent('mousemove', { clientX: 140, clientY: 320 });
+      stage.setPointersPositions(move);
+      stage.fire('mousemove', { evt: move, target: stage });
+      expect((layer.getChildren()[0] as Konva.Line).points()).toEqual([104, 392, 140, 320]);
+      expect(editor.sketch.entities).toHaveLength(0);
+      expect(editor.canUndo).toBe(false);
+      editor.chooseArcMethod('Start, Center, Angle');
+      editor.addDrawingPoint([10, 0]);
+      editor.addDrawingPoint([0, 0]);
+      editor.arcScalar = 90;
+      editor.refreshDrawingPreview();
+      expect((layer.getChildren().at(-1) as Konva.Line).points()).toHaveLength(194);
+      expect(editor.sketch.entities).toHaveLength(0);
+      editor.setTool('select');
+      expect(layer.getChildren()).toHaveLength(0);
+      fixture.destroy();
+    } finally {
+      restoreRendering();
+    }
   });
   it('persists polyline closure, revision, layer and units through browser save/restore', () => {
     editor.fit = () => {};
     editor.setTool('polyline');
-    editor.sketch.units = 'in';
+    seedSketch(editor, (draft) => { draft.units = 'in'; });
     editor.activeLayer = 'Outline';
     for (const p of [
       [0, 0],

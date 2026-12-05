@@ -8,13 +8,33 @@
   display: grid;
   grid-template:
     'heading' auto
-    'ribbon' auto
-    'notices' auto
+    'tools' auto
     'content' minmax(0, 1fr)
     'status' auto / minmax(0, 1fr);
   min-inline-size: 0;
   min-block-size: 0;
   background: var(--surface);
+}
+
+.model-pane,
+.sketch-pane {
+  grid-area: tools;
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+
+.sketch-plane-picker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-block-end: 1px solid var(--border);
+}
+
+.sketch-plane-picker h2 {
+  margin: 0;
+  font-size: 0.875rem;
 }
 
 .workspace-heading {
@@ -46,14 +66,9 @@
 }
 
 t360-cad-ribbon {
-  grid-area: ribbon;
   position: relative;
   z-index: 2;
   min-inline-size: 0;
-}
-
-.workspace-notices {
-  grid-area: notices;
 }
 
 .workspace-notices p {
@@ -74,6 +89,8 @@ t360-cad-ribbon {
 }
 
 .work-area {
+  --browser-width: clamp(10rem, 14vw, 13rem);
+  --properties-width: clamp(11rem, 15vw, 14rem);
   grid-area: content;
   position: relative;
   z-index: 0;
@@ -110,7 +127,7 @@ t360-cad-ribbon {
   background: var(--cad-bg);
 }
 
-.model-view {
+.viewport-area {
   --solid-viewport-height: clamp(320px, 56dvh, 640px);
   position: relative;
   min-inline-size: 0;
@@ -213,7 +230,25 @@ t360-cad-ribbon {
   .work-area {
     grid-template:
       'browser viewport properties' minmax(0, 1fr) /
-      clamp(10rem, 14vw, 13rem) minmax(0, 1fr) clamp(11rem, 15vw, 14rem);
+      var(--browser-width) minmax(0, 1fr) var(--properties-width);
+  }
+
+  .sketch-layout {
+    --browser-width: clamp(10rem, 17vw, 14.375rem);
+    --properties-width: clamp(11rem, 19vw, 16.875rem);
+  }
+
+  .sketch-left-closed {
+    --browser-width: 0px;
+  }
+
+  .sketch-right-closed {
+    --properties-width: 0px;
+  }
+
+  .sketch-pane {
+    max-block-size: min(42dvh, 23rem);
+    overflow: auto;
   }
 
   .browser-pane,
@@ -227,7 +262,7 @@ t360-cad-ribbon {
     border-inline-end: 1px solid var(--border);
   }
 
-  .model-view {
+  .viewport-area {
     --solid-viewport-height: 100%;
   }
 }

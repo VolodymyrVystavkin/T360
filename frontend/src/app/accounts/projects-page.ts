@@ -47,6 +47,7 @@ export class ProjectsPage implements OnInit {
   private readonly loader = inject(LoadingService);
   readonly visibleLoading = this.loader.visible('projects');
   readonly navigate = output<string>();
+  readonly openSketch = output<void>();
   readonly projects = signal<ProjectSummary[]>([]);
   readonly studies = signal<StudySummary[]>([]);
   readonly openedStudy = signal<SavedStudy | null>(null);
@@ -163,7 +164,7 @@ export class ProjectsPage implements OnInit {
       await this.workspace.create(this.name, this.description);
       form.resetForm();
       this.activeFields();
-      this.notice.set('Project created. Open the Sketch workspace to start drawing.');
+      this.notice.set('Project created. Open Sketch to start drawing.');
       await this.refreshLists();
     });
   }

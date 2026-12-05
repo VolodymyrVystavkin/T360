@@ -1,60 +1,113 @@
-<main class="solid-workspace">
+<main class="solid-workspace" [attr.data-mode]="workspaceState.mode()">
   <header class="workspace-heading">
-    <h1>3D Model</h1>
-    @if (sketch()) {
+    <h1>CAD Workspace</h1>
+    @if (modelVisible() && sketch()) {
       <small>{{ cadLabel }}</small>
     }
   </header>
 
-  <t360-cad-ribbon [tabs]="ribbonTabs()">
-    <ng-template cadRibbonControls="view" cadRibbonGroup="Display">
-      <t360-viewport-display
-        [settings]="displayOptions()"
-        (settingsChange)="displayOptions.set($event)"
+  <section class="sketch-pane" aria-label="Sketch" [hidden]="modelVisible()">
+    @defer (when !modelVisible()) {
+      <dxf-editor
+        #sketchEditor
+        [active]="!modelVisible()"
+        [viewport]="viewport"
+        (analyze)="analyze.emit()"
+        (sketchFinished)="returnToModel()"
+        (sketchCanceled)="returnToModel()"
+        (sketchSaved)="saveSketch()"
       />
-    </ng-template>
-  </t360-cad-ribbon>
+    } @placeholder {
+      <t360-deferred-loader message="Opening Sketch…" variant="sketch" />
+    } @error {
+      <p class="error" role="alert">
+        Could not load the Sketch tools. Reload this page to try again.
+      </p>
+    }
+  </section>
 
-  <input #stepInput type="file" accept=".step,.stp" (change)="importStep($event)" hidden />
-  <div class="workspace-notices">
-    @if (error()) {
-      <p class="error" role="alert">{{ error() }}</p>
-    }
-    @if (saving() || exporting(); as task) {
-      <p class="status" role="status"><t360-inline-loader /> {{ task.message }}</p>
-    } @else if (message()) {
-      <p class="status" role="status">{{ message() }}</p>
-    }
+  <div class="model-pane" [hidden]="!modelVisible()">
+    <t360-cad-ribbon [tabs]="ribbonTabs()">
+      <ng-template cadRibbonControls="view" cadRibbonGroup="Display">
+        <t360-viewport-display
+          [settings]="displayOptions()"
+          (settingsChange)="displayOptions.set($event)"
+        />
+      </ng-template>
+    </t360-cad-ribbon>
+
+    <input #stepInput type="file" accept=".step,.stp" (change)="importStep($event)" hidden />
+    <div class="workspace-notices">
+      @if (error()) {
+        <p class="error" role="alert">{{ error() }}</p>
+      }
+      @if (saving() || exporting(); as task) {
+        <p class="status" role="status"><t360-inline-loader /> {{ task.message }}</p>
+      } @else if (message()) {
+        <p class="status" role="status">{{ message() }}</p>
+      }
+      @if (workspaceState.mode() === 'select-sketch-plane') {
+        <section
+          class="sketch-plane-picker"
+          aria-label="Select a sketch plane"
+          (keydown.escape)="returnToModel()"
+        >
+          <h2>Select a sketch plane</h2>
+          <button
+            class="ui-button primary"
+            type="button"
+            #xyPlane
+            (click)="workspaceState.chooseXyPlane()"
+          >
+            XY Plane
+          </button>
+          <button class="ui-button" type="button" (click)="returnToModel()">Cancel</button>
+        </section>
+      }
+    </div>
   </div>
 
-  <div class="work-area">
-    <section class="view" aria-label="3D view">
-      <div class="model-view">
+  <div
+    class="work-area"
+    [class.sketch-layout]="!modelVisible()"
+    [class.sketch-left-closed]="!modelVisible() && !sketchEditor()?.leftPanelOpen"
+    [class.sketch-right-closed]="!modelVisible() && !sketchEditor()?.rightPanelOpen"
+  >
+    <section class="view" aria-label="CAD viewport">
+      <div class="viewport-area">
         <solid-viewport
           #viewport
           [model]="model()"
           [mode]="mode()"
           [selection]="selection()"
           [display]="displayOptions()"
-          [inert]="modelPending()"
-          [attr.aria-busy]="modelPending()"
+          [interaction]="modelVisible() ? 'model' : 'sketch'"
+          [pointerBlocked]="
+            modelVisible() ? modelPending() : !sketchEditor() || !!sketchEditor()?.drawingPending()
+          "
+          [sketchUnits]="sketchUnits()"
+          [sketchGrid]="sketchEditor()?.grid() ?? true"
           (selected)="pick($event)"
-        />
-        <t360-loading-overlay [operation]="visibleLoading()" />
+        >
+          <div class="sketch-hud" [hidden]="modelVisible()">
+            <ng-container [ngTemplateOutlet]="sketchEditor()?.viewportHud()" />
+          </div>
+        </solid-viewport>
+        <t360-loading-overlay [operation]="modelVisible() ? visibleLoading() : null" />
       </div>
     </section>
-    <aside class="browser-pane" aria-label="Model browser">
+    <aside class="browser-pane" aria-label="Model browser" [hidden]="!modelVisible()">
       <t360-model-browser
         [drawingName]="sketch() ? cadLabel : null"
         [features]="features()"
         [model]="model()"
-        [busy]="busy()"
+        [busy]="busy() || workspaceState.mode() === 'select-sketch-plane'"
         (featureSelected)="build(features(), $event)"
         (removeLastFeature)="removeLast()"
-        (openSketch)="openSketch.emit(undefined)"
+        (openSketch)="workspaceState.openSketch()"
       />
     </aside>
-    <aside class="properties-pane" aria-label="Model properties">
+    <aside class="properties-pane" aria-label="Model properties" [hidden]="!modelVisible()">
       @if (featureEditorOpen() && sketch()?.units) {
         <form
           #featureEditor
@@ -65,7 +118,14 @@
         >
           <div class="feature-editor-heading">
             <h2>Add feature</h2>
-            <button class="ui-button" type="button" (click)="closeFeatureEditor()">Close</button>
+            <button
+              class="ui-button"
+              type="button"
+              [disabled]="busy()"
+              (click)="closeFeatureEditor()"
+            >
+              Close
+            </button>
           </div>
           <fieldset [disabled]="busy()">
             <label
@@ -175,25 +235,36 @@
               class="ui-button primary"
               type="submit"
               [disabled]="
-                (fromProfile && !profileId) ||
+                (fromProfile && !hasSelectedProfile()) ||
                 features().length >= 30 ||
                 (operation === 'hole' && !circleId) ||
                 (finishing && !edgeId)
               "
             >
-              {{ busy() ? 'Processing…' : 'Build feature' }}
+              {{
+                workspaceState.mode() === 'feature-preview'
+                  ? 'Previewing feature…'
+                  : 'Build feature'
+              }}
             </button>
           </fieldset>
         </form>
       }
       <t360-solid-properties [model]="model()" [selection]="selection()" />
     </aside>
+
+    <div class="browser-pane" [hidden]="modelVisible() || !sketchEditor()?.leftPanelOpen">
+      <ng-container [ngTemplateOutlet]="sketchEditor()?.browserPanel()" />
+    </div>
+    <div class="properties-pane" [hidden]="modelVisible() || !sketchEditor()?.rightPanelOpen">
+      <ng-container [ngTemplateOutlet]="sketchEditor()?.inspectorPanel()" />
+    </div>
   </div>
 
-  <footer class="view-status" aria-label="Viewport status">
+  <footer class="view-status" aria-label="Viewport status" [hidden]="!modelVisible()">
     <p>
       {{ viewport.currentView()?.label ?? 'Free orbit' }} ·
-      {{ orthographic() ? 'Orthographic' : 'Perspective' }}
+      {{ viewport.orthographic() ? 'Orthographic' : 'Perspective' }}
     </p>
     <p>Drag to orbit · Right drag to pan · Scroll to zoom</p>
     <p>

@@ -12,9 +12,16 @@ import { firstValueFrom } from 'rxjs';
 import { Account, AccountSession } from './accounts/session';
 import { AuthPage } from './accounts/auth-page';
 import { protectedApiInterceptor } from './accounts/protected-api.interceptor';
+import { ProjectWorkspace, projectsPath, type Project } from './accounts/projects';
 import { appRoutes } from './app.routes';
+import { CadDocumentStore } from './cad-document/store';
 import { WorkspaceStorage } from './core/workspace-storage';
+import { DxfEditor } from './dxf/editor';
+import type { Measurement } from './dxf/geometry-api';
+import { GeometryStudyArchive } from './dxf/geometry-study';
+import { emptySketch, newEntity } from './dxf/model';
 import { legacyRoute } from './legacy-location';
+import { SOLID_VIEWPORT_RENDERER } from './solid/viewport';
 import { Workbench } from './workbench';
 
 const account: Account = {
@@ -158,6 +165,7 @@ describe('T360 application routing', () => {
         provideRouter(appRoutes),
         provideHttpClient(withInterceptors([protectedApiInterceptor])),
         provideHttpClientTesting(),
+        { provide: SOLID_VIEWPORT_RENDERER, useValue: () => { throw new Error('No WebGL in jsdom'); } },
       ],
     }).compileComponents();
   });
@@ -165,6 +173,7 @@ describe('T360 application routing', () => {
   afterEach(() => {
     TestBed.inject(HttpTestingController).verify();
     localStorage.removeItem('t360-signed-in');
+    vi.restoreAllMocks();
   });
 
   function setup() {
@@ -173,7 +182,23 @@ describe('T360 application routing', () => {
     const router = TestBed.inject(Router);
     const http = TestBed.inject(HttpTestingController);
     const nextRequest = (url: string) => vi.waitFor(() => http.expectOne(url));
-    return { fixture, router, http, nextRequest };
+    const verifiedNavigation = async (navigation?: Promise<boolean>) => {
+      (await nextRequest('/api/auth/config')).flush(config);
+      (await nextRequest('/api/auth/me')).flush(account);
+      await navigation;
+      await fixture.whenStable();
+    };
+    return { fixture, router, http, nextRequest, verifiedNavigation };
+  }
+
+  function useSketchWithoutCanvas() {
+    vi.spyOn(DxfEditor.prototype, 'ngAfterViewInit').mockImplementation(() => {});
+  }
+
+  function button(parent: Element, label: string) {
+    const control = [...parent.querySelectorAll('button')].find((b) => b.textContent?.trim() === label);
+    expect(control, label).toBeDefined();
+    return control!;
   }
 
   it('renders the public landing without a session and guards its workspace link', async () => {
@@ -250,14 +275,8 @@ describe('T360 application routing', () => {
   });
 
   it('preserves existing workbench state across protected workspace navigation', async () => {
-    const { fixture, router, nextRequest } = setup();
-    const open = async (path: string) => {
-      const navigation = router.navigateByUrl(path);
-      (await nextRequest('/api/auth/config')).flush(config);
-      (await nextRequest('/api/auth/me')).flush(account);
-      await navigation;
-      await fixture.whenStable();
-    };
+    const { fixture, router, verifiedNavigation } = setup();
+    const open = (path: string) => verifiedNavigation(router.navigateByUrl(path));
     await open('/tolerance');
     const workbench: Workbench = fixture.debugElement.query(By.directive(Workbench)).componentInstance;
     workbench.input.lower_spec = 0.33;
@@ -268,6 +287,337 @@ describe('T360 application routing', () => {
     const current = fixture.debugElement.query(By.directive(Workbench)).componentInstance;
     expect(current).toBe(workbench);
     expect(current.input.lower_spec).toBe(0.33);
+  });
+
+  it('opens all CAD aliases in the same guarded workspace with their legacy entry views', async () => {
+    useSketchWithoutCanvas();
+    const { fixture, router, http, verifiedNavigation } = setup();
+    const root: HTMLElement = fixture.nativeElement;
+    let workspace: HTMLElement | null = null;
+    for (const [path, mode] of [
+      ['/sketch', 'sketch'],
+      ['/3d-model', 'model'],
+      ['/dxf', 'sketch'],
+      ['/3d', 'model'],
+    ]) {
+      await verifiedNavigation(router.navigateByUrl(path));
+      const current = root.querySelector('solid-workspace') as HTMLElement;
+      workspace ??= current;
+      expect(current).toBe(workspace);
+      expect(current.querySelector('main')?.dataset['mode']).toBe(mode);
+      expect(!!current.querySelector('.sketch-pane:not([hidden]) dxf-editor')).toBe(mode === 'sketch');
+      expect(router.url).toBe(path);
+      expect(root.querySelector('[aria-label="Main navigation"] [aria-current="page"]')?.textContent)
+        .toContain('CAD Workspace');
+    }
+    button(root.querySelector('workspace-nav')!, 'CAD Workspace').click();
+    await verifiedNavigation();
+    expect(router.url).toBe('/cad');
+    expect(root.querySelector('solid-workspace main')?.getAttribute('data-mode')).toBe('model');
+    expect(root.querySelector('solid-workspace')).toBe(workspace);
+    http.expectNone('/api/v1/geometry/inspect');
+  });
+
+  it('preserves the legacy CAD return URL when verification is required', async () => {
+    const { fixture, router, nextRequest } = setup();
+    const navigation = router.navigateByUrl('/dxf?source=bookmark');
+    (await nextRequest('/api/auth/config')).flush(config);
+    (await nextRequest('/api/auth/me')).flush({ ...account, is_email_verified: false });
+    await navigation;
+    await fixture.whenStable();
+    expect(router.url.startsWith('/verify-email?')).toBe(true);
+    expect(router.parseUrl(router.url).queryParamMap.get('returnUrl')).toBe('/dxf?source=bookmark');
+    expect(fixture.nativeElement.querySelector('solid-workspace')).toBeNull();
+  });
+
+  it('selects XY, edits and finishes a sketch without navigating or remounting the workspace', async () => {
+    useSketchWithoutCanvas();
+    const { fixture, router, http, nextRequest, verifiedNavigation } = setup();
+    const root: HTMLElement = fixture.nativeElement;
+    await verifiedNavigation(router.navigateByUrl('/cad'));
+    const workspace = root.querySelector('solid-workspace')!;
+    const viewport = workspace.querySelector('solid-viewport')!;
+    const mode = () => workspace.querySelector('main')?.dataset['mode'];
+    const documents = TestBed.inject(CadDocumentStore);
+    const navigate = vi.spyOn(router, 'navigateByUrl');
+    button(workspace, 'Start 2D Sketch').click();
+    await fixture.whenStable();
+    expect(mode()).toBe('select-sketch-plane');
+    button(workspace, 'Cancel').click();
+    await fixture.whenStable();
+    expect(mode()).toBe('model');
+    expect(documents.drawing()).toBeNull();
+
+    button(workspace, 'Start 2D Sketch').click();
+    await fixture.whenStable();
+    button(workspace, 'XY Plane').click();
+    await fixture.whenStable();
+    expect(mode()).toBe('sketch');
+    expect(workspace.querySelector('solid-viewport')).toBe(viewport);
+    expect(viewport.querySelector<HTMLElement>('.sketch-surface')?.hidden).toBe(false);
+    expect(documents.drawing()).toBeNull();
+    expect(workspace.querySelector<HTMLElement>('.model-pane')?.hidden).toBe(true);
+    const sketchRibbon = workspace.querySelector('.sketch-pane t360-cad-ribbon')!;
+    expect(sketchRibbon.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim())
+      .toBe('Sketch');
+    const editor: DxfEditor = fixture.debugElement.query(By.directive(DxfEditor)).componentInstance;
+    expect(editor.sketch.entities).toEqual([]);
+    button(sketchRibbon, 'Rectangle').click();
+    editor.addDrawingPoint([1, 1]);
+    button(sketchRibbon, 'Finish Sketch').click();
+    expect(mode()).toBe('sketch');
+    expect(editor.finished).toBe(false);
+    expect(editor.start).toEqual([1, 1]);
+    editor.addDrawingPoint([21, 11]);
+    await fixture.whenStable();
+    const plate = editor.sketch;
+    expect(plate.entities).toHaveLength(1);
+    expect(documents.drawing()).toBeNull();
+    button(sketchRibbon, 'Finish Sketch').click();
+    const profileRequest = await nextRequest('/api/v1/geometry/inspect');
+    expect(profileRequest.request.body).toMatchObject({
+      drawing_id: plate.drawing_id, entities: plate.entities, edit_state: 'finished',
+    });
+    profileRequest.flush({ features: [], warnings: [] });
+    await fixture.whenStable();
+    expect(mode()).toBe('model');
+    expect(workspace.querySelector('solid-viewport')).toBe(viewport);
+    expect(viewport.querySelector<HTMLElement>('.sketch-surface')?.hidden).toBe(true);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true }));
+    expect(editor.finished).toBe(true);
+    button(workspace.querySelector('.model-pane')!, 'Edit Sketch').click();
+    await fixture.whenStable();
+    expect(mode()).toBe('sketch');
+    expect(editor.finished).toBe(false);
+    expect(fixture.debugElement.query(By.directive(DxfEditor)).componentInstance).toBe(editor);
+    expect(documents.drawing()?.sketch.entities).toEqual(plate.entities);
+    expect(documents.drawing()?.sketch.edit_state).toBe('finished');
+    expect(root.querySelector('solid-workspace')).toBe(workspace);
+    expect(router.url).toBe('/cad');
+    expect(navigate).not.toHaveBeenCalled();
+    http.expectNone('/api/auth/me');
+  });
+
+  it('cancels a modified sketch and in-flight solve without writing the document', async () => {
+    useSketchWithoutCanvas();
+    const { fixture, router, http, nextRequest, verifiedNavigation } = setup();
+    await verifiedNavigation(router.navigateByUrl('/cad'));
+    const root: HTMLElement = fixture.nativeElement;
+    const documents = TestBed.inject(CadDocumentStore);
+    const sketch = emptySketch();
+    const line = newEntity('line', [[1, 1], [1, 10]]);
+    sketch.entities = [line];
+    sketch.edit_state = 'finished';
+    documents.replaceSketch({ name: 'Before edit', sketch });
+    (await nextRequest('/api/v1/geometry/inspect')).flush({ features: [], warnings: [] });
+    await fixture.whenStable();
+    const before = documents.snapshot();
+    const write = vi.spyOn(TestBed.inject(WorkspaceStorage), 'write');
+    const model = root.querySelector('.model-pane')!;
+    button(model, 'Edit Sketch').click();
+    await fixture.whenStable();
+    const editor: DxfEditor = fixture.debugElement.query(By.directive(DxfEditor)).componentInstance;
+    editor.renameDrawing('Discarded name');
+    editor.inspectEntity(line.id);
+    editor.property('point', '20', 1, 1);
+    editor.autoDimensions();
+    expect(editor.sketch.entities[0].points[1]).toEqual([1, 20]);
+    expect(editor.sketch.annotations).toHaveLength(1);
+    editor.analyzeTolerances();
+    http.expectNone('/api/v1/analysis/import-drawing');
+    editor.solveConstraints({ check: true, constraints: [] });
+    const pending = http.expectOne('/api/v1/sketches/solve');
+    await fixture.whenStable();
+    const cancel = button(root.querySelector('.sketch-pane t360-cad-ribbon')!, 'Cancel Sketch');
+    expect(cancel.disabled).toBe(false);
+    cancel.click();
+    await fixture.whenStable();
+    expect(pending.cancelled).toBe(true);
+    expect(root.querySelector('solid-workspace main')?.getAttribute('data-mode')).toBe('model');
+    expect(documents.snapshot()).toBe(before);
+    expect(write).not.toHaveBeenCalled();
+    http.expectNone('/api/v1/geometry/inspect');
+
+    button(model, 'Edit Sketch').click();
+    await fixture.whenStable();
+    expect(editor.name).toBe('Before edit');
+    expect(editor.sketch.entities).toEqual([line]);
+    expect(editor.sketch.annotations).toEqual([]);
+    expect(editor.selectedCount).toBe(0);
+    expect(editor.canUndo).toBe(true); // The current session unlocked a finished sketch.
+    editor.undo();
+    expect(editor.finished).toBe(true);
+    expect(editor.canUndo).toBe(false);
+    expect(documents.snapshot()).toBe(before);
+  });
+
+  it('saves a valid open sketch to the project and keeps extrusion unavailable', async () => {
+    useSketchWithoutCanvas();
+    const { fixture, router, http, nextRequest, verifiedNavigation } = setup();
+    await verifiedNavigation(router.navigateByUrl('/cad'));
+    const root: HTMLElement = fixture.nativeElement;
+    const saved: Project = {
+      id: 'open-sketch', name: 'Open sketch project', description: '', revision: 3, updated_at: '',
+      project_data: { drawing_name: 'Open sketch', sketch: emptySketch(), features: [] },
+    };
+    const url = `${projectsPath}/${saved.id}`;
+    const open = TestBed.inject(ProjectWorkspace).open(saved.id);
+    (await nextRequest(url)).flush(saved);
+    await open;
+    await fixture.whenStable();
+    const openSketch = () => button(root.querySelector('workbench-header')!, 'Open Sketch').click();
+    openSketch();
+    await fixture.whenStable();
+    const editor: DxfEditor = fixture.debugElement.query(By.directive(DxfEditor)).componentInstance;
+    const ribbon = root.querySelector('.sketch-pane t360-cad-ribbon')!;
+    button(ribbon, 'Line').click();
+    editor.addDrawingPoint([0, 0]);
+    editor.addDrawingPoint([25, 0]);
+    const documents = TestBed.inject(CadDocumentStore);
+    expect(documents.drawing()?.sketch.entities).toHaveLength(0);
+    button(ribbon, 'Save Sketch').click();
+    const save = await nextRequest(url);
+    expect(save.request.method).toBe('PUT');
+    expect(save.request.body.project_data.sketch).toMatchObject({
+      drawing_id: saved.project_data.sketch!.drawing_id, edit_state: 'editing',
+      entities: [{ type: 'line', points: [[0, 0], [25, 0]] }],
+    });
+    save.flush({ ...saved, revision: 4, project_data: save.request.body.project_data });
+    const inspect = await nextRequest('/api/v1/geometry/inspect');
+    expect(inspect.request.body).toEqual(documents.drawing()?.sketch);
+    inspect.flush({ features: [], warnings: [] });
+    await fixture.whenStable();
+    expect(root.querySelector('solid-workspace main')?.getAttribute('data-mode')).toBe('model');
+    expect(root.querySelector<HTMLButtonElement>('.model-pane [data-command="extrude"]')?.disabled)
+      .toBe(true);
+    http.expectNone('/api/v1/solids/model');
+
+    openSketch();
+    await fixture.whenStable();
+    button(root.querySelector('.sketch-pane')!, 'Analyze Tolerances').click();
+    const extraction = await nextRequest('/api/v1/analysis/import-drawing');
+    expect(extraction.request.body).toEqual(documents.drawing()?.sketch);
+    button(ribbon, 'Cancel Sketch').click();
+    await fixture.whenStable();
+    expect(extraction.cancelled).toBe(true);
+  });
+
+  it('clears the CAD presentation and its editor when project or account scope changes', async () => {
+    useSketchWithoutCanvas();
+    const { fixture, router, verifiedNavigation } = setup();
+    const root: HTMLElement = fixture.nativeElement;
+    await verifiedNavigation(router.navigateByUrl('/cad'));
+    button(root.querySelector('workbench-header')!, 'Open Sketch').click();
+    await fixture.whenStable();
+    const scratch = root.querySelector('solid-workspace');
+    expect(scratch?.querySelector('dxf-editor')).not.toBeNull();
+
+    const editor: DxfEditor = fixture.debugElement.query(By.directive(DxfEditor)).componentInstance;
+    const storage = TestBed.inject(WorkspaceStorage);
+    const write = vi.spyOn(storage, 'write');
+    editor.setTool('line');
+    editor.addDrawingPoint([0, 0]);
+    editor.addDrawingPoint([6, 0]);
+    expect(editor.sketch.entities).toHaveLength(1);
+    expect(TestBed.inject(CadDocumentStore).drawing()).toBeNull();
+
+    storage.useProject('saved-project');
+    await fixture.whenStable();
+    const project = root.querySelector('solid-workspace');
+    expect(project).not.toBe(scratch);
+    expect(project?.querySelector('dxf-editor')).toBeNull();
+    expect(write).not.toHaveBeenCalled();
+
+    TestBed.inject(AccountSession).setAccount({ ...account, id: 'other-verified-account' });
+    await fixture.whenStable();
+    expect(root.querySelector('solid-workspace')).not.toBe(project);
+    expect(root.querySelector('solid-workspace main')?.getAttribute('data-mode')).toBe('model');
+    expect(router.url).toBe('/cad');
+  });
+
+  it('opens a saved project in Sketch or Model using the same CAD destination', async () => {
+    useSketchWithoutCanvas();
+    const { fixture, router, nextRequest, verifiedNavigation } = setup();
+    const root: HTMLElement = fixture.nativeElement;
+    const saved = {
+      id: 'saved-plate', name: 'Saved plate', description: '', revision: 3, updated_at: '',
+      project_data: { drawing_name: 'Plate sketch', sketch: emptySketch(), features: [] },
+    } satisfies Project;
+    const listUrl = projectsPath + '?limit=30&offset=0';
+    const studyUrl = projectsPath + '/saved-plate/studies?limit=30&offset=0';
+
+    await verifiedNavigation(router.navigateByUrl('/projects'));
+    (await nextRequest(listUrl)).flush([saved]);
+    const open = await vi.waitFor(() => {
+      fixture.detectChanges();
+      const page = root.querySelector('personal-projects')!;
+      expect(page.textContent).toContain(saved.name);
+      const control = button(page, 'Open');
+      expect(control.disabled).toBe(false);
+      return control;
+    });
+    open.click();
+    (await nextRequest(projectsPath + '/saved-plate')).flush(saved);
+    (await nextRequest(studyUrl)).flush([]);
+    await fixture.whenStable();
+    expect(router.url).toBe('/projects');
+
+    button(root.querySelector('personal-projects')!, 'Open sketch').click();
+    await verifiedNavigation();
+    expect(router.url).toBe('/cad');
+    expect(root.querySelector('solid-workspace main')?.getAttribute('data-mode')).toBe('sketch');
+    expect(root.querySelector<HTMLInputElement>('dxf-editor .drawing-name input')?.value)
+      .toBe('Plate sketch');
+
+    await verifiedNavigation(router.navigateByUrl('/projects'));
+    (await nextRequest(listUrl)).flush([saved]);
+    (await nextRequest(studyUrl)).flush([]);
+    await fixture.whenStable();
+    button(root.querySelector('personal-projects')!, 'Open CAD Workspace').click();
+    await verifiedNavigation();
+    expect(router.url).toBe('/cad');
+    expect(root.querySelector('solid-workspace main')?.getAttribute('data-mode')).toBe('model');
+    expect(TestBed.inject(CadDocumentStore).drawing()?.sketch.drawing_id)
+      .toBe(saved.project_data.sketch.drawing_id);
+  });
+
+  it('opens the annotated entity and the report measurement in Sketch on /cad', async () => {
+    useSketchWithoutCanvas();
+    const { fixture, router, verifiedNavigation } = setup();
+    const root: HTMLElement = fixture.nativeElement;
+    await verifiedNavigation(router.navigateByUrl('/dimensions'));
+    const sketch = emptySketch();
+    const circle = newEntity('circle', [[0, 0]], 10);
+    sketch.entities = [circle];
+    sketch.gdt = [{ id: 'test-datum', kind: 'datum', entity_id: circle.id, label: 'A' }];
+    TestBed.inject(CadDocumentStore).replaceSketch({ name: 'Datum plate', sketch });
+    await fixture.whenStable();
+    button(root.querySelector('annotation-workspace')!, 'Show source').click();
+    await verifiedNavigation();
+    expect(router.url).toBe('/cad');
+    const editor = (): DxfEditor => fixture.debugElement.query(By.directive(DxfEditor)).componentInstance;
+    expect(editor().selected).toBe(circle.id);
+
+    await verifiedNavigation(router.navigateByUrl('/reports'));
+    const current = TestBed.inject(CadDocumentStore).drawing()!.sketch;
+    const measurement: Measurement = {
+      id: 'test-measurement', recipe: { kind: 'diameter', entity_ids: [circle.id] },
+      drawing_id: current.drawing_id, drawing_revision: current.revision, entity_ids: [circle.id],
+      algorithm: 'circle_diameter', units: 'mm', value: 20, path: [[-10, 0], [10, 0]],
+      containment: null,
+    };
+    TestBed.inject(GeometryStudyArchive).record({
+      measurement, variations: [], correlation: null, lower_spec: null, upper_spec: null,
+      reject_interference: false, samples: 100, seed: 42, valid: 100, invalid: 0,
+      interfering: 0, out_of_spec: 0, accepted: 100, yield_percent: 100,
+      distribution: null, warnings: [],
+    });
+    await fixture.whenStable();
+    button(root.querySelector('engineering-reports')!, 'Show measurement in Sketch').click();
+    await verifiedNavigation();
+    expect(router.url).toBe('/cad');
+    expect(editor().selected).toBe(circle.id);
+    expect(editor().geometryMeasurement).toEqual(measurement);
   });
 
   it('keeps protected content on resource 403 and clears private drafts after a protected 401', async () => {

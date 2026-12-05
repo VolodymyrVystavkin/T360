@@ -3,6 +3,7 @@ import { HttpClient } from '@angular/common/http';
 import { Component, DestroyRef, Injectable, computed, inject, input, linkedSignal, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
+import { NEVER, takeUntil } from 'rxjs';
 import { csv, downloadText } from '../core/download';
 import { StudyDrafts, WorkspaceStorage } from '../core/workspace-storage';
 import { trackLoading } from '../loading/loading-operation';
@@ -10,6 +11,7 @@ import { LoadingOverlay } from '../loading/loading-overlay';
 import { LoadingService } from '../loading/loading.service';
 import { Measurement, cadError, measurementLabels } from './geometry-api';
 import { Sketch } from './model';
+import { SketchEditSession } from './sketch-edit-session';
 
 export type Distribution =
   | { kind: 'uniform'; minimum: number; maximum: number }
@@ -182,6 +184,7 @@ export class GeometryStudy {
   private readonly loading = inject(LoadingService);
   readonly visibleLoading = this.loading.visible('geometry-study');
   private archive = inject(GeometryStudyArchive);
+  private readonly editSession = inject(SketchEditSession, { optional: true });
   snapshot = input.required<() => Sketch>();
   measurement = input.required<Measurement>();
   sketch = input.required<Sketch>();
@@ -278,6 +281,7 @@ export class GeometryStudy {
         samples: this.samples,
         seed: this.seed,
     };
+    const committedSource = this.editSession?.matchesCommitted() !== false;
     this.http
       .post<GeometryStudyResult>('/api/v1/geometry/study', input)
       .pipe(
@@ -294,12 +298,17 @@ export class GeometryStudy {
             this.storageNotice.set('Stopped waiting for the geometry study.');
           },
         ),
+        takeUntil(this.editSession?.ended ?? NEVER),
         takeUntilDestroyed(this.destroy),
       )
       .subscribe({
         next: (result) => {
           if (this.scope !== this.storage.scope()) return;
           this.result.set(result);
+          if (!committedSource || this.editSession?.matchesCommitted() === false) {
+            this.storageNotice.set('Export the result to keep this draft study.');
+            return;
+          }
           this.studyDrafts.record({ kind: 'geometry', name: 'Geometry tolerance study', input });
           if (!this.archive.record(result))
             this.storageNotice.set('Report available until this browser session ends.');

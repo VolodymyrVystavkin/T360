@@ -2,6 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { DxfEditor } from './editor';
+import { seedSketch } from './editor-test-support';
 import { emptySketch, newEntity, normalizeSketch } from './model';
 import { finishIssues } from './sketch-workspace';
 
@@ -63,26 +64,28 @@ describe('XY sketch workspace lifecycle', () => {
     editor.finishSketch();
     expect(editor.finished).toBe(false);
     expect(editor.drawingPoints).toEqual([[10, 10]]);
-    expect(editor.history).toHaveLength(0);
+    expect(editor.canUndo).toBe(false);
     expect(editor.message).toContain('cancel');
   });
   it('rejects bad geometry without mutation while ignoring annotations scheduled for cleanup', () => {
     line();
     editor.autoDimensions();
-    editor.sketch.entities = [
-      newEntity('line', [
-        [2, 3],
-        [2, 3],
-      ]),
-    ];
+    seedSketch(editor, (draft) => {
+      draft.entities = [
+        newEntity('line', [
+          [2, 3],
+          [2, 3],
+        ]),
+      ];
+    });
     const before = JSON.stringify(editor.sketch);
-    const history = editor.history.length;
+    const undoAvailable = editor.canUndo;
     expect(finishIssues(editor.sketch)).toHaveLength(1);
     editor.finishSketch();
     expect(editor.finishErrors.some((e) => e.includes('Zero-length'))).toBe(true);
     expect(editor.finishErrors.some((e) => e.includes('orphan'))).toBe(false);
     expect(JSON.stringify(editor.sketch)).toBe(before);
-    expect(editor.history).toHaveLength(history);
+    expect(editor.canUndo).toBe(undoAvailable);
   });
   it('undoes lifecycle transitions and starts a new sketch without destroying the prior snapshot', () => {
     line();
@@ -107,7 +110,6 @@ describe('XY sketch workspace lifecycle', () => {
     editor.fresh();
     editor.restore();
     expect(editor.finished).toBe(true);
-    editor.persistWorkingDrawing();
     const another = TestBed.createComponent(DxfEditor).componentInstance;
     another.resumeDrawing();
     expect(another.finished).toBe(true);
@@ -129,7 +131,7 @@ describe('XY sketch workspace lifecycle', () => {
     );
     editor.restore();
     expect(editor.sketch.annotations.map((a) => a.id)).toEqual([valid.id]);
-    editor.sketch.annotations.push(orphan);
+    seedSketch(editor, (draft) => { draft.annotations.push(orphan); });
     editor.finishSketch();
     expect(editor.finished).toBe(true);
     expect(editor.sketch.annotations.map((a) => a.id)).toEqual([valid.id]);
@@ -140,7 +142,7 @@ describe('XY sketch workspace lifecycle', () => {
     line();
     editor.autoDimensions();
     // Rendering must not recompute even when a caller supplies an unsynchronized model.
-    editor.sketch.entities[0].points[1][0] = 120;
+    seedSketch(editor, (draft) => { draft.entities[0].points[1][0] = 120; });
     const before = JSON.stringify(editor.sketch);
     editor.render();
     editor.zoomBy(1.15);
@@ -160,17 +162,15 @@ describe('XY sketch workspace lifecycle', () => {
   it('exposes functional ribbon groups and disables creation until Edit Sketch is selected', async () => {
     const fixture = TestBed.createComponent(DxfEditor);
     const component = fixture.componentInstance;
-    component.sketch.entities = [newEntity('circle', [[0, 0]], 20)];
+    seedSketch(component, (draft) => { draft.entities = [newEntity('circle', [[0, 0]], 20)]; });
     await fixture.whenStable();
     const root: HTMLElement = fixture.nativeElement;
-    for (const label of [
-      'Create tools',
-      'Modify tools',
-      'Inspect tools',
-      'Format tools',
-      'Dimension tools',
-    ])
-      expect(root.querySelector(`[aria-label="${label}"]`)).not.toBeNull();
+    const ribbon = root.querySelector('t360-cad-ribbon')!;
+    expect(ribbon.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim())
+      .toBe('Sketch');
+    const groups = [...ribbon.querySelectorAll('[role="group"] > .group-name')]
+      .map((name) => name.textContent?.trim());
+    expect(groups).toEqual(['Sketch · XY', 'Create', 'Modify', 'Dimension', 'Inspect', 'Format']);
     const finish = Array.from(root.querySelectorAll('button')).find(
       (b) => b.textContent?.trim() === 'Finish Sketch',
     )!;
@@ -178,7 +178,7 @@ describe('XY sketch workspace lifecycle', () => {
     await fixture.whenStable();
     expect(component.finished).toBe(true);
     expect(
-      root.querySelector<HTMLButtonElement>('[aria-label="Create tools"] button')!.disabled,
+      ribbon.querySelector<HTMLButtonElement>('[data-command="line"]')!.disabled,
     ).toBe(true);
     const edit = Array.from(root.querySelectorAll('button')).find(
       (b) => b.textContent?.trim() === 'Edit Sketch',
@@ -186,7 +186,7 @@ describe('XY sketch workspace lifecycle', () => {
     edit.click();
     await fixture.whenStable();
     expect(
-      root.querySelector<HTMLButtonElement>('[aria-label="Create tools"] button')!.disabled,
+      ribbon.querySelector<HTMLButtonElement>('[data-command="line"]')!.disabled,
     ).toBe(false);
   });
 });

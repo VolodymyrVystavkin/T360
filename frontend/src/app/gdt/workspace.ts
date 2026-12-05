@@ -4,8 +4,8 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { finalize } from 'rxjs';
 import { CadDraftService } from '../cad-draft.service';
+import { CadDocumentStore } from '../cad-document/store';
 import { downloadText } from '../core/download';
-import { WorkspaceStorage } from '../core/workspace-storage';
 import { newId } from '../core/id';
 import { annotationText } from '../dxf/annotations';
 import { cadError } from '../dxf/geometry-api';
@@ -29,11 +29,10 @@ export class AnnotationWorkspace {
   cad = inject(CadDraftService);
   private http = inject(HttpClient);
   private destroy = inject(DestroyRef);
-  private storage = inject(WorkspaceStorage);
-  private scope = this.storage.scope();
+  private readonly documents = inject(CadDocumentStore);
   readonly annotationLoading = inject(LoadingService).visible('annotations');
   openSketch = output<void>();
-  sketch = computed(() => this.cad.drawing()?.sketch);
+  sketch = computed(() => this.documents.drawing()?.sketch);
   records = computed(() => this.sketch()?.gdt ?? []);
   entities = computed(
     () =>
@@ -42,7 +41,7 @@ export class AnnotationWorkspace {
   );
   datums = computed(() => this.records().filter((item) => item.kind === 'datum'));
   frames = computed(() => this.records().filter((item) => item.kind === 'datum_frame'));
-  canEdit = computed(() => !!this.sketch() && this.sketch()?.edit_state !== 'finished');
+  canEdit = computed(() => !!this.sketch() && !this.documents.sketchFinished());
   types = characteristics;
   kinds = Object.keys(characteristics) as Characteristic[];
   annotationText = annotationText;
@@ -176,24 +175,24 @@ export class AnnotationWorkspace {
     );
   }
   validate(records = this.records(), persist = false) {
-    const current = this.cad.drawing();
-    if (!current || this.busy() || (persist && !this.canEdit())) return;
+    const sketch = this.sketch();
+    if (!sketch || this.busy() || (persist && !this.canEdit())) return;
+    const version = this.documents.snapshot();
     this.busy.set(true);
     this.error.set('');
     this.http
       .post<AnnotationReport>('/api/v1/annotations/validate', {
-        sketch: current.sketch,
+        sketch,
         gdt: records,
       })
       .pipe(takeUntilDestroyed(this.destroy), finalize(() => this.busy.set(false)))
       .subscribe({
         next: (report) => {
-          if (this.scope !== this.storage.scope()) return;
+          if (this.documents.snapshot() !== version) return;
           if (persist) {
-            const sketch = { ...current.sketch, gdt: report.annotations };
-            this.cad.capture(sketch, current.name);
+            this.documents.editSketch((draft) => { draft.gdt = report.annotations; }, version);
             this.editing.set('');
-            this.report.set({ ...report, revision: sketch.revision });
+            this.report.set({ ...report, revision: this.sketch()!.revision });
           } else this.report.set(report);
         },
         error: (error) => {

@@ -1,6 +1,6 @@
 @if (verified()) {
   <div
-    [class.workspace-shell-3d]="workspace === '3d'"
+    [class.workspace-shell-cad]="workspace === 'cad'"
     [hidden]="session.checking()"
     [attr.inert]="session.checking() ? '' : null"
   >
@@ -14,9 +14,8 @@
   [account]="session.account()"
   [analysisTab]="activeAnalysisTab"
   [context]="
-    project.active()?.name || (accountPage ? 'Your account' : workspace === 'dxf'
-      ? '2D drawing editor'
-      : workspace === '3d' || workspace === 'dimensions' || workspace === 'reports'
+    project.active()?.name || (accountPage ? 'Your account'
+      : workspace === 'cad' || workspace === 'dimensions' || workspace === 'reports'
         ? cad.drawing()?.name || 'No sketch open'
         : workspace === 'dashboard'
           ? 'Your workspace'
@@ -27,6 +26,7 @@
               : 'Manual dimensional stack')
   "
   (workspaceChange)="switchWorkspace($event)"
+  (openSketch)="openCadSketch()"
   (analysisTabChange)="analysisTab = $event"
   (signOut)="signOut()"
 />
@@ -40,7 +40,9 @@
     @if (accountPage) {
       @for (account of [session.account()?.id]; track account) {
         @if (workspace === 'projects') {
-          @defer (on immediate) { <personal-projects (navigate)="switchWorkspace($event)" /> }
+          @defer (on immediate) {
+            <personal-projects (navigate)="switchWorkspace($event)" (openSketch)="openCadSketch()" />
+          }
           @placeholder { <t360-deferred-loader message="Opening projects…" variant="inline" /> }
           @error { <p role="alert">Could not open Projects. Refresh the page to try again.</p> }
         } @else if (workspace === 'profile') {
@@ -56,23 +58,27 @@
     } @else {
     @for (scope of [storage.scope()]; track scope) {
     @if (workspace === 'dashboard') {
-      <workspace-pages (navigate)="switchWorkspace($event)" (cadAnalysis)="openCadAnalysis()" />
+      <workspace-pages
+        (navigate)="switchWorkspace($event)"
+        (openSketch)="openCadSketch()"
+        (cadAnalysis)="openCadAnalysis()"
+      />
     } @else if (workspace === 'settings') {
       <workspace-settings />
-    } @else if (workspace === '3d') {
+    } @else if (workspace === 'cad') {
       @defer (on immediate) {
-        <solid-workspace (openSketch)="openSketchFromSolid($event)" />
+        <solid-workspace [entry]="cadEntry()" (analyze)="openCadAnalysis()" />
       } @placeholder {
-        <t360-deferred-loader message="Opening the 3D model workspace…" variant="wireframe" />
+        <t360-deferred-loader message="Opening the CAD workspace…" variant="wireframe" />
       } @error {
-        <ui-state kind="error" title="Could not open the 3D model workspace" text="Reload this page to try again.">
+        <ui-state kind="error" title="Could not open the CAD workspace" text="Reload this page to try again.">
           <button mat-stroked-button type="button" (click)="retryWorkspace()">Try again</button>
         </ui-state>
       }
     } @else if (workspace === 'reports') {
       @defer (on immediate) {
         <engineering-reports
-          (openSketch)="switchWorkspace('dxf')"
+          (openSketch)="openCadSketch()"
           (openAnalysis)="openCadAnalysis()"
         />
       } @placeholder {
@@ -82,24 +88,13 @@
       }
     } @else if (workspace === 'dimensions') {
       @defer (on immediate) {
-        <annotation-workspace (openSketch)="switchWorkspace('dxf')" />
+        <annotation-workspace (openSketch)="openCadSketch()" />
       } @placeholder {
         <t360-deferred-loader message="Opening dimensions and GD&amp;T…" variant="sketch" />
       } @error {
         <p role="alert">Could not open dimensions and GD&amp;T. Refresh the page to try again.</p>
       }
     } @else {
-      @if (workspace === 'dxf') {
-        @defer (on immediate) {
-          <dxf-editor #sketchEditor (analyze)="openCadAnalysis()" />
-        } @placeholder {
-          <t360-deferred-loader message="Opening the sketch workspace…" variant="sketch" />
-        } @error {
-          <ui-state kind="error" title="Could not open the sketch workspace" text="Reload this page to try again.">
-            <button mat-stroked-button type="button" (click)="retryWorkspace()">Try again</button>
-          </ui-state>
-        }
-      } @else {
         <main>
           <div class="intro">
             <div>
@@ -114,13 +109,13 @@
           @if (activeAnalysisTab === 'cad') {
             <div id="cad-analysis-panel" role="tabpanel" aria-labelledby="cad-tab">
               @if (cad.draft()) {
-                <cad-features (openEditor)="switchWorkspace('dxf')" />
+                <cad-features (openEditor)="openCadSketch()" />
               } @else {
                 <ui-state
                   title="Bring your drawing into analysis"
-                  text="Open a drawing in the DXF Editor and click Analyze Tolerances. Select features, set parameters and compare results here."
-                  ><button mat-flat-button (click)="switchWorkspace('dxf')">
-                    Open DXF Editor
+                  text="Open a drawing in Sketch and click Analyze Tolerances. Select features, set parameters and compare results here."
+                  ><button mat-flat-button (click)="openCadSketch()">
+                    Open Sketch
                   </button></ui-state
                 >
               }
@@ -484,7 +479,6 @@
             T360 <span>Independent components. Explicit assumptions. Reproducible results.</span>
           </footer>
         </main>
-      }
     }
     }
     }

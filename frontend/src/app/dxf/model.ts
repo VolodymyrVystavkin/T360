@@ -2,6 +2,13 @@ import { newId } from '../core/id';
 import type { SketchConstraint } from './constraint-types';
 import type { EngineeringAnnotation } from '../gdt/model';
 export type Point = [number, number];
+export const millimetersPerUnit: Readonly<Record<string, number>> = {
+  mm: 1,
+  cm: 10,
+  m: 1000,
+  in: 25.4,
+  ft: 304.8,
+};
 export type FeatureRole = 'hole' | 'reference' | 'boundary';
 export interface PolylineSegment {
   type: 'line';
@@ -114,6 +121,8 @@ export function normalizeSketch(input: Partial<Sketch> & Pick<Sketch, 'entities'
     units: input.units || null,
     warnings: input.warnings || [],
     annotations: input.annotations || [],
+    constraints: input.constraints ?? [],
+    gdt: input.gdt ?? [],
     hidden_layers: input.hidden_layers || [],
     layers: [
       ...new Set([

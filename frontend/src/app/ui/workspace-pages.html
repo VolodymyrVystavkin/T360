@@ -5,16 +5,16 @@
       <h1>From drawing to confident decisions.</h1>
       <p class="muted">Precise geometry. Explicit tolerances. Traceable results.</p>
     </div>
-    <button class="ui-button primary" (click)="navigate.emit('dxf')">
-      <ui-icon name="plus" />Open CAD editor
+    <button class="ui-button primary" (click)="navigate.emit('cad')">
+      <ui-icon name="cad" />Open CAD Workspace
     </button>
   </div>
   <div class="launch-grid">
-    <button class="launch-card" (click)="navigate.emit('dxf')">
+    <button class="launch-card" (click)="openSketch.emit()">
       <span class="card-icon"><ui-icon name="cad" /></span>
       <h2>Create and inspect geometry</h2>
       <p>Import a DXF, edit exact coordinates, and add linked dimensions.</p>
-      <span class="launch-link">2D CAD Editor <ui-icon name="right" /></span>
+      <span class="launch-link">Sketch <ui-icon name="right" /></span>
     </button>
     <button class="launch-card" (click)="cadAnalysis.emit()">
       <span class="card-icon teal"><ui-icon name="analysis" /></span>
@@ -39,13 +39,13 @@
         </p>
         <code>{{ drawing.sketch.drawing_id }}</code>
       </div>
-      <button class="ui-button" (click)="navigate.emit('dxf')">Open drawing</button>
+      <button class="ui-button" (click)="openSketch.emit()">Open drawing</button>
     </section>
   } @else {
     <ui-state
       title="Start with a drawing"
-      text="Your current drawing and CAD draft will appear here after you work in the editor."
-      ><button class="ui-button" (click)="navigate.emit('dxf')">Open the editor</button></ui-state
+      text="Your current drawing and CAD draft will appear here after you work in Sketch."
+      ><button class="ui-button" (click)="openSketch.emit()">Open Sketch</button></ui-state
     >
   }
   @if (cad.draft(); as draft) {

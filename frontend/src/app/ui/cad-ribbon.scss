@@ -107,6 +107,24 @@
   background: var(--brand-subtle);
 }
 
+.command button.primary,
+.command button.secondary {
+  min-inline-size: 5rem;
+}
+
+.command button.primary:enabled {
+  color: var(--on-brand);
+  background: var(--brand);
+}
+
+.command button.primary:hover:enabled {
+  background: var(--brand-hover);
+}
+
+.command button.secondary {
+  border-color: var(--border);
+}
+
 .command button:disabled {
   color: var(--text-secondary);
   cursor: default;

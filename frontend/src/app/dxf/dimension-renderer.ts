@@ -11,7 +11,6 @@ export function dimensionGroup(
   zoom: number,
   selected: boolean,
   move: (delta: Point) => void,
-  begin: () => void,
   theme = cadTheme(),
   designation?: Designation,
 ): Konva.Group {
@@ -128,7 +127,6 @@ export function dimensionGroup(
   group.add(text);
   group.on('dragstart', (ev) => {
     ev.cancelBubble = true;
-    begin();
   });
   group.on('dragend', (ev) => {
     ev.cancelBubble = true;
