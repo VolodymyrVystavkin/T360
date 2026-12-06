@@ -280,6 +280,35 @@ def test_session_timeout_password_reset_and_revocation(accounts):
         assert primary.get(f'{AUTH}/me').status_code == 401
 
 
+def test_email_configuration_blocks_new_mail_but_preserves_issued_links(accounts, monkeypatch):
+    _, mailbox = accounts
+    with browser() as client:
+        assert client.get(f'{AUTH}/config').json()['email_enabled'] is True
+        assert sign_up(client).status_code == 202
+        verification_token = mailbox[-1][2]
+        recovery = change(client, 'POST', f'{AUTH}/forgot-password', {'email': MAILBOX})
+        assert recovery.status_code == 202 and mailbox[-1][1] == 'reset'
+        reset_token = mailbox[-1][2]
+
+        monkeypatch.delenv('T360_SMTP_HOST')
+        get_settings.cache_clear()
+        config = client.get(f'{AUTH}/config').json()
+        assert config['enabled'] is True and config['email_enabled'] is False
+        assert config['development_mail_inbox'] is None
+        requests = [sign_up(client, 'new@example.com')]
+        for action in ('forgot-password', 'resend-verification'):
+            requests.append(change(client, 'POST', f'{AUTH}/{action}', {'email': MAILBOX}))
+        assert all(response.status_code == 503 and response.json()['detail']['code'] == 'email_unavailable'
+                   for response in requests)
+        assert len(mailbox) == 2
+        assert sign_in(client).json()['detail']['code'] == 'verification_required'
+        assert client.get(PROJECTS).status_code == 401
+        assert change(client, 'POST', f'{AUTH}/verify-email', {'token': verification_token}).status_code == 204
+        reset = {'token': reset_token, 'password': NEW_PASSWORD, 'confirm_password': NEW_PASSWORD}
+        assert change(client, 'POST', f'{AUTH}/reset-password', reset).status_code == 204
+        assert sign_in(client, password=NEW_PASSWORD).status_code == 200
+
+
 def test_projects_and_studies_are_private_and_revision_checked(accounts):
     db_session, mailbox = accounts
     with browser() as owner, browser() as other:
@@ -335,6 +364,42 @@ def test_projects_and_studies_are_private_and_revision_checked(accounts):
         assert owner.get(path).status_code == 401
         with db_session() as db:
             assert db.scalar(select(Project)) is None
+
+
+def test_creating_a_project_can_atomically_save_a_draft(accounts):
+    _, mailbox = accounts
+    with browser() as owner, browser() as other:
+        verified_user(owner, mailbox)
+        verified_user(other, mailbox, 'other@example.com')
+        sketch = {'drawing_id': 'scratch-drawing', 'revision': 4, 'units': 'mm', 'edit_state': 'finished',
+                  'entities': [{'id': 'ring', 'type': 'circle', 'layer': 'Geometry', 'points': [[0, 0]], 'radius': 5}]}
+        extrusion = {'id': 'boss', 'kind': 'extrude', 'boundary_id': 'ring', 'depth': 10, 'hole_ids': []}
+        finish = {'id': 'finish-edge', 'kind': 'fillet', 'base_id': 'boss', 'edge_id': 'edge-1', 'size': .5}
+        data = {'drawing_name': 'Scratch ring', 'sketch': sketch, 'features': [extrusion, finish]}
+        payload = {'name': 'Saved scratch ring', 'project_data': data}
+
+        invalid = {'name': payload['name'], 'project_data': {**data, 'features': [finish, extrusion]}}
+        assert change(owner, 'POST', PROJECTS, invalid).status_code == 422
+        assert owner.get(PROJECTS).json() == []
+
+        response = change(owner, 'POST', PROJECTS, payload)
+        assert response.status_code == 201, response.text
+        saved = response.json()
+        assert saved['revision'] == 1
+        assert saved['project_data']['drawing_name'] == data['drawing_name']
+        assert saved['project_data']['features'] == data['features']
+        assert saved['project_data']['sketch']['drawing_id'] == sketch['drawing_id']
+        assert saved['project_data']['sketch']['revision'] == sketch['revision']
+        assert [entity['id'] for entity in saved['project_data']['sketch']['entities']] == ['ring']
+        path = f'{PROJECTS}/{saved["id"]}'
+        assert owner.get(path).json() == saved
+        assert other.get(PROJECTS).json() == []
+        assert other.get(path).status_code == 404
+
+        empty = change(owner, 'POST', PROJECTS, {'name': 'Empty project'}).json()
+        assert empty['revision'] == 1
+        assert empty['project_data'] == {'drawing_name': 'Untitled drawing', 'sketch': None, 'features': []}
+        assert owner.get(path).json() == saved
 
 
 def test_rate_limit_is_shared_and_generic(accounts):

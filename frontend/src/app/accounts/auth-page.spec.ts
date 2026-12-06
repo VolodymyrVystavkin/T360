@@ -24,7 +24,8 @@ describe('Email verification', () => {
 
   afterEach(() => TestBed.inject(HttpTestingController).verify());
 
-  it('asks for the original registration password only when verification requires it', async () => {
+  it('verifies an existing link during an email outage and still requires the registration password when challenged', async () => {
+    TestBed.inject(AccountSession).config.update((config) => ({ ...config!, email_enabled: false }));
     const fixture = TestBed.createComponent(AuthPage);
     const http = TestBed.inject(HttpTestingController);
     const token = 'test-verification-token';
@@ -80,6 +81,57 @@ describe('Email verification', () => {
 
     expect(completedToken).toBe(token);
     expect(fixture.nativeElement.textContent).toContain('Email verified.');
+  });
+
+  it.each([
+    ['register', 'Registration requires a verification email.'],
+    ['forgot-password', 'Password recovery email is currently unavailable.'],
+    ['verify-email', 'Verification email is currently unavailable.'],
+  ] as const)('shows the configured email restriction on the %s page', async (mode, message) => {
+    const session = TestBed.inject(AccountSession);
+    session.config.update((config) => ({ ...config!, email_enabled: false, development_mail_inbox: null }));
+    const fixture = TestBed.createComponent(AuthPage);
+    fixture.componentRef.setInput('mode', mode);
+    await fixture.whenStable();
+
+    const element: HTMLElement = fixture.nativeElement;
+    expect(element.textContent).toContain(message);
+    expect(element.querySelector('form')).toBeNull();
+    expect(element.querySelector('a[href="/login"]')).not.toBeNull();
+    expect(element.querySelector('a[href="http://localhost:8025"]')).toBeNull();
+  });
+
+  it('enables recovery once configuration is available and reports the generic email acknowledgment', async () => {
+    const session = TestBed.inject(AccountSession);
+    const configuration = session.config()!;
+    session.config.set({ ...configuration, email_enabled: false, development_mail_inbox: null });
+    const fixture = TestBed.createComponent(AuthPage);
+    const http = TestBed.inject(HttpTestingController);
+    fixture.componentRef.setInput('mode', 'forgot-password');
+    await fixture.whenStable();
+
+    const element: HTMLElement = fixture.nativeElement;
+    element.querySelector<HTMLButtonElement>('button')!.click();
+    http.expectOne('/api/auth/config').flush(configuration);
+    const account = await vi.waitFor(() => http.expectOne('/api/auth/me'));
+    account.flush(null, { status: 401, statusText: 'Unauthorized' });
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(element.querySelector('#auth-email')).not.toBeNull();
+    });
+    await fixture.whenStable();
+
+    const email = 'engineer@example.com';
+    const field = element.querySelector<HTMLInputElement>('#auth-email')!;
+    field.value = email;
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    element.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    const request = http.expectOne({ method: 'POST', url: '/api/auth/forgot-password' });
+    expect(request.request.body).toEqual({ email });
+    const message = 'If the request is eligible, T360 will send an email with next steps.';
+    request.flush({ message });
+    await fixture.whenStable();
+    expect(element.querySelector('.account-status')?.textContent).toContain(message);
   });
 
   it('tracks the chosen sign-in provider and releases the form after a provider failure', async () => {

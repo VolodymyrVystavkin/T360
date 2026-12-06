@@ -5,11 +5,7 @@
     [attr.inert]="session.checking() ? '' : null"
   >
 <workbench-header
-  [saveStatus]="
-    cad.storageError()
-      ? 'Storage unavailable'
-      : project.active() ? 'Project revision ' + project.active()?.revision : 'Private workspace'
-  "
+  [saveStatus]="project.statusLabel()"
   [workspace]="workspace"
   [account]="session.account()"
   [analysisTab]="activeAnalysisTab"
@@ -33,6 +29,12 @@
 @if (signOutError()) { <p class="global-account-error" role="alert">{{ signOutError() }}</p> }
 @if (session.accessDenied()) {
   <p class="global-account-error" role="alert">{{ session.accessDenied() }}</p>
+}
+@if (project.saveIssue(); as issue) {
+  <p class="global-account-error" role="alert">{{ issue.message }}</p>
+}
+@if (cad.storageError() && workspace === 'dashboard') {
+  <p class="global-account-error" role="alert">{{ cad.storageError() }}</p>
 }
 <div class="app-layout">
   <workspace-nav [workspace]="workspace" (navigate)="switchWorkspace($event)" />

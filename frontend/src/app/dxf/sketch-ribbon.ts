@@ -95,7 +95,7 @@ export class SketchRibbon {
       label: 'Sketch',
       commands: [
         {
-          ...action(manage, 'finish', 'Finish Sketch', 'check', idle, 'Commit the sketch and return to Model.'),
+          ...action(manage, 'finish', 'Finish Sketch', 'check', idle, 'Apply the sketch edits in this tab and return to Model.'),
           emphasis: 'primary',
         },
         {
@@ -103,7 +103,7 @@ export class SketchRibbon {
           emphasis: 'secondary',
         },
         action(manage, 'save', 'Save Sketch', 'save', idle && !state.saving,
-          'Save the sketch and return to Model.'),
+          'Apply the sketch edits and save the open project when one is active.'),
         {
           ...action(manage, 'edit', 'Edit Sketch', 'cad', idle, 'Unlock the geometry for editing.'),
           visible: state.finished,

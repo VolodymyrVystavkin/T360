@@ -50,7 +50,7 @@ function freeze<T>(value: T): T {
 }
 
 /** The native API may reorder object properties and fill optional fields with null. */
-function sameJsonValue(left: unknown, right: unknown): boolean {
+export function sameJsonValue(left: unknown, right: unknown): boolean {
   if (left === right || (left == null && right == null)) return true;
   if (Array.isArray(left) || Array.isArray(right)) {
     return Array.isArray(left) && Array.isArray(right) && left.length === right.length &&

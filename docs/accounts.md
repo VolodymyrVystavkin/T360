@@ -2,9 +2,11 @@
 
 T360 requires a verified account for the workbench. Create an account from the sign-in page. Open the link in your verification email, then select **Verify email** on the T360 page. If you registered with a password and open the link in a different browser, enter the password you chose at signup. If you registered with Google or Microsoft, use the browser where you registered or recover the account by email through **Forgot password**. You can open **Your profile** and **Account settings** from the account menu.
 
-From **Projects**, create or open a project, then open **Sketch**. Use **Save** in Sketch, **Save project** in 3D Model, or **Save current work** in Projects. Reopen a saved project from the Projects list after a page reload. Drafts stay in the current tab until you save them to a project. Signing out clears the private tab workspace.
+In **Projects**, choose **New empty project** to start with an empty CAD workspace or **Create project from current draft** to save a copy of the working drawing and feature history. **Open scratch workspace** returns to your scratch draft. Switching projects keeps their working drafts in the current tab. Signing out or reloading the page clears tab drafts. Reopen a saved project from the Projects list after a page reload.
 
-After running a manual stack, CAD stack, or geometry study, open **Projects** and choose the completed study under **Tolerance studies**. Save the source drawing first for drawing-based studies. T360 recalculates the result from the saved inputs and records the project revision along with the results. Open a saved study to review or export it. **Reload saved version** loads the latest project revision if someone saves the same project from another tab or device.
+**Finish Sketch** applies edits to the working drawing and returns to Model. Choose **Save Project** in the Model **Tools** ribbon or in **Projects** to store the drawing and feature history in your account. **Save Sketch** applies your edits and saves the project when one is open. The workbench shows the current save status. When a newer revision causes a conflict, create a project from your draft to keep a copy or use **Reload saved version** in Projects to replace the working drawing with the latest saved one.
+
+After running a manual stack, CAD stack, or geometry study, open **Projects** and choose the completed study under **Tolerance studies**. Save the source drawing first for drawing-based studies. T360 recalculates the result from the saved inputs and records the project revision along with the results. Open a saved study to review or export it.
 
 ## Start with Compose and a local inbox
 

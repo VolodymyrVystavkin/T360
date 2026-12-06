@@ -38,13 +38,14 @@ export class AuthPage {
   readonly reset = computed(() => this.mode() === 'reset-password');
   readonly verify = computed(() => this.mode() === 'verify-email');
   readonly emailEnabled = computed(() => this.session.config()?.email_enabled === true);
-  readonly emailActionUnavailable = computed(
-    () =>
-      !this.emailEnabled() &&
-      (this.signup() ||
-        this.mode() === 'forgot-password' ||
-        (!this.token() && (this.verify() || this.reset()))),
-  );
+  readonly emailUnavailableMessage = computed(() => {
+    if (this.emailEnabled()) return '';
+    if (this.signup()) return 'Registration requires a verification email. T360 email is currently unavailable.';
+    if (this.mode() === 'forgot-password' || (this.reset() && !this.token())) {
+      return 'Password recovery email is currently unavailable.';
+    }
+    return this.verify() && !this.token() ? 'Verification email is currently unavailable.' : '';
+  });
   readonly showProviders = computed(
     () => (this.login() || this.signup()) && !!this.session.config()?.providers.length,
   );
@@ -100,7 +101,7 @@ export class AuthPage {
   }
 
   async submit(form: NgForm) {
-    if (this.busy() || form.invalid) return;
+    if (this.busy() || form.invalid || this.emailUnavailableMessage()) return;
     this.error.set('');
     this.notice.set('');
     this.resend.set(false);
@@ -174,7 +175,7 @@ export class AuthPage {
   }
 
   async resendEmail() {
-    if (this.busy()) return;
+    if (this.busy() || !this.emailEnabled()) return;
     try {
       this.error.set('');
       await this.loading.run(this.options('resend', 'Sending a verification email…'), () =>

@@ -55,7 +55,7 @@ docker compose build
 python3 tests/smoke.py http://localhost:8080
 ```
 
-Run the driven-sketch browser regression with Node 22 and Chrome or Chromium against a disposable development stack with Mailpit. Set `CHROME_BIN` if your browser executable is named differently from `google-chrome`.
+Run the browser regression for driven sketches, project creation and saving, revision conflicts, and account email with Node 22 and Chrome or Chromium against a disposable development stack with Mailpit. Set `CHROME_BIN` if your browser executable is named differently from `google-chrome`.
 
 ```bash
 node tests/browser/sketch-regeneration.mjs http://localhost:8080 http://localhost:8025

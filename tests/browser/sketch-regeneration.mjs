@@ -88,6 +88,8 @@ async function run() {
     const go = (path) => cdp('Page.navigate', { url: origin + path });
     const mode = (name) => check(name + ' mode', (name) =>
       document.querySelector('solid-workspace main')?.dataset.mode === name, name);
+    const projectStatus = (status) => check(status + ' project status', (status) =>
+      document.querySelector('[aria-label="Project save status"]')?.textContent.trim() === status, status);
 
     const click = (scope, label) => check(label, (scope, label) => {
       const button = Array.from(document.querySelectorAll(scope + ' button')).find((item) =>
@@ -104,6 +106,18 @@ async function run() {
       return document.activeElement === field;
     }, selector);
     const text = (value) => cdp('Input.insertText', { text: value });
+
+    async function createProject(name, action) {
+      await click('workspace-nav', 'Projects');
+      await focus('#project-name');
+      await text(name);
+      await click('personal-projects', action);
+      await check(name + ' is open', (name) =>
+        document.querySelector('#active-project-heading')?.textContent.trim() === name, name);
+      await projectStatus('Saved');
+      await click('personal-projects', 'Open CAD Workspace');
+      await mode('model');
+    }
 
     async function press(key, code, virtualKey, modifiers = 0) {
       const params = { key, code, windowsVirtualKeyCode: virtualKey, modifiers };
@@ -123,30 +137,45 @@ async function run() {
       return response.status;
     }, route, payload);
 
-    await go('/login');
-    await check('sign-in page', () => !!document.querySelector('input[type="email"]'));
     const email = 'sketch-test-' + randomBytes(6).toString('hex') + '@example.com';
     const password = randomBytes(24).toString('base64url') + 'Aa9!';
-    assert.equal(await auth('register', {
-      email, password, confirm_password: password, first_name: 'Sketch', last_name: 'Regression',
-    }), 202);
-    const mailId = await waitFor('development verification email', async () => {
-      const list = await (await fetch(inbox + '/api/v1/messages', { signal: AbortSignal.timeout(4000) })).json();
-      return list.messages.find((message) => message.To?.some((to) => to.Address === email))?.ID;
-    });
-    const mail = await (await fetch(inbox + '/api/v1/message/' + mailId, { signal: AbortSignal.timeout(4000) })).json();
-    const token = mail.Text.match(/[?&]token=([A-Za-z0-9_-]+)/)?.[1];
-    assert.ok(token, 'The verification email contains a token');
-    assert.equal(await auth('verify-email', { token }), 204);
+    const emailAcknowledgment = () => check('generic email acknowledgment', () =>
+      document.querySelector('account-auth .account-status')?.textContent.includes('If the request is eligible'));
+    async function emailToken(subject) {
+      const id = await waitFor('development email ' + subject, async () => {
+        const list = await (await fetch(inbox + '/api/v1/messages', { signal: AbortSignal.timeout(4000) })).json();
+        return list.messages.find((message) => message.Subject === subject &&
+          message.To?.some((to) => to.Address === email))?.ID;
+      });
+      const mail = await (await fetch(inbox + '/api/v1/message/' + id, { signal: AbortSignal.timeout(4000) })).json();
+      const token = mail.Text.match(/[?&]token=([A-Za-z0-9_-]+)/)?.[1];
+      assert.ok(token, 'The email contains a token');
+      return token;
+    }
+
+    await go('/register');
+    for (const [selector, value] of [
+      ['#first-name', 'Sketch'], ['#last-name', 'Regression'], ['#auth-email', email],
+      ['#auth-password', password], ['#auth-confirmation', password],
+    ]) {
+      await focus(selector);
+      await text(value);
+    }
+    await click('account-auth', 'Create account');
+    await emailAcknowledgment();
+    assert.equal(await auth('verify-email', { token: await emailToken('Verify your email for T360') }), 204);
+
+    await go('/forgot-password');
+    await focus('#auth-email');
+    await text(email);
+    await click('account-auth', 'Send reset email');
+    await emailAcknowledgment();
+    await emailToken('Reset your password for T360');
     assert.equal(await auth('login', { email, password }), 200);
 
-    await go('/projects');
-    const projectName = 'Driven rectangle ' + randomBytes(4).toString('hex');
-    await focus('#project-name');
-    await text(projectName);
-    await click('personal-projects', 'Create project');
-    await click('personal-projects', 'Open CAD Workspace');
+    await go('/cad');
     await mode('model');
+    await projectStatus('No project open');
     await click(modelPane, 'Start 2D Sketch');
     await click('.sketch-plane-picker', 'XY Plane');
     await click(sketchPane, 'Rectangle');
@@ -188,6 +217,25 @@ async function run() {
     }, expected);
     await volume(12_000);
     await click('.feature-editor', 'Close');
+    await click('workspace-nav', 'Dashboard');
+    await check('dashboard describes project storage', () =>
+      document.querySelector('.dashboard')?.textContent.includes('Open and save private CAD projects in Projects.'));
+
+    await createProject('Empty project', 'New empty project');
+    await check('new project has no sketch or extrusion', () => {
+      const tree = document.querySelector('t360-model-browser')?.textContent;
+      return tree?.includes('No active sketch.') && tree.includes('No features yet.') &&
+        !document.querySelector('[aria-label="Solid measurements"]');
+    });
+    await click('workspace-nav', 'Projects');
+    await click('personal-projects', 'Open scratch workspace');
+    await mode('model');
+    await projectStatus('No project open');
+    await volume(12_000);
+
+    const projectName = 'Driven rectangle';
+    await createProject(projectName, 'Create project from current draft');
+    await volume(12_000);
     await click(modelPane, 'Edit Sketch');
     await mode('sketch');
     await openConstraints();
@@ -215,6 +263,7 @@ async function run() {
     await driveWidth(50);
     await click(sketchPane, 'Finish Sketch');
     await mode('model');
+    await projectStatus('Unsaved changes');
     await volume(15_000);
     await check('50 × 30 × 10 mm solid geometry', () => {
       const label = [...document.querySelectorAll('[aria-label="Solid measurements"] dt')]
@@ -224,11 +273,20 @@ async function run() {
 
     await click(modelPane, 'Tools');
     await click(modelPane, 'Save Project');
-    await check('project save', () => document.querySelector('.workspace-notices')?.textContent.includes('Project saved.'));
+    await projectStatus('Saved');
     await go('/projects');
-    await click('[aria-labelledby="project-list-heading"]', 'Open');
+    await projectStatus('No project open');
+    await check('open the saved driven rectangle', (name) => {
+      const entry = [...document.querySelectorAll('[aria-labelledby="project-list-heading"] li')]
+        .find((row) => row.querySelector('strong')?.textContent.trim() === name);
+      const button = entry?.querySelector('button');
+      if (!button || button.disabled) return false;
+      button.click();
+      return true;
+    }, projectName);
     await click('personal-projects', 'Open CAD Workspace');
     await mode('model');
+    await projectStatus('Saved');
     await volume(15_000);
     await click(modelPane, 'Edit Sketch');
     await mode('sketch');
@@ -245,8 +303,45 @@ async function run() {
     await dimension('Width', 50);
     await click(sketchPane, 'Cancel Sketch');
     await mode('model');
-    assert.deepEqual([...errors], [], 'The sketch workflow must be free of browser errors');
-    console.log('Driven sketch browser regression passed: 40 × 30 → 50 × 30 mm, 12,000 → 15,000 mm³, save/reopen, and Cancel.');
+    await projectStatus('Saved');
+
+    await click(modelPane, 'Edit Sketch');
+    await mode('sketch');
+    await openConstraints();
+    await driveWidth(55);
+    await click(sketchPane, 'Finish Sketch');
+    await mode('model');
+    await volume(16_500);
+    const newerRevision = await page(async (name) => {
+      const url = '/api/v1/projects';
+      const projects = await (await fetch(url)).json();
+      const id = projects.find((project) => project.name === name)?.id;
+      const current = await (await fetch(url + '/' + id)).json();
+      const csrf = document.cookie.split('; ').find((cookie) => cookie.startsWith('XSRF-TOKEN='));
+      const response = await fetch(url + '/' + id, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': csrf.slice('XSRF-TOKEN='.length) },
+        body: JSON.stringify({
+          revision: current.revision,
+          name: current.name,
+          description: 'Saved by another editor',
+          project_data: current.project_data,
+        }),
+      });
+      return response.status;
+    }, projectName);
+    assert.equal(newerRevision, 200);
+    await click(modelPane, 'Tools');
+    await click(modelPane, 'Save Project');
+    await projectStatus('Revision conflict');
+    await check('conflict explains how to keep the draft', () =>
+      document.querySelector('.global-account-error')?.textContent.includes('Create a project from your draft'));
+    await volume(16_500);
+    await createProject('Conflict copy', 'Create project from current draft');
+    await volume(16_500);
+
+    assert.deepEqual([...errors], [], 'The CAD and project workflow must be free of browser errors');
+    console.log('Browser regression passed for email, scratch project creation, driven geometry, save/reopen, Cancel and revision conflicts.');
   } finally {
     socket?.close();
     chrome.kill();

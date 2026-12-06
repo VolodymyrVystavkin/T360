@@ -59,7 +59,7 @@
     </section>
     <section class="account-card" aria-labelledby="new-project-heading">
       <h2 id="new-project-heading">Create a project</h2>
-      <form #createForm="ngForm" class="account-form" (ngSubmit)="create(createForm)">
+      <form #createForm="ngForm" class="account-form" (ngSubmit)="create(createForm, 'empty')">
         <label for="project-name"
           >Project name
           <input id="project-name" name="name" [(ngModel)]="name" required maxlength="120" />
@@ -74,13 +74,23 @@
             maxlength="2000"
           ></textarea>
         </label>
-        <button
-          class="ui-button primary"
-          type="submit"
-          [disabled]="createForm.invalid || !!loading()"
-        >
-          Create project
-        </button>
+        <div class="account-actions">
+          <button
+            class="ui-button primary"
+            type="submit"
+            [disabled]="createForm.invalid || !name.trim() || !!loading()"
+          >
+            New empty project
+          </button>
+          <button
+            class="ui-button"
+            type="button"
+            [disabled]="createForm.invalid || !name.trim() || !!loading() || !workspace.canCreateFromDraft()"
+            (click)="create(createForm, 'draft')"
+          >
+            Create project from current draft
+          </button>
+        </div>
       </form>
     </section>
     @if (workspace.active(); as project) {
@@ -97,14 +107,20 @@
           <button class="ui-button" type="button" (click)="navigate.emit('cad')">
             Open CAD Workspace
           </button>
+          <button class="ui-button" type="button" [disabled]="!!loading()" (click)="openScratch()">
+            Open scratch workspace
+          </button>
         </div>
+        <p>Finish Sketch applies sketch edits in this tab. Save Project stores the working drawing and feature history in your account.</p>
         <form #saveForm="ngForm" class="account-form project-save" (ngSubmit)="save(saveForm)">
+          @let details = workspace.details()!;
           <label for="active-project-name"
             >Project name
             <input
               id="active-project-name"
               name="name"
-              [(ngModel)]="activeName"
+              [ngModel]="details.name"
+              (ngModelChange)="workspace.editDetails({ name: $event })"
               required
               maxlength="120"
             />
@@ -115,7 +131,8 @@
               id="active-project-description"
               name="description"
               rows="2"
-              [(ngModel)]="activeDescription"
+              [ngModel]="details.description"
+              (ngModelChange)="workspace.editDetails({ description: $event })"
               maxlength="2000"
             ></textarea>
           </label>
@@ -125,13 +142,13 @@
               type="submit"
               [disabled]="saveForm.invalid || !!loading() || workspace.saving()"
             >
-              Save current work
+              Save Project
             </button>
             <button
               class="ui-button"
               type="button"
-              [disabled]="!!loading()"
-              (click)="open(project)"
+              [disabled]="!!loading() || workspace.saving()"
+              (click)="open(project, true)"
             >
               Reload saved version
             </button>

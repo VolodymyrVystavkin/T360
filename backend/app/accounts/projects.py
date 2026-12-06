@@ -41,6 +41,7 @@ class ProjectData(StrictModel):
 class CreateProject(StrictModel):
     name: Title
     description: str = Field(default='', max_length=2000)
+    project_data: ProjectData = Field(default_factory=ProjectData)
 
 
 class SaveProject(CreateProject):
@@ -133,8 +134,9 @@ def list_projects(db: Database, current: CurrentUser, limit: PageSize = 50, offs
 @router.post('', response_model=SavedProject, status_code=201, dependencies=CSRF)
 def create_project(body: CreateProject, db: Database, current: CurrentUser):
     instant = now()
+    data = bounded_document(body.project_data.model_dump(mode='json'))
     project = Project(owner_id=current.user.id, name=body.name, description=body.description,
-                      created_at=instant, updated_at=instant, project_data=ProjectData().model_dump(mode='json'))
+                      created_at=instant, updated_at=instant, project_data=data)
     db.add(project)
     db.commit()
     return project

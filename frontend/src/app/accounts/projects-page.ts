@@ -8,7 +8,7 @@ import { StudyDraft, StudyDrafts } from '../core/workspace-storage';
 import { GeometryStudyReport, GeometryStudyResult } from '../dxf/geometry-study';
 import { LoadingOverlay } from '../loading/loading-overlay';
 import { LoadingHandle, LoadingService } from '../loading/loading.service';
-import { Project, ProjectSummary, ProjectWorkspace, projectsPath } from './projects';
+import { Project, ProjectSource, ProjectSummary, ProjectWorkspace, projectsPath } from './projects';
 import { AccountSession, errorMessage } from './session';
 
 interface StudySummary {
@@ -70,8 +70,6 @@ export class ProjectsPage implements OnInit {
   });
   name = '';
   description = '';
-  activeName = '';
-  activeDescription = '';
   studyChoice: StudyDraft['kind'] | '' = '';
   studyName = '';
 
@@ -81,8 +79,6 @@ export class ProjectsPage implements OnInit {
   }
 
   private activeFields() {
-    this.activeName = this.workspace.active()?.name ?? '';
-    this.activeDescription = this.workspace.active()?.description ?? '';
     this.openedStudy.set(null);
     this.studyPage.set(0);
     this.studyChoice = '';
@@ -108,7 +104,9 @@ export class ProjectsPage implements OnInit {
         run,
       );
     } catch (error) {
-      this.error.set(errorMessage(error, 'Could not update the project. Please try again.'));
+      if (action !== 'save' || !this.workspace.saveIssue()) {
+        this.error.set(errorMessage(error, 'Could not update the project. Please try again.'));
+      }
     }
   }
 
@@ -152,31 +150,27 @@ export class ProjectsPage implements OnInit {
     return this.perform('load', () => this.loadStudies(page));
   }
 
-  create(form: NgForm) {
+  create(form: NgForm, source: ProjectSource) {
     if (form.invalid || !this.name.trim()) return;
-    if (
-      this.workspace.active() &&
-      this.workspace.hasUnsavedWork() &&
-      !window.confirm('Create a new project and discard unsaved workspace changes?')
-    )
-      return;
+    if (source === 'draft' && !this.workspace.canCreateFromDraft()) return;
     return this.perform('create', async () => {
-      await this.workspace.create(this.name, this.description);
+      if (!(await this.workspace.create(this.name, this.description, source))) return;
       form.resetForm();
       this.activeFields();
-      this.notice.set('Project created. Open Sketch to start drawing.');
+      this.notice.set(source === 'empty' ? 'Empty project created.' : 'Project created from your draft.');
       await this.refreshLists();
     });
   }
 
-  open(project: ProjectSummary) {
+  open(project: ProjectSummary, reload = false) {
     if (
+      reload &&
       this.workspace.hasUnsavedWork() &&
-      !window.confirm('Opening the saved project discards unsaved workspace changes. Continue?')
+      !window.confirm('Replace the working draft with the latest saved version?')
     )
       return;
     return this.perform('open', async (operation) => {
-      await this.workspace.open(project.id);
+      if (!(await this.workspace.open(project.id, reload))) return;
       this.activeFields();
       this.notice.set(`${project.name} is open.`);
       operation.update({ message: 'Loading the project’s saved studies…' });
@@ -184,19 +178,23 @@ export class ProjectsPage implements OnInit {
     });
   }
 
+  openScratch() {
+    if (this.loading()) return;
+    this.workspace.openScratch();
+    this.navigate.emit('cad');
+  }
+
   save(form: NgForm) {
-    if (form.invalid || !this.activeName.trim()) return;
+    if (form.invalid || !this.workspace.details()?.name.trim()) return;
     return this.perform('save', async () => {
-      await this.workspace.save(this.activeName, this.activeDescription);
-      this.notice.set('Project saved.');
-      await this.loadProjects(0);
+      if (await this.workspace.save()) await this.loadProjects(0);
     });
   }
 
   remove(project: Project) {
     if (!window.confirm(`Permanently delete ${project.name} and its saved studies?`)) return;
     return this.perform('delete', async () => {
-      await this.workspace.remove(project);
+      if (!(await this.workspace.remove(project))) return;
       this.activeFields();
       this.notice.set('Project deleted.');
       await this.refreshLists();

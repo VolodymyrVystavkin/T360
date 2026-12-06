@@ -23,7 +23,6 @@ import { CadDocumentStore } from '../cad-document/store';
 import { activeSketch } from '../cad-document/model';
 import { xyWorkPlane } from '../cad-document/work-plane';
 import { ProjectWorkspace } from '../accounts/projects';
-import { errorMessage } from '../accounts/session';
 import { newId } from '../core/id';
 import { SketchEditor } from '../dxf/sketch-editor';
 import { GeometryInspection, SketchFeature, cadError } from '../dxf/geometry-api';
@@ -422,7 +421,7 @@ export class SolidWorkspace {
             label: 'Save Project',
             icon: 'save',
             group: 'Project',
-            tooltip: 'Save the open project and its feature history.',
+            tooltip: 'Save the working drawing and feature history to your account.',
             visible: !!this.project.active(),
             enabled: idle && !this.project.saving() && !this.projectSaving(),
             action: () => void this.saveProject(),
@@ -699,7 +698,7 @@ export class SolidWorkspace {
     this.busy.set(false);
   }
   async saveProject() {
-    this.error.set('');
+    if (!this.project.active() || this.project.saving()) return;
     try {
       await this.loading.run(
         {
@@ -710,9 +709,8 @@ export class SolidWorkspace {
         },
         () => this.project.save(),
       );
-      this.message.set('Project saved.');
-    } catch (error) {
-      this.error.set(errorMessage(error, 'Could not save the project.'));
+    } catch {
+      // ProjectWorkspace exposes the failure in the shared project status.
     }
   }
   removeLast() {

@@ -12,18 +12,26 @@ export class WorkspaceStorage {
     projectId: null,
   });
   readonly scope = this.context.asReadonly();
-  private readonly privateDraft = new Map<string, unknown>();
+  private readonly privateDrafts = new Map<string | null, Map<string, unknown>>();
 
   useAccount(accountId: string | null) {
-    if (this.context().accountId !== accountId) this.reset(accountId, null);
+    if (this.context().accountId === accountId) return;
+    this.privateDrafts.clear();
+    this.context.set({ accountId, projectId: null });
   }
 
   useProject(projectId: string | null) {
-    this.reset(this.context().accountId, projectId);
+    this.context.set({ accountId: this.context().accountId, projectId });
+  }
+
+  discardProject(projectId: string) {
+    this.privateDrafts.delete(projectId);
+    if (this.context().projectId === projectId) this.useProject(null);
   }
 
   read<T>(key: string): T | null {
-    if (this.scope().accountId) return (this.privateDraft.get(key) as T | undefined) ?? null;
+    const { accountId, projectId } = this.scope();
+    if (accountId) return (this.privateDrafts.get(projectId)?.get(key) as T | undefined) ?? null;
     try {
       return JSON.parse(localStorage.getItem(key) ?? 'null');
     } catch {
@@ -32,13 +40,17 @@ export class WorkspaceStorage {
   }
 
   write(key: string, value: unknown) {
-    if (this.scope().accountId) this.privateDraft.set(key, structuredClone(value));
-    else localStorage.setItem(key, JSON.stringify(value));
-  }
-
-  private reset(accountId: string | null, projectId: string | null) {
-    this.privateDraft.clear();
-    this.context.set({ accountId, projectId });
+    const { accountId, projectId } = this.scope();
+    if (!accountId) {
+      localStorage.setItem(key, JSON.stringify(value));
+      return;
+    }
+    let draft = this.privateDrafts.get(projectId);
+    if (!draft) {
+      draft = new Map();
+      this.privateDrafts.set(projectId, draft);
+    }
+    draft.set(key, structuredClone(value));
   }
 }
 
@@ -50,13 +62,19 @@ export interface StudyDraft {
 
 @Injectable({ providedIn: 'root' })
 export class StudyDrafts {
+  private readonly key = 't360-study-drafts';
   constructor(private storage: WorkspaceStorage) {}
-  readonly items = linkedSignal((): StudyDraft[] => {
-    this.storage.scope();
-    return [];
-  });
+  private readonly drafts = linkedSignal((): readonly StudyDraft[] =>
+    this.storage.scope().accountId ? this.storage.read<StudyDraft[]>(this.key) ?? [] : [],
+  );
+  readonly items = this.drafts.asReadonly();
+
+  replace(items: readonly StudyDraft[]) {
+    this.drafts.set(items);
+    if (this.storage.scope().accountId) this.storage.write(this.key, items);
+  }
 
   record(draft: StudyDraft) {
-    this.items.update((items) => [...items.filter((other) => other.kind !== draft.kind), draft]);
+    this.replace([...this.items().filter((other) => other.kind !== draft.kind), draft]);
   }
 }

@@ -61,19 +61,18 @@
 }
 .project-context {
   margin-left: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
   min-width: 0;
   font-size: 13px;
 }
 .project-context > span {
+  display: block;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
   max-width: 260px;
 }
-.project-context small {
+.project-status {
+  margin-inline-start: auto;
   font-size: 11px;
   color: var(--text-secondary);
 }

@@ -25,14 +25,8 @@
         <a class="ui-button" routerLink="/verify-email" [queryParams]="returnParams()">Resend verification email</a>
       }
       <a class="ui-button primary" routerLink="/login" [queryParams]="returnParams()">Sign in</a>
-    } @else if (emailActionUnavailable()) {
-      <p role="status">
-        {{
-          signup()
-            ? 'Creating an account requires a verification email. T360 email is currently unavailable.'
-            : 'T360 email is currently unavailable. Try again to check when you can request a link.'
-        }}
-      </p>
+    } @else if (emailUnavailableMessage(); as message) {
+      <p role="status">{{ message }}</p>
       <button class="ui-button" type="button" [disabled]="busy()" (click)="retrySession()">Try again</button>
       <nav class="account-links" aria-label="Account access">
         <a routerLink="/login" [queryParams]="returnParams()">Back to sign in</a>

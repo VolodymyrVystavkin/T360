@@ -1,8 +1,8 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { ProjectWorkspace, type Project } from '../accounts/projects';
-import { WorkspaceStorage } from '../core/workspace-storage';
+import { ProjectWorkspace, projectsPath, type Project } from '../accounts/projects';
+import { StudyDrafts, WorkspaceStorage } from '../core/workspace-storage';
 import { makeAnnotation } from '../dxf/annotations';
 import { emptySketch, newEntity, normalizeSketch, type Sketch } from '../dxf/model';
 import type { SolidFeature } from '../solid/model';
@@ -73,6 +73,10 @@ function legacyProject(): LegacyProjectData {
       { id: 'hole-cut', kind: 'hole', base_id: 'plate-extrude', circle_id: 'hole' },
     ],
   };
+}
+
+function savedProject(id: string, project_data = legacyProject()): Project {
+  return { id, name: 'Assembly', description: '', revision: 1, updated_at: '2026-12-04', project_data };
 }
 
 describe('shared CAD document', () => {
@@ -325,6 +329,179 @@ describe('shared CAD document', () => {
     save.flush({ ...project, revision: 5, project_data: data });
     await saving;
     expect(projects.hasUnsavedWork()).toBe(false);
+  });
+
+  it('opens a new empty project without moving the scratch drawing, features or studies', async () => {
+    storage.useAccount('engineer');
+    const projects = TestBed.inject(ProjectWorkspace);
+    const http = TestBed.inject(HttpTestingController);
+    const studies = TestBed.inject(StudyDrafts);
+    const scratch = legacyProject();
+    const study = { kind: 'stack' as const, name: 'Scratch stack', input: { samples: 100 } };
+    store.load(fromLegacyProject(scratch));
+    studies.record(study);
+    expect(projects.statusLabel()).toBe('No project open');
+    expect(projects.canCreateFromDraft()).toBe(true);
+
+    const creating = projects.create('Blank plate', '', 'empty');
+    const create = http.expectOne({ method: 'POST', url: projectsPath });
+    expect(create.request.body).toEqual({ name: 'Blank plate', description: '' });
+    create.flush(savedProject('empty', { sketch: null, drawing_name: 'Untitled drawing', features: [] }));
+    await expect(creating).resolves.toBe(true);
+    expect(store.document()?.document_id).toBe('empty');
+    expect(store.drawing()).toBeNull();
+    expect(store.features()).toEqual([]);
+    expect(studies.items()).toEqual([]);
+    expect(projects.statusLabel()).toBe('Saved');
+
+    projects.openScratch();
+    expect(projects.active()).toBeNull();
+    expect(toLegacyProject(store.snapshot())).toEqual(scratch);
+    expect(studies.items()).toEqual([study]);
+  });
+
+  it('copies the selected draft into the first saved revision and preserves independent working edits', async () => {
+    storage.useAccount('engineer');
+    const projects = TestBed.inject(ProjectWorkspace);
+    const http = TestBed.inject(HttpTestingController);
+    const studies = TestBed.inject(StudyDrafts);
+    const scratch = legacyProject();
+    const study = { kind: 'stack' as const, name: 'Scratch stack', input: { samples: 100 } };
+    store.load(fromLegacyProject(scratch));
+    studies.record(study);
+
+    const creating = projects.create('Copied plate', 'From scratch', 'draft');
+    const create = http.expectOne({ method: 'POST', url: projectsPath });
+    expect(create.request.body).toEqual({ name: 'Copied plate', description: 'From scratch', project_data: scratch });
+    store.editSketch((sketch) => { sketch.warnings.push('Scratch edit during creation'); });
+    const saved = savedProject('copy', create.request.body.project_data);
+    create.flush(saved);
+    await creating;
+    expect(projects.active()?.revision).toBe(1);
+    expect(projects.statusLabel()).toBe('Saved');
+    expect(toLegacyProject(store.snapshot())).toEqual(scratch);
+    expect(studies.items()).toEqual([study]);
+    store.editSketch((sketch) => { sketch.warnings.push('Edited in project'); });
+    studies.record({ ...study, name: 'Project stack' });
+
+    projects.openScratch();
+    expect(store.drawing()?.sketch.warnings).toEqual(['Scratch edit during creation']);
+    expect(studies.items()).toEqual([study]);
+    const opening = projects.open(saved.id);
+    http.expectOne({ method: 'GET', url: projectsPath + '/copy' }).flush(saved);
+    await opening;
+    expect(projects.statusLabel()).toBe('Unsaved changes');
+    expect(store.drawing()?.sketch.warnings).toEqual(['Edited in project']);
+    expect(studies.items()[0].name).toBe('Project stack');
+  });
+
+  it('reports save failures and revision conflicts while retaining the draft until explicit reload', async () => {
+    storage.useAccount('engineer');
+    const projects = TestBed.inject(ProjectWorkspace);
+    const http = TestBed.inject(HttpTestingController);
+    const original = savedProject('assembly');
+    const path = projectsPath + '/assembly';
+    const opening = projects.open(original.id);
+    http.expectOne(path).flush(original);
+    await opening;
+    projects.editDetails({ name: 'Working assembly' });
+    expect(projects.statusLabel()).toBe('Unsaved changes');
+    store.editSketch((sketch) => { sketch.warnings.push('Local change'); });
+    const working = store.snapshot();
+
+    const failed = projects.save();
+    expect(projects.statusLabel()).toBe('Saving');
+    http.expectOne({ method: 'PUT', url: path }).flush(null, { status: 503, statusText: 'Unavailable' });
+    await expect(failed).rejects.toMatchObject({ status: 503 });
+    expect(projects.statusLabel()).toBe('Save failed');
+    expect(projects.saveIssue()?.message).toContain('Try Save Project again');
+
+    const conflicting = projects.save();
+    const save = http.expectOne({ method: 'PUT', url: path });
+    expect(save.request.body).toMatchObject({ revision: 1, name: 'Working assembly' });
+    save.flush(null, { status: 409, statusText: 'Conflict' });
+    await expect(conflicting).rejects.toMatchObject({ status: 409 });
+    expect(projects.statusLabel()).toBe('Revision conflict');
+    expect(projects.saveIssue()?.message).toContain('newer saved revision');
+    expect(projects.active()?.revision).toBe(1);
+    expect(store.snapshot()).toBe(working);
+
+    projects.openScratch();
+    const newer = { ...original, revision: 2, name: 'New server name' };
+    const reopening = projects.open(original.id);
+    http.expectOne({ method: 'GET', url: path }).flush(newer);
+    await reopening;
+    expect(projects.statusLabel()).toBe('Revision conflict');
+    expect(projects.details()?.name).toBe('Working assembly');
+    expect(store.drawing()?.sketch.warnings).toEqual(['Local change']);
+
+    const reloading = projects.open(original.id, true);
+    http.expectOne({ method: 'GET', url: path }).flush(newer);
+    await reloading;
+    expect(projects.details()?.name).toBe('New server name');
+    expect(projects.active()?.revision).toBe(2);
+    expect(projects.statusLabel()).toBe('Saved');
+    expect(toLegacyProject(store.snapshot())).toEqual(newer.project_data);
+  });
+
+  it('keeps edits made during a save and compares them with the returned saved revision', async () => {
+    storage.useAccount('engineer');
+    const projects = TestBed.inject(ProjectWorkspace);
+    const http = TestBed.inject(HttpTestingController);
+    const original = savedProject('assembly');
+    const path = projectsPath + '/assembly';
+    const opening = projects.open(original.id);
+    http.expectOne(path).flush(original);
+    await opening;
+
+    projects.editDetails({ name: 'First edit' });
+    const saving = projects.save();
+    const sent = http.expectOne({ method: 'PUT', url: path });
+    projects.editDetails({ name: original.name });
+    store.editSketch((sketch) => { sketch.warnings.push('Added while saving'); });
+    sent.flush({ ...original, revision: 2, name: sent.request.body.name });
+    await saving;
+    expect(projects.statusLabel()).toBe('Unsaved changes');
+    expect(projects.details()?.name).toBe(original.name);
+    expect(store.drawing()?.sketch.warnings).toEqual(['Added while saving']);
+
+    const savingAgain = projects.save();
+    const latest = http.expectOne({ method: 'PUT', url: path });
+    expect(latest.request.body).toMatchObject({ revision: 2, name: original.name });
+    latest.flush({ ...original, revision: 3, project_data: latest.request.body.project_data });
+    await savingAgain;
+    expect(projects.statusLabel()).toBe('Saved');
+  });
+
+  it('keeps scratch and parked project data private when a previous account request finishes late', async () => {
+    storage.useAccount('first-account');
+    const projects = TestBed.inject(ProjectWorkspace);
+    const http = TestBed.inject(HttpTestingController);
+    const studies = TestBed.inject(StudyDrafts);
+    const saved = savedProject('private');
+    const path = projectsPath + '/private';
+    store.load(fromLegacyProject(legacyProject()));
+    studies.record({ kind: 'stack', name: 'Private study', input: {} });
+    const opening = projects.open(saved.id);
+    http.expectOne(path).flush(saved);
+    await opening;
+    projects.editDetails({ name: 'Private title' });
+    const saving = projects.save();
+    const sent = http.expectOne({ method: 'PUT', url: path });
+
+    storage.useAccount('second-account');
+    sent.flush({ ...saved, revision: 2, name: sent.request.body.name });
+    await expect(saving).resolves.toBe(false);
+    expect(projects.statusLabel()).toBe('No project open');
+    expect(projects.details()).toBeNull();
+    expect(store.drawing()).toBeNull();
+    expect(studies.items()).toEqual([]);
+    storage.useAccount('first-account');
+    expect(store.drawing()).toBeNull();
+    expect(studies.items()).toEqual([]);
+    storage.useProject(saved.id);
+    expect(projects.active()).toBeNull();
+    expect(store.drawing()).toBeNull();
   });
 
   it('prevents sending document-only data to the single-sketch project API', async () => {

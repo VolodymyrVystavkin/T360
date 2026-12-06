@@ -40,7 +40,7 @@ export class WorkbenchHeader {
   signOut = output<void>();
   analysisTab = input<'cad' | 'manual'>('manual');
   context = input('');
-  saveStatus = input('Local workspace');
+  saveStatus = input('No project open');
   workspaceChange = output<string>();
   openSketch = output<void>();
   analysisTabChange = output<'cad' | 'manual'>();

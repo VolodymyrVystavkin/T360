@@ -1,9 +1,10 @@
-import { Injectable, inject, linkedSignal, signal } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
+import { computed, Injectable, inject, linkedSignal } from '@angular/core';
 import { StudyDrafts, WorkspaceStorage } from '../core/workspace-storage';
-import { CadDocumentStore } from '../cad-document/store';
+import { CadDocumentStore, sameJsonValue } from '../cad-document/store';
 import { fitsLegacyProject, fromLegacyProject, toLegacyProject } from '../cad-document/release-one';
-import type { CadDocumentDraft, LegacyProjectData } from '../cad-document/release-one';
-import { AccountSession } from './session';
+import type { LegacyProjectData } from '../cad-document/release-one';
+import { AccountSession, errorMessage } from './session';
 
 export const projectsPath = '/api/v1/projects';
 export interface ProjectSummary {
@@ -18,34 +19,100 @@ export interface Project extends ProjectSummary {
   project_data: LegacyProjectData;
 }
 
+export type ProjectSource = 'empty' | 'draft';
+type ProjectDetails = Pick<Project, 'name' | 'description'>;
+type ProjectStatus = 'no-project' | 'unsaved' | 'saving' | 'saved' | 'save-failed' | 'revision-conflict';
+
+interface SaveIssue {
+  status: 'save-failed' | 'revision-conflict';
+  message: string;
+}
+
+const savedProjectKey = 't360-saved-project';
+const projectDetailsKey = 't360-project-details';
+const revisionConflict: SaveIssue = {
+  status: 'revision-conflict',
+  message: 'This project has a newer saved revision. Create a project from your draft to keep a copy before reloading the saved version.',
+};
+const statusLabels: Record<ProjectStatus, string> = {
+  'no-project': 'No project open',
+  unsaved: 'Unsaved changes',
+  saving: 'Saving',
+  saved: 'Saved',
+  'save-failed': 'Save failed',
+  'revision-conflict': 'Revision conflict',
+};
+
+const savedData = (project: Project) => toLegacyProject(fromLegacyProject(project.project_data, project.id));
+const sameDetails = (a: ProjectDetails, b: ProjectDetails) =>
+  a.name === b.name && a.description === b.description;
+
 @Injectable({ providedIn: 'root' })
 export class ProjectWorkspace {
   private readonly session = inject(AccountSession);
   private readonly storage = inject(WorkspaceStorage);
   private readonly drafts = inject(StudyDrafts);
   private readonly documents = inject(CadDocumentStore);
-  readonly active = linkedSignal((): Project | null => {
+  private readonly saved = linkedSignal(() => this.storage.scope().projectId
+    ? this.storage.read<Project>(savedProjectKey)
+    : null);
+  readonly active = this.saved.asReadonly();
+  private readonly stagedDetails = linkedSignal(() => this.storage.scope().projectId
+    ? this.storage.read<ProjectDetails>(projectDetailsKey)
+    : null);
+  readonly details = computed(() => this.stagedDetails() ?? this.active());
+  private readonly pending = linkedSignal(() => {
+    this.storage.scope();
+    return false;
+  });
+  private readonly issue = linkedSignal((): SaveIssue | null => {
     this.storage.scope();
     return null;
   });
-  readonly saving = signal(false);
+  readonly saving = this.pending.asReadonly();
+  readonly saveIssue = this.issue.asReadonly();
+  private readonly savedDocument = computed(() => {
+    const project = this.active();
+    return project ? savedData(project) : null;
+  });
+  readonly hasUnsavedWork = computed(() => {
+    const draft = this.documents.snapshot();
+    if (!fitsLegacyProject(draft.document)) return true;
+    const details = this.stagedDetails();
+    const project = this.active();
+    if (details && project && !sameDetails(details, project)) return true;
+    const saved = this.savedDocument();
+    return saved ? !sameJsonValue(toLegacyProject(draft), saved) : !!this.documents.drawing();
+  });
+  readonly status = computed<ProjectStatus>(() => {
+    if (!this.active()) return 'no-project';
+    if (this.saving()) return 'saving';
+    return this.saveIssue()?.status ?? (this.hasUnsavedWork() ? 'unsaved' : 'saved');
+  });
+  readonly statusLabel = computed(() => statusLabels[this.status()]);
+  readonly canCreateFromDraft = computed(() =>
+    fitsLegacyProject(this.documents.document()) && (!!this.documents.drawing() || !!this.drafts.items().length),
+  );
 
-  async create(name: string, description: string) {
+  async create(name: string, description: string, source: ProjectSource) {
     const scope = this.storage.scope();
+    const copyDraft = source === 'draft';
+    const project_data = copyDraft ? toLegacyProject(this.documents.snapshot()) : undefined;
+    const studies = copyDraft ? this.drafts.items() : [];
     const project = await this.session.request<Project>(
       'POST',
       projectsPath,
-      { name, description },
+      project_data ? { name, description, project_data } : { name, description },
       true,
     );
-    if (this.storage.scope() !== scope) return;
-    const scratch = scope.projectId === null;
-    const drafts = scratch ? this.drafts.items() : [];
-    this.activate(project, scratch ? this.documents.snapshot() : undefined);
-    this.drafts.items.set(drafts);
+    if (this.storage.scope() !== scope) return false;
+    this.storage.useProject(project.id);
+    this.loadSavedDocument(project);
+    if (copyDraft) this.drafts.replace(studies);
+    return true;
   }
 
-  async open(id: string) {
+  async open(id: string, reload = false) {
     const scope = this.storage.scope();
     const project = await this.session.request<Project>(
       'GET',
@@ -53,60 +120,102 @@ export class ProjectWorkspace {
       undefined,
       true,
     );
-    if (this.storage.scope() === scope) this.activate(project);
+    if (this.storage.scope() !== scope) return false;
+    this.storage.useProject(project.id);
+    const base = this.active();
+    if (!reload && base && this.hasUnsavedWork()) {
+      const draft = this.documents.snapshot();
+      const details = this.stagedDetails();
+      if ((!details || sameDetails(details, project)) && fitsLegacyProject(draft.document) &&
+          sameJsonValue(toLegacyProject(draft), savedData(project))) {
+        this.remember(project);
+      } else if (base.revision !== project.revision) {
+        this.issue.set(revisionConflict);
+      }
+    } else {
+      this.loadSavedDocument(project);
+    }
+    return true;
   }
 
-  async save(name?: string, description?: string) {
-    const scope = this.storage.scope(),
-      project = this.active();
-    if (!project || this.saving()) return;
-    this.saving.set(true);
+  openScratch() {
+    this.storage.useProject(null);
+  }
+
+  editDetails(changes: Partial<ProjectDetails>) {
+    const project = this.active();
+    if (!project) return;
+    const previous = this.stagedDetails() ?? project;
+    const details = {
+      name: changes.name ?? previous.name,
+      description: changes.description ?? previous.description,
+    };
+    this.setDetails(!this.saving() && sameDetails(details, project) ? null : details);
+  }
+
+  async save() {
+    const scope = this.storage.scope();
+    const project = this.active();
+    if (!project || this.saving()) return false;
+    const stagedDetails = this.stagedDetails();
+    const name = stagedDetails?.name ?? project.name;
+    const description = stagedDetails?.description ?? project.description;
+    this.issue.set(null);
+    this.pending.set(true);
     try {
+      if (!name.trim()) throw new Error('Enter a project name in Projects and try Save Project again.');
       const saved = await this.session.request<Project>(
         'PUT',
         `${projectsPath}/${project.id}`,
         {
-          name: name ?? project.name,
-          description: description ?? project.description,
+          name,
+          description,
           revision: project.revision,
           project_data: toLegacyProject(this.documents.snapshot()),
         },
         true,
       );
-      if (this.storage.scope() === scope) this.active.set(saved);
+      if (this.storage.scope() !== scope) return false;
+      if (this.stagedDetails() === stagedDetails && stagedDetails) this.setDetails(null);
+      this.remember(saved);
+      return true;
+    } catch (error) {
+      if (this.storage.scope() !== scope) return false;
+      this.issue.set(error instanceof HttpErrorResponse && error.status === 409 ? revisionConflict : {
+        status: 'save-failed',
+        message: error instanceof Error && !(error instanceof HttpErrorResponse) ? error.message :
+          errorMessage(error, 'Could not save the project. Your working draft is still open. Try Save Project again.'),
+      });
+      throw error;
     } finally {
-      this.saving.set(false);
+      if (this.storage.scope() === scope) this.pending.set(false);
     }
   }
 
   async remove(project: Project) {
     const scope = this.storage.scope();
     await this.session.request('DELETE', `${projectsPath}/${project.id}`, undefined, true);
-    if (this.storage.scope() === scope) {
-      this.active.set(null);
-      this.storage.useProject(null);
-    }
+    if (this.storage.scope() !== scope) return false;
+    this.storage.discardProject(project.id);
+    return true;
   }
 
-  private activate(project: Project, scratch?: CadDocumentDraft) {
-    const draft = scratch?.document
-      ? { document: { ...scratch.document, document_id: project.id }, finishedSketchIds: scratch.finishedSketchIds }
-      : fromLegacyProject(project.project_data, project.id);
-    this.storage.useProject(project.id);
-    this.documents.load(draft);
-    this.active.set(project);
+  private loadSavedDocument(project: Project) {
+    this.documents.load(fromLegacyProject(project.project_data, project.id));
+    this.setDetails(null);
+    this.remember(project);
   }
 
-  hasUnsavedWork() {
-    const draft = this.documents.snapshot();
-    if (!fitsLegacyProject(draft.document)) return true;
-    const saved = this.active()?.project_data;
-    const current = toLegacyProject(draft);
-    return (
-      current.sketch?.drawing_id !== saved?.sketch?.drawing_id ||
-      current.sketch?.revision !== saved?.sketch?.revision ||
-      (current.sketch && current.drawing_name !== saved?.drawing_name) ||
-      JSON.stringify(current.features) !== JSON.stringify(saved?.features ?? [])
-    );
+  private remember(project: Project) {
+    const details = this.stagedDetails();
+    if (details && sameDetails(details, project)) this.setDetails(null);
+    this.storage.write(savedProjectKey, project);
+    this.saved.set(project);
+    this.issue.set(null);
+  }
+
+  private setDetails(details: ProjectDetails | null) {
+    this.storage.write(projectDetailsKey, details);
+    this.stagedDetails.set(details);
   }
 }

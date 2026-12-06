@@ -8,7 +8,7 @@ export class SketchFileStorage {
   private readonly storage = inject(WorkspaceStorage);
   private readonly projects = inject(ProjectWorkspace);
   readonly projectData = computed(() => this.projects.active()?.project_data);
-  readonly projectSaving = this.projects.saving.asReadonly();
+  readonly projectSaving = this.projects.saving;
 
   readLegacy() {
     return this.storage.read<SingleSketchDrawing>('t360-sketch');
