@@ -40,7 +40,7 @@ const pointKinds: ConstraintKind[] = [
 export class ConstraintPanel {
   constraints = input.required<SketchConstraint[]>();
   sketch = input.required<Sketch>();
-  ids = input.required<string[]>();
+  ids = input.required<readonly string[]>();
   version = input.required<number>();
   selection = computed(() => {
     this.version();
@@ -51,7 +51,7 @@ export class ConstraintPanel {
   busy = input(false);
   result = input<ConstraintResult | null>(null);
   solve = output<ConstraintAction>();
-  select = output<string[]>();
+  constraintGeometrySelected = output<string[]>();
   labels = constraintLabels;
   statusLabels = constraintStatusLabels;
   chosen: ConstraintKind = 'fixed';
@@ -142,7 +142,7 @@ export class ConstraintPanel {
 
   drive(id: string, field: HTMLInputElement) {
     const value = field.valueAsNumber;
-    // Repaint the stored value if the solve fails. A successful solve updates the input binding.
+    // Keep the stored value visible until a successful solve updates the value binding.
     field.value = String(this.constraints().find((c) => c.id === id)?.value ?? '');
     if (!Number.isFinite(value)) return;
     this.solve.emit({

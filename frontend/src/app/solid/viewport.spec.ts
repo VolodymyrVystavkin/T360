@@ -1,11 +1,12 @@
 import { TestBed } from '@angular/core/testing';
-import { OrthographicCamera, PerspectiveCamera, Raycaster, Vector3 } from 'three';
-import type { Point } from '../dxf/model';
+import { Mesh, OrthographicCamera, PerspectiveCamera, Raycaster, Scene, Vector3 } from 'three';
+import { normalizeDocumentSketch } from '../cad-document/model';
+import { makeAnnotation } from '../dxf/annotations';
+import { ANNOTATION_LAYER, emptySketch, newEntity, type Point } from '../dxf/model';
 import { UiPreferences } from '../ui/preferences';
 import { ModelResult, Pick } from './model';
 import { defaultViewportDisplay } from './viewport-display-settings';
 import { SOLID_VIEWPORT_RENDERER, SolidViewport } from './viewport';
-import type { SketchViewportFrame } from './viewport-controls';
 
 const render = vi.fn();
 const setSize = vi.fn();
@@ -104,13 +105,19 @@ describe('solid viewport references', () => {
     const cameraOut = () => new Vector3(0, 0, 1).applyQuaternion(projection().quaternion);
     viewport.view('top');
     fixture.detectChanges();
+    expect(projection()).toBeInstanceOf(OrthographicCamera);
     expect(cameraOut().distanceTo(new Vector3(0, 0, 1))).toBeLessThan(1e-10);
     expect(element.querySelector<HTMLSelectElement>('[aria-label="View orientation"]')?.value).toBe(
       'top',
     );
-    viewport.projection(true);
-    expect(projection()).toBeInstanceOf(OrthographicCamera);
-    expect(cameraOut().distanceTo(new Vector3(0, 0, 1))).toBeLessThan(1e-10);
+    for (const orientation of ['bottom', 'front', 'back', 'right', 'left'] as const) {
+      viewport.view(orientation);
+      expect(viewport.currentView()?.id).toBe(orientation);
+    }
+    viewport.projection(false);
+    expect(projection()).toBeInstanceOf(PerspectiveCamera);
+    viewport.orbitBy(0.2, -0.17);
+    expect(viewport.currentView()).toBeUndefined();
 
     fixture.componentRef.setInput('display', {
       ...defaultViewportDisplay,
@@ -165,6 +172,146 @@ describe('solid viewport references', () => {
     viewport.pick(click);
     expect(intersect.mock.lastCall?.[0]).toEqual([]);
     expect(picks).toEqual([null]);
+  });
+
+  it('renders native sketches and selectable XY beside the same solid body and disposes display buffers', () => {
+    const fixture = TestBed.createComponent(SolidViewport);
+    const sketch = emptySketch();
+    const line = newEntity('line', [[1, 2], [3, 4]]);
+    const circle = newEntity('circle', [[6, 6]], 3);
+    circle.construction = true;
+    sketch.entities = [line, circle];
+    fixture.componentRef.setInput('committedSketches', [normalizeDocumentSketch(sketch)]);
+    fixture.componentRef.setInput('model', {
+      ...part, faces: [{ id: 'face', points: [[249, -78, 0], [259, -78, 0], [249, -72, 0]], triangles: [[0, 1, 2]] }],
+    });
+    fixture.detectChanges();
+    const viewport = fixture.componentInstance;
+    const scene = render.mock.lastCall![0] as Scene;
+    const canvas = viewport.host.nativeElement.querySelector('canvas')!;
+    const solid = scene.getObjectByName('Solid bodies')!.children[0] as Mesh;
+    const committed = scene.getObjectByName('Committed sketches')!;
+    expect(committed.children).toHaveLength(2);
+
+    const plane = vi.fn();
+    viewport.planeSelected.subscribe(plane);
+    fixture.componentRef.setInput('interaction', 'select-sketch-plane');
+    fixture.detectChanges();
+    viewport.view('top');
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 600));
+    const xy = viewport.planeToScreen([0, 0]);
+    const press = { button: 0, clientX: xy[0], clientY: xy[1] } as PointerEvent;
+    viewport.begin(press);
+    viewport.pick(press);
+    expect(plane).toHaveBeenCalledWith('XY');
+
+    fixture.componentRef.setInput('interaction', 'sketch');
+    fixture.detectChanges();
+    viewport.drawActiveSketch({ sketch, selected: line.id, selectionIds: [], start: null });
+    expect(render.mock.lastCall![0]).toBe(scene);
+    expect(viewport.host.nativeElement.querySelector('canvas')).toBe(canvas);
+    expect(scene.getObjectByName('Solid bodies')!.children[0]).toBe(solid);
+    expect((solid.material as { opacity: number }).opacity).toBeLessThan(1);
+    expect(committed.children).toHaveLength(0);
+    expect(scene.getObjectByName('Construction geometry')!.children).toHaveLength(1);
+    const selected = scene.getObjectByName('Sketch selections')!.children[0] as Mesh;
+    const cleanup = vi.spyOn(selected.geometry, 'dispose');
+    fixture.componentRef.setInput('interaction', 'model');
+    fixture.detectChanges();
+    expect(cleanup).toHaveBeenCalledOnce();
+    expect(committed.children).toHaveLength(2);
+  });
+
+  it('dispatches native sketch picks and window gestures from the same canvas', () => {
+    const fixture = TestBed.createComponent(SolidViewport);
+    const sketch = emptySketch();
+    const line = newEntity('line', [[0, 0], [10, 0]]);
+    sketch.entities = [line];
+    fixture.componentRef.setInput('interaction', 'sketch');
+    fixture.detectChanges();
+    const viewport = fixture.componentInstance;
+    viewport.drawActiveSketch({ sketch, selected: '', selectionIds: [], start: null });
+    const input = {
+      click: vi.fn(), pointerDown: vi.fn(), pointerUp: vi.fn(), pointerMove: vi.fn(),
+      pointerLeave: vi.fn(), contextMenu: vi.fn(),
+    };
+    viewport.attachSketch(input);
+    fixture.detectChanges();
+    const host = viewport.host.nativeElement;
+    const canvas = host.querySelector('canvas')!;
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 600));
+    const emit = (type: string, clientX: number, clientY: number) => host.dispatchEvent(
+      new PointerEvent(type, { clientX, clientY, pointerId: 1, button: 0, bubbles: true }),
+    );
+    const [x, y] = viewport.planeToScreen([5, 0]);
+    emit('pointerdown', x, y + 4);
+    emit('pointerup', x, y + 4);
+    expect(input.click).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ entityId: line.id }));
+    emit('pointerdown', x + 50, y + 50);
+    emit('pointermove', x - 50, y - 50);
+    emit('pointerup', x - 50, y - 50);
+    expect(input.pointerDown.mock.lastCall?.[0]).toMatchObject({ background: true });
+    expect(input.pointerUp).toHaveBeenCalledTimes(2);
+    expect(input.click).toHaveBeenCalledOnce();
+
+    viewport.setSketchTool('pan');
+    const camera = viewport.saveCamera();
+    emit('pointerdown', x, y);
+    emit('pointermove', x + 60, y + 20);
+    emit('pointerup', x + 60, y + 20);
+    expect(viewport.saveCamera().target).not.toEqual(camera.target);
+    expect(viewport.saveCamera().rotation).toEqual(camera.rotation);
+    expect(input.click).toHaveBeenCalledOnce();
+  });
+
+  it('projects native dimensions, constraints and GD&T and submits one plane-local annotation drag', () => {
+    const fixture = TestBed.createComponent(SolidViewport);
+    const sketch = emptySketch();
+    const circle = newEntity('circle', [[0, 0]], 5);
+    sketch.entities = [circle];
+    const dimension = makeAnnotation('diameter', [circle.id], sketch, 'manual')!;
+    sketch.annotations = [dimension];
+    sketch.constraints = [{ id: 'size', kind: 'radius', refs: [{ entity_id: circle.id }], value: 5 }];
+    sketch.gdt = [{ id: 'datum', kind: 'datum', label: 'A', entity_id: circle.id }];
+    fixture.componentRef.setInput('interaction', 'sketch');
+    fixture.detectChanges();
+    const viewport = fixture.componentInstance;
+    viewport.attachSketch({
+      click: vi.fn(), pointerDown: vi.fn(), pointerUp: vi.fn(), pointerMove: vi.fn(),
+      pointerLeave: vi.fn(), contextMenu: vi.fn(),
+    });
+    const moveAnnotation = vi.fn();
+    const drawing = { sketch, selected: '', selectionIds: [], start: null, moveAnnotation };
+    viewport.drawActiveSketch(drawing);
+    fixture.detectChanges();
+    const scene = render.mock.lastCall![0] as Scene;
+    expect(scene.getObjectByName('Sketch dimensions')!.children.length).toBeGreaterThan(0);
+    expect(scene.getObjectByName('Sketch constraints')!.children.length).toBeGreaterThan(0);
+    expect(scene.getObjectByName('Engineering annotations')!.children.length).toBeGreaterThan(0);
+    const label = fixture.nativeElement.querySelector('button[data-annotation]') as HTMLButtonElement;
+    expect(label.textContent).toContain('10');
+    expect(fixture.nativeElement.querySelector('.sketch-label.engineering').textContent.trim()).toBe('A');
+    expect(fixture.nativeElement.querySelector('.sketch-label.constraint').textContent.trim()).toBe('Radius');
+    const [x, y] = viewport.planeToScreen(dimension.placement.position);
+    const pixel = viewport.pixelsPerUnit;
+    const canvas = viewport.host.nativeElement.querySelector('canvas')!;
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 600));
+    const drag = (type: string, dx: number, dy: number) => label.dispatchEvent(new PointerEvent(type, {
+      button: 0, clientX: x + dx * pixel, clientY: y + dy * pixel, pointerId: 1,
+    }));
+    drag('pointerdown', 0, 0);
+    drag('pointermove', 5, 2);
+    expect(moveAnnotation).not.toHaveBeenCalled();
+    drag('pointerup', 5, 2);
+    expect(moveAnnotation).toHaveBeenCalledOnce();
+    expect(moveAnnotation.mock.lastCall?.[0]).toBe(dimension.id);
+    expectPoint(moveAnnotation.mock.lastCall?.[1], [5, -2]);
+
+    viewport.drawActiveSketch({ ...drawing, sketch: { ...sketch, hidden_layers: [ANNOTATION_LAYER] } });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('button[data-annotation]')).toBeNull();
+    expect(scene.getObjectByName('Sketch dimensions')!.children).toHaveLength(0);
+    expect(scene.getObjectByName('Engineering annotations')!.children).toHaveLength(0);
   });
 
   it('projects inch coordinates on world XY over a rebased solid and preserves the zoom anchor', () => {
@@ -254,7 +401,7 @@ describe('solid viewport references', () => {
     fixture.componentRef.setInput('interaction', 'sketch');
     fixture.detectChanges();
     expect(viewport.host.nativeElement.inert).toBe(true);
-    expect(viewport.sketchSurface.hidden).toBe(false);
+    expect(viewport.host.nativeElement.querySelectorAll('canvas')).toHaveLength(1);
     const aligned = viewport.saveCamera();
     canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true }));
     viewport.orbitBy(0.4, 0.3);
@@ -266,7 +413,7 @@ describe('solid viewport references', () => {
 
     fixture.componentRef.setInput('interaction', 'model');
     fixture.detectChanges();
-    expect(viewport.sketchSurface.hidden).toBe(true);
+    expect(viewport.host.nativeElement.inert).toBe(false);
     viewport.pick(click);
     expect(pick).not.toHaveBeenCalled();
     viewport.begin(click);
@@ -277,7 +424,7 @@ describe('solid viewport references', () => {
     expect(viewport.saveCamera()).not.toEqual(restored);
   });
 
-  it('publishes a shared CSS size and backing pixel ratio while keeping the XY center fixed', () => {
+  it('resizes the single renderer and backing pixel ratio while keeping the XY center fixed', () => {
     vi.stubGlobal('devicePixelRatio', 1.25);
     const resolution = new EventTarget();
     vi.stubGlobal('matchMedia', () => resolution);
@@ -285,26 +432,21 @@ describe('solid viewport references', () => {
     fixture.componentRef.setInput('interaction', 'sketch');
     fixture.detectChanges();
     const viewport = fixture.componentInstance;
-    let frame!: SketchViewportFrame;
-    viewport.sketchFrames.subscribe((size) => { frame = size; });
     const center = viewport.screenToPlane([width / 2, height / 2])!;
-    const scale = frame.pixelsPerUnit;
+    const scale = viewport.pixelsPerUnit;
     expect(setSize).toHaveBeenLastCalledWith(800, 600);
     expect(setPixelRatio).toHaveBeenLastCalledWith(1.25);
-    expect(frame).toMatchObject({ width: 800, height: 600, pixelRatio: 1.25 });
 
     width = 660;
     height = 480;
     viewportResize([], {} as ResizeObserver);
     expect(setSize).toHaveBeenLastCalledWith(660, 480);
-    expect(frame).toMatchObject({ width: 660, height: 480, pixelRatio: 1.25 });
-    expect(frame.pixelsPerUnit).toBeCloseTo(scale * 480 / 600);
+    expect(viewport.pixelsPerUnit).toBeCloseTo(scale * 480 / 600);
     expectPoint(viewport.planeToScreen(center), [330, 240]);
 
     vi.stubGlobal('devicePixelRatio', 3);
     resolution.dispatchEvent(new Event('change'));
     expect(setPixelRatio).toHaveBeenLastCalledWith(2);
-    expect(frame).toMatchObject({ width: 660, height: 480, pixelRatio: 2 });
     expectPoint(viewport.planeToScreen(center), [330, 240]);
   });
 });

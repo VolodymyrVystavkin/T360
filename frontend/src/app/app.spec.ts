@@ -16,7 +16,7 @@ import { ProjectWorkspace, projectsPath, type Project } from './accounts/project
 import { appRoutes } from './app.routes';
 import { CadDocumentStore } from './cad-document/store';
 import { WorkspaceStorage } from './core/workspace-storage';
-import { DxfEditor } from './dxf/editor';
+import { SketchEditor } from './dxf/sketch-editor';
 import type { Measurement } from './dxf/geometry-api';
 import { GeometryStudyArchive } from './dxf/geometry-study';
 import { emptySketch, newEntity } from './dxf/model';
@@ -191,10 +191,6 @@ describe('T360 application routing', () => {
     return { fixture, router, http, nextRequest, verifiedNavigation };
   }
 
-  function useSketchWithoutCanvas() {
-    vi.spyOn(DxfEditor.prototype, 'ngAfterViewInit').mockImplementation(() => {});
-  }
-
   function button(parent: Element, label: string) {
     const control = [...parent.querySelectorAll('button')].find((b) => b.textContent?.trim() === label);
     expect(control, label).toBeDefined();
@@ -290,7 +286,6 @@ describe('T360 application routing', () => {
   });
 
   it('opens all CAD aliases in the same guarded workspace with their legacy entry views', async () => {
-    useSketchWithoutCanvas();
     const { fixture, router, http, verifiedNavigation } = setup();
     const root: HTMLElement = fixture.nativeElement;
     let workspace: HTMLElement | null = null;
@@ -305,7 +300,7 @@ describe('T360 application routing', () => {
       workspace ??= current;
       expect(current).toBe(workspace);
       expect(current.querySelector('main')?.dataset['mode']).toBe(mode);
-      expect(!!current.querySelector('.sketch-pane:not([hidden]) dxf-editor')).toBe(mode === 'sketch');
+      expect(!!current.querySelector('.sketch-pane:not([hidden]) t360-sketch-editor')).toBe(mode === 'sketch');
       expect(router.url).toBe(path);
       expect(root.querySelector('[aria-label="Main navigation"] [aria-current="page"]')?.textContent)
         .toContain('CAD Workspace');
@@ -331,7 +326,6 @@ describe('T360 application routing', () => {
   });
 
   it('selects XY, edits and finishes a sketch without navigating or remounting the workspace', async () => {
-    useSketchWithoutCanvas();
     const { fixture, router, http, nextRequest, verifiedNavigation } = setup();
     const root: HTMLElement = fixture.nativeElement;
     await verifiedNavigation(router.navigateByUrl('/cad'));
@@ -354,13 +348,15 @@ describe('T360 application routing', () => {
     await fixture.whenStable();
     expect(mode()).toBe('sketch');
     expect(workspace.querySelector('solid-viewport')).toBe(viewport);
-    expect(viewport.querySelector<HTMLElement>('.sketch-surface')?.hidden).toBe(false);
+    expect(viewport.querySelector('.canvas')?.getAttribute('data-sketch-tool')).toBe('select');
+    expect(root.querySelector('t360-sketch-editor canvas')).toBeNull();
+    expect(root.querySelector('aside[aria-label="Model browser"]')?.hasAttribute('hidden')).toBe(false);
     expect(documents.drawing()).toBeNull();
     expect(workspace.querySelector<HTMLElement>('.model-pane')?.hidden).toBe(true);
     const sketchRibbon = workspace.querySelector('.sketch-pane t360-cad-ribbon')!;
     expect(sketchRibbon.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim())
       .toBe('Sketch');
-    const editor: DxfEditor = fixture.debugElement.query(By.directive(DxfEditor)).componentInstance;
+    const editor: SketchEditor = fixture.debugElement.query(By.directive(SketchEditor)).componentInstance;
     expect(editor.sketch.entities).toEqual([]);
     button(sketchRibbon, 'Rectangle').click();
     editor.addDrawingPoint([1, 1]);
@@ -382,14 +378,14 @@ describe('T360 application routing', () => {
     await fixture.whenStable();
     expect(mode()).toBe('model');
     expect(workspace.querySelector('solid-viewport')).toBe(viewport);
-    expect(viewport.querySelector<HTMLElement>('.sketch-surface')?.hidden).toBe(true);
+    expect(viewport.querySelector('.canvas')?.hasAttribute('data-sketch-tool')).toBe(false);
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true }));
     expect(editor.finished).toBe(true);
     button(workspace.querySelector('.model-pane')!, 'Edit Sketch').click();
     await fixture.whenStable();
     expect(mode()).toBe('sketch');
     expect(editor.finished).toBe(false);
-    expect(fixture.debugElement.query(By.directive(DxfEditor)).componentInstance).toBe(editor);
+    expect(fixture.debugElement.query(By.directive(SketchEditor)).componentInstance).toBe(editor);
     expect(documents.drawing()?.sketch.entities).toEqual(plate.entities);
     expect(documents.drawing()?.sketch.edit_state).toBe('finished');
     expect(root.querySelector('solid-workspace')).toBe(workspace);
@@ -399,7 +395,6 @@ describe('T360 application routing', () => {
   });
 
   it('cancels a modified sketch and in-flight solve without writing the document', async () => {
-    useSketchWithoutCanvas();
     const { fixture, router, http, nextRequest, verifiedNavigation } = setup();
     await verifiedNavigation(router.navigateByUrl('/cad'));
     const root: HTMLElement = fixture.nativeElement;
@@ -416,7 +411,7 @@ describe('T360 application routing', () => {
     const model = root.querySelector('.model-pane')!;
     button(model, 'Edit Sketch').click();
     await fixture.whenStable();
-    const editor: DxfEditor = fixture.debugElement.query(By.directive(DxfEditor)).componentInstance;
+    const editor: SketchEditor = fixture.debugElement.query(By.directive(SketchEditor)).componentInstance;
     editor.renameDrawing('Discarded name');
     editor.inspectEntity(line.id);
     editor.property('point', '20', 1, 1);
@@ -452,7 +447,6 @@ describe('T360 application routing', () => {
   });
 
   it('saves a valid open sketch to the project and keeps extrusion unavailable', async () => {
-    useSketchWithoutCanvas();
     const { fixture, router, http, nextRequest, verifiedNavigation } = setup();
     await verifiedNavigation(router.navigateByUrl('/cad'));
     const root: HTMLElement = fixture.nativeElement;
@@ -468,7 +462,7 @@ describe('T360 application routing', () => {
     const openSketch = () => button(root.querySelector('workbench-header')!, 'Open Sketch').click();
     openSketch();
     await fixture.whenStable();
-    const editor: DxfEditor = fixture.debugElement.query(By.directive(DxfEditor)).componentInstance;
+    const editor: SketchEditor = fixture.debugElement.query(By.directive(SketchEditor)).componentInstance;
     const ribbon = root.querySelector('.sketch-pane t360-cad-ribbon')!;
     button(ribbon, 'Line').click();
     editor.addDrawingPoint([0, 0]);
@@ -503,16 +497,15 @@ describe('T360 application routing', () => {
   });
 
   it('clears the CAD presentation and its editor when project or account scope changes', async () => {
-    useSketchWithoutCanvas();
     const { fixture, router, verifiedNavigation } = setup();
     const root: HTMLElement = fixture.nativeElement;
     await verifiedNavigation(router.navigateByUrl('/cad'));
     button(root.querySelector('workbench-header')!, 'Open Sketch').click();
     await fixture.whenStable();
     const scratch = root.querySelector('solid-workspace');
-    expect(scratch?.querySelector('dxf-editor')).not.toBeNull();
+    expect(scratch?.querySelector('t360-sketch-editor')).not.toBeNull();
 
-    const editor: DxfEditor = fixture.debugElement.query(By.directive(DxfEditor)).componentInstance;
+    const editor: SketchEditor = fixture.debugElement.query(By.directive(SketchEditor)).componentInstance;
     const storage = TestBed.inject(WorkspaceStorage);
     const write = vi.spyOn(storage, 'write');
     editor.setTool('line');
@@ -525,7 +518,7 @@ describe('T360 application routing', () => {
     await fixture.whenStable();
     const project = root.querySelector('solid-workspace');
     expect(project).not.toBe(scratch);
-    expect(project?.querySelector('dxf-editor')).toBeNull();
+    expect(project?.querySelector('t360-sketch-editor')).toBeNull();
     expect(write).not.toHaveBeenCalled();
 
     TestBed.inject(AccountSession).setAccount({ ...account, id: 'other-verified-account' });
@@ -536,7 +529,6 @@ describe('T360 application routing', () => {
   });
 
   it('opens a saved project in Sketch or Model using the same CAD destination', async () => {
-    useSketchWithoutCanvas();
     const { fixture, router, nextRequest, verifiedNavigation } = setup();
     const root: HTMLElement = fixture.nativeElement;
     const saved = {
@@ -566,7 +558,7 @@ describe('T360 application routing', () => {
     await verifiedNavigation();
     expect(router.url).toBe('/cad');
     expect(root.querySelector('solid-workspace main')?.getAttribute('data-mode')).toBe('sketch');
-    expect(root.querySelector<HTMLInputElement>('dxf-editor .drawing-name input')?.value)
+    expect(root.querySelector<HTMLInputElement>('t360-sketch-editor .drawing-name input')?.value)
       .toBe('Plate sketch');
 
     await verifiedNavigation(router.navigateByUrl('/projects'));
@@ -582,7 +574,6 @@ describe('T360 application routing', () => {
   });
 
   it('opens the annotated entity and the report measurement in Sketch on /cad', async () => {
-    useSketchWithoutCanvas();
     const { fixture, router, verifiedNavigation } = setup();
     const root: HTMLElement = fixture.nativeElement;
     await verifiedNavigation(router.navigateByUrl('/dimensions'));
@@ -595,7 +586,7 @@ describe('T360 application routing', () => {
     button(root.querySelector('annotation-workspace')!, 'Show source').click();
     await verifiedNavigation();
     expect(router.url).toBe('/cad');
-    const editor = (): DxfEditor => fixture.debugElement.query(By.directive(DxfEditor)).componentInstance;
+    const editor = (): SketchEditor => fixture.debugElement.query(By.directive(SketchEditor)).componentInstance;
     expect(editor().selected).toBe(circle.id);
 
     await verifiedNavigation(router.navigateByUrl('/reports'));

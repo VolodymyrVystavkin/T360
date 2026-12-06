@@ -1,6 +1,6 @@
-# DXF editor MVP
+# DXF exchange in the CAD workspace
 
-Implemented from ARCHITECTURE.md section 6 using Angular, Konva, FastAPI and ezdxf. The tolerance workspace remains available. Open `http://localhost:4200/#dxf` during development, or `http://localhost:8080/#dxf` with Docker Compose.
+Use `/cad` to edit native sketches in the shared Three.js viewport. The legacy `/dxf` entry opens Sketch in that workspace. FastAPI and ezdxf handle import and export. [CAD workspace guide](cad-workspaces.md)
 
 ## Run
 

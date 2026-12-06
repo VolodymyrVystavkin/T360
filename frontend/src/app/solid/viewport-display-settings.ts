@@ -3,6 +3,8 @@ export interface ViewportDisplayOptions {
   readonly showAxes: boolean;
   readonly showOrigin: boolean;
   readonly showIndicator: boolean;
+  readonly showSketches: boolean;
+  readonly sketchBodies: 'muted' | 'solid' | 'hidden';
   /** Spacings are in millimeters, the unit of the solid viewport and kernel. */
   readonly minorSpacing: number;
   readonly majorSpacing: number;
@@ -14,6 +16,8 @@ export const defaultViewportDisplay: ViewportDisplayOptions = {
   showAxes: true,
   showOrigin: true,
   showIndicator: true,
+  showSketches: true,
+  sketchBodies: 'muted',
   minorSpacing: 10,
   majorSpacing: 50,
   adaptiveSpacing: true,

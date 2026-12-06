@@ -1,5 +1,17 @@
 # Architecture Decision Records
 
+## ADR-011 — Native sketches in the persistent CAD scene
+
+**Accepted 2026-12-05.** Supersedes the Konva renderer and overlay decisions in ADR-001, ADR-004, ADR-005, ADR-006, ADR-007 and the T360-004/T360-005 presentation. The earlier decisions still govern compatible geometry, annotation and transaction behavior.
+
+T360 will display the model and its sketches in the same persistent Three.js scene at `/cad`. Editing uses a contextual ribbon and the existing Model Browser and Properties area. The viewport owns the camera, projection and pointer dispatch. Work plane selection resolves the native sketch basis. Changing the view leaves the document and editing mode independent. Top looks down on world XY in orthographic projection, and starting or editing a sketch saves the model camera for restoration on exit.
+
+Exact sketch-local coordinates and stable IDs remain in the shared CAD document. A camera ray intersects the assigned plane and the resulting coordinates are expressed in sketch units. Three.js geometry represents display-only curves, highlights, construction geometry, dimensions, constraints and previews. Projected DOM labels share the same camera. The viewport renders solid bodies in a muted, transparent style during sketch editing and keeps the previous solid display available throughout the transaction.
+
+The first correction supports the world XY work plane and the existing sketch. The Release 1 adapter continues to read and write the current one-sketch server payload. Face attachment and XZ/YZ editing require later changes to the geometry and feature contracts. Finish/Save publish a validated transaction. Cancel and workspace exit discard it. Native modeling uses the existing SciPy solver and the build123d/OpenCASCADE kernel. ezdxf remains the DXF exchange boundary.
+
+The migration ports and regression-tests geometry, annotations and interaction before removing the legacy drawing surface and dependency. It uses the locked Three.js package and adds no production dependency. The workflow references are public product behavior, implemented with T360's existing interface. [Inventor sketch workflow](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-Help/files/GUID-E96FB3C4-136B-4551-BF45-F54594543ECB.htm) [Onshape sketch orientation](https://cad.onshape.com/help/Content/View/orient_normal_to_sketch_on_edit.htm) [Corrective steps](PROJECT_PLAN.md#native-viewport-correction)
+
 ## ADR-010 — Modeling and engineering workspaces
 
 **Date:** 2026-12-02

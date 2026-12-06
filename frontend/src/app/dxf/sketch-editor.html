@@ -1,7 +1,6 @@
-<div class="editor" [class.embedded]="viewport()">
+<div class="editor">
   <sketch-ribbon
     [state]="ribbonState"
-    [integrated]="integrated"
     (toolChange)="setTool($event)"
     (arcChange)="chooseArcMethod($event)"
     (constructionChange)="construction = $event"
@@ -61,15 +60,6 @@
       ><button title="Redo (Ctrl/Cmd+Y or Ctrl/Cmd+Shift+Z)" (click)="redo()" [disabled]="!canRedo">
         ↷ Redo</button
       >
-      @if (!integrated) {
-        <button (click)="save()" [disabled]="busy || savePending()">
-          @if (saving(); as task) {
-            <t360-inline-loader /> {{ task.message }}
-          } @else {
-            Save
-          }
-        </button>
-      }
       <button (click)="restore()" [disabled]="busy">Restore</button>
     </div>
   </div>
@@ -123,29 +113,6 @@
     </div>
   }
 
-  @if (!viewport()) {
-    <div
-      class="workspace"
-      [class.left-closed]="!leftPanelOpen"
-      [class.right-closed]="!rightPanelOpen"
-    >
-      <ng-container [ngTemplateOutlet]="drawingPanel" />
-      <div class="viewport">
-        <div
-          #canvas
-          class="canvas"
-          [class.pan-cursor]="tool === 'pan'"
-          [class.draw-cursor]="tool !== 'pan' && tool !== 'select'"
-          [inert]="drawingPending()"
-          [attr.aria-busy]="drawingPending()"
-          role="application"
-          aria-label="DXF drawing canvas. Choose a drawing tool and click two points. Use properties for numeric editing."
-        ></div>
-        <ng-container [ngTemplateOutlet]="viewportHud" />
-      </div>
-      <ng-container [ngTemplateOutlet]="propertiesPanel" />
-    </div>
-  }
   <div class="status" role="status">
     <div class="status-message">
       <span class="status-dot" [class.processing]="busy"></span>{{ message }}
@@ -492,7 +459,7 @@
       [busy]="busy"
       [result]="constraintResult"
       (solve)="solveConstraints($event)"
-      (select)="highlightGeometry($event)"
+      (constraintGeometrySelected)="highlightGeometry($event)"
     />
     <details class="entity-explorer">
       <summary>Entity explorer · {{ sketch.entities.length }}</summary>
@@ -520,11 +487,6 @@
       </label>
       <button type="button" (click)="exportNative()" [disabled]="busy">Export native sketch</button>
       <button (click)="demo()" [disabled]="busy">Load example</button>
-      @if (!integrated) {
-        <button (click)="fresh()" [disabled]="busy">New drawing</button>
-        <button (click)="save()">Save in browser</button>
-        <button (click)="restore()">Restore saved drawing</button>
-      }
     </details>
     <div class="note">
       <strong>Geometry you can edit</strong>

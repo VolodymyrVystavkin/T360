@@ -10,6 +10,8 @@ The deployed browser bundle, a redistributed container and a build/test toolchai
 
 ## Frontend
 
+The 2026-12-05 native viewport correction removed `konva@10.9.1` from the manifest and lockfile after porting its behavior. The scene and stroke helpers use the existing locked `three@0.187.0`, with its MIT license verified in the installation and corresponding upstream release. This correction adds no production dependencies. The historical inventory below describes the audited baseline. [Three.js r187 license](https://github.com/mrdoob/three.js/blob/r187/LICENSE)
+
 The table uses exact locked versions. For packages verified from published tarballs, the listed entry under `node_modules/<package>` is the publisher's embedded license document extracted by `npm ci` using the lock's `resolved` and `integrity` values.
 
 | Direct package | Locked version | Verified core license and evidence |

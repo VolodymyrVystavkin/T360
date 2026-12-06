@@ -3,12 +3,9 @@
   color: var(--text);
 }
 .editor {
-  padding: 20px;
+  padding: 0.5rem 0.75rem;
   max-width: 2100px;
   margin: auto;
-}
-.editor.embedded {
-  padding: 0.5rem 0.75rem;
 }
 .titlebar {
   display: flex;
@@ -58,23 +55,6 @@
 .sketch-summary span {
   font-size: 11px;
   color: var(--text-secondary);
-}
-.workspace {
-  display: grid;
-  grid-template-columns: 230px minmax(240px, 1fr) 270px;
-  border: 1px solid var(--border);
-  min-height: 480px;
-  height: calc(100dvh - 430px);
-  transition: grid-template-columns var(--motion);
-}
-.workspace.left-closed {
-  grid-template-columns: minmax(240px, 1fr) 270px;
-}
-.workspace.right-closed {
-  grid-template-columns: 230px minmax(240px, 1fr);
-}
-.workspace.left-closed.right-closed {
-  grid-template-columns: 1fr;
 }
 aside {
   padding: 16px;
@@ -142,26 +122,6 @@ aside {
 }
 .add-layer button {
   margin-top: 5px;
-}
-.viewport {
-  position: relative;
-  min-height: 480px;
-  background: var(--cad-bg);
-  overflow: hidden;
-}
-.canvas {
-  position: absolute;
-  inset: 0;
-  touch-action: none;
-}
-.pan-cursor {
-  cursor: grab;
-}
-.pan-cursor:active {
-  cursor: grabbing;
-}
-.draw-cursor {
-  cursor: crosshair;
 }
 .canvas-label,
 .canvas-bottom {
@@ -301,16 +261,8 @@ ui-state {
   .editor {
     padding: 16px 12px;
   }
-  .workspace {
-    height: auto;
-  }
 }
 @media (max-width: 760px) {
-  .workspace,
-  .workspace.left-closed,
-  .workspace.right-closed {
-    grid-template-columns: minmax(200px, 1fr);
-  }
   aside {
     max-height: 400px;
   }
@@ -318,9 +270,6 @@ ui-state {
     grid-column: 1;
     border-left: 0;
     border-top: 1px solid var(--border);
-  }
-  .viewport {
-    min-height: 480px;
   }
   .canvas-bottom {
     font-size: 9px;

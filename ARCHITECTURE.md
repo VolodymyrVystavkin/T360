@@ -1,8 +1,9 @@
 # Engineering Workbench — System Architecture
 
 **Status:** Proposed architecture for review  
-**Updated:** 2026-11-10  
-**Scope:** Browser-based 2D DXF editing, tolerance analysis, parametric 3D CAD, engineering evidence agents, and optional CFD/GPU workflows.
+**Updated:** 2026-12-05
+
+**Scope:** Native sketch and solid modeling, DXF and STEP exchange, tolerance analysis, engineering evidence agents, and optional CFD/GPU workflows.
 
 > This document defines the proposed technical design. `PROJECT_PLAN.md` defines the delivery requirements; `AGENTS.md` defines instructions for coding agents; Architecture Decision Records (ADRs) record approved decisions. Where those documents disagree, do not silently override them: open an issue or ADR for review.
 
@@ -29,7 +30,7 @@
 ## 2. Architecture principles
 
 - **Separation of concerns:** Angular owns interaction; FastAPI owns file validation, persistence, and engineering services.
-- **Geometry vs. presentation:** A drawing is a model of entities and constraints, not merely pixels on a canvas. Three.js/Konva visual output is not authoritative geometry.
+- A CAD document owns exact entities, constraints, revisions and feature recipes. The persistent Three.js scene owns their display, camera and pointer projection.
 - **Engineering correctness:** Units, tolerances, revisions, provenance, and assumptions are explicit. Never infer an unspecified dimension as a verified measurement.
 - **Interchange vs. native state:** DXF and STEP are interchange formats. Native JSON/database state preserves stable entity IDs, edit commands, feature intent, and revision history.
 - **AI as orchestrator:** Agents call deterministic, validated services and must not fabricate geometry, calculations, or sources.
@@ -42,7 +43,7 @@
 |---|---|---|---|
 | Frontend | Angular + TypeScript | Routes, forms, application state, project UI | Weeks 1–2 |
 | UI | Angular Material | Toolbars, dialogs, property panels, tables | Weeks 1–2 |
-| 2D editing | Konva.js | Canvas interaction, pan/zoom, handles, selections | DXF MVP |
+| Sketch interaction | Angular + Three.js | Work-plane selection, sketch commands and presentation in the persistent CAD viewport | ADR-011 |
 | DXF preview | Optional `vagran/dxf-viewer` | Reference viewer for supported DXF entities; not an editor | DXF MVP evaluation |
 | Backend | FastAPI + Pydantic | Typed REST endpoints, uploads, errors, schemas | Week 1 |
 | DXF I/O | ezdxf | Read/write DXF entities, layers, annotations | DXF MVP |
@@ -51,7 +52,7 @@
 | Units | Pint | Dimensional analysis and conversion | Week 1 |
 | Tolerance analysis | NumPy + SciPy | Worst-case, RSS, Monte Carlo, optimization | Weeks 1–2 |
 | Parametric 3D | build123d on OpenCASCADE/OCCT | B-Rep solids, booleans, volumes, STEP I/O | Weeks 3–4 |
-| 3D visualization | Three.js | Display GLB/glTF or another approved tessellated format | Weeks 3–4 |
+| CAD visualization | Three.js | One scene for exact-kernel tessellation, sketch curves, reference geometry and previews | ADR-011 |
 | Database | PostgreSQL (proposed) | Projects, revisions, entities, audit metadata | Add when needed |
 | File storage | Local managed directory initially; object storage later | DXF, STEP, mesh, reports | Progressive |
 | Background work | Bounded worker process; Celery + Redis if needed | CAD/CFD jobs, cancellation, resource caps | Weeks 3–6 |
@@ -69,8 +70,8 @@
 flowchart TB
     User[Engineer / reviewer] --> Angular[Angular application]
     subgraph Browser
-      Angular --> Editor[2D sketch editor / Konva]
-      Angular --> Viewer[3D viewer / Three.js]
+      Angular --> Document[CAD document and sketch transactions]
+      Document --> Viewer[Persistent Three.js CAD viewport]
       Angular --> Chat[Engineering agent UI]
     end
     Angular -->|HTTPS / JSON / files| API[FastAPI API]
@@ -92,10 +93,10 @@ flowchart TB
     CAD --> Files
     Jobs --> Files
     Retrieval --> Vector[(Versioned vector index)]
-    CAD -->|tessellated GLB| Viewer
+    CAD -->|tessellated faces and edges| Viewer
 ```
 
-The 2D editor uses its own normalized geometry state. The backend exports DXF and validates imported DXF. Browser rendering does **not** imply that all DXF entity semantics have been preserved.
+The CAD document is the source for Sketch, Model, project persistence and analysis. The backend validates native geometry and handles DXF interchange. DXF imports report unsupported semantics.
 
 ## 5. Repository layout
 
@@ -169,17 +170,14 @@ engineering-workbench/
 
 Directories are planned boundaries, not a requirement to create empty packages on Day 1. Add code only when the corresponding feature is implemented.
 
-## 6. DXF editor: core design
+## 6. Native sketch editing and DXF interoperability
 
 ### 6.1 User workflow
 
-1. User creates a new sketch or uploads a `.dxf` file.
-2. FastAPI checks file size/type and parses DXF in a restricted process with ezdxf.
-3. Supported DXF entities are normalized into the application's editable sketch schema; unsupported entities are reported, not silently discarded.
-4. Angular renders normalized geometry using Konva.js and displays layers, properties, and dimensions.
-5. User selects, draws, moves, rotates, trims (when implemented), deletes, measures, or changes geometry.
-6. Commands update local state and undo/redo history. Save sends a validated revision to FastAPI.
-7. Export regenerates DXF from the internal model and reports any entity/annotation loss or unsupported semantics.
+1. Start or edit an XY sketch inside `/cad`. The viewport saves the model camera, aligns to the sketch plane and presents sketch tools beside the Model Browser and Properties area.
+2. Commands edit a staged native CAD document and have a scoped undo history. Finish and Save publish validated geometry. Cancel discards the draft and restores the prior model view.
+3. Model displays committed sketches alongside solid bodies. Profile inspection enables modeling from recognized closed profiles. The exact kernel replays feature recipes and returns display geometry.
+4. Optional DXF import uses FastAPI and ezdxf to normalize supported entities. DXF export derives interchange output from native geometry and reports unsupported semantics.
 
 ### 6.2 Initial supported entities
 
@@ -226,9 +224,15 @@ The example is a sketch payload, **not** a complete DXF document. DXF import mus
 - Validate constraints, residuals, degrees of freedom, and non-convergence; do not claim a sketch is fully constrained based only on dimension labels.
 - Preserve unsupported DXF content only if a verified round-trip strategy exists; otherwise report loss before save/export.
 
+### Shared native viewport
+
+`frontend/src/app/solid/viewport.ts` owns the single Three.js scene, renderer, camera and pointer dispatch. `frontend/src/app/solid/workspace-state.ts` controls editing mode independently of camera orientation and projection. `frontend/src/app/cad-document/` owns work-plane association and committed geometry. `frontend/src/app/dxf/sketch-edit-session.ts` and `sketch-transactions.ts` stage validated native commands and undo history.
+
+Screen pixels convert to normalized device coordinates. The camera ray intersects world XY, including the viewport's floating-origin offset. The result is converted from kernel millimeters to sketch-local units. Solid faces and edges, committed and active sketches, construction geometry, dimension leaders, constraints, annotations, selection and command previews occupy distinct scene groups. Labels, exact input and controls can use projected DOM elements. Model display meshes have no write path to the CAD document. [ADR-011](ADR.md#adr-011--native-sketches-in-the-persistent-cad-scene)
+
 ### 6.5 Implemented annotation subset (2026-11-10)
 
-See [ADR-001](ADR.md) and the [annotation guide](docs/annotations.md). The current implementation lives in `frontend/src/app/dxf/` and `backend/app/dxf/`, preserving the existing Angular/Konva/FastAPI/ezdxf stack rather than creating the proposed directory tree prematurely.
+See [ADR-001](ADR.md) and the [annotation guide](docs/annotations.md). The original annotation increment used Angular/Konva and FastAPI/ezdxf. The annotation model and validation remain in `frontend/src/app/dxf/` and `backend/app/dxf/`. ADR-011 replaces its rendering method.
 
 The native schema now has separate `entities` and `annotations`, explicit deduplicated `layers`, and persistent `hidden_layers`. Every drawing includes `Geometry` and `ASME Y14.5`. The latter is a dedicated annotation layer, not a claim of ASME certification. Legacy browser sketches receive default empty annotation state during load.
 
@@ -236,7 +240,7 @@ Annotations have stable IDs, a restricted type, geometry references, derived nom
 
 Auto Dimension handles circles (diameter), arcs (radius), lines (horizontal, vertical or aligned), closed-profile bounding extents and isolated axis-aligned four-line rectangles. Manual tools add radius, diameter, projected/aligned and two-line angular dimensions. Parallel/coincident/zero-length angular pairs are rejected. Closed polylines are treated as bounding profiles, not assumed rectangles. Dimensions never become geometric constraints.
 
-Konva renders annotation lines, leaders, extensions, arrows and labels without adding geometry entities. Deterministic placement tries increasing offsets and reports approximate label-box collisions. Leaders may still overlap and require manual adjustment. Label and arrow pixel clamps preserve readability without changing model measurements. Layer visibility, manual placement, precision, styles, explicit tolerances and visibly marked overrides are editable.
+Annotation lines, leaders, extensions, arrows and labels are presentation objects. Deterministic placement tries increasing offsets and reports approximate label-box collisions. Leaders may still overlap and require manual adjustment. Label and arrow pixel clamps preserve readability without changing model measurements. Layer visibility, manual placement, precision, styles, explicit tolerances and visibly marked overrides are editable.
 
 Python validates measurements independently of client-provided nominal values before DXF export. Existing endpoints exchange real DXF DIMENSION entities with anonymous graphical blocks for linear/aligned/radius/diameter/two-line-angular cases. T360 XDATA preserves validated native geometry/annotation links. External dimensions with unambiguous supported references and unit-scale styles are imported; unsupported or ambiguous definitions/styles receive warnings. Export rejects invalid/orphan annotations and unspecified drawing units. No speculative annotation inference, design tolerances, GD&T, datums or certification are implemented.
 
@@ -417,11 +421,11 @@ The DXF editor is a proposed parallel product capability. It must not displace t
 Suggested ADR topics (all **proposed** until accepted):
 
 1. Angular + FastAPI as application boundaries.
-2. Konva.js for interactive 2D sketch editing; evaluate DXF viewer separately.
+2. Three.js for native sketch and solid presentation in one scene. [ADR-011](ADR.md#adr-011--native-sketches-in-the-persistent-cad-scene)
 3. ezdxf for DXF import/export and internal JSON as editable native state.
 4. Pint for mandatory engineering unit validation.
 5. build123d/OCCT for server-side B-Rep geometry and STEP processing.
-6. Three.js for mesh visualization, with geometry calculations on the server.
+6. Build solid geometry on the server and use the resulting tessellation for display.
 7. PostgreSQL and managed file storage when persistent projects are required.
 8. LangGraph as a bounded orchestration layer, separate from deterministic services.
 9. OpenFOAM vs SU2 and LanceDB vs Qdrant selection based on measured requirements.
@@ -433,7 +437,6 @@ Each ADR should state context, alternatives, decision, trade-offs, status, and v
 
 - Angular: https://angular.dev/
 - Angular Material: https://material.angular.dev/
-- Konva.js: https://konvajs.org/docs/
 - DXF viewer reference: https://github.com/vagran/dxf-viewer
 - ezdxf: https://ezdxf.readthedocs.io/
 - FastAPI: https://fastapi.tiangolo.com/

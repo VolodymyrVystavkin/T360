@@ -105,6 +105,7 @@ describe('shared CAD document', () => {
       units: 'in',
     });
     expect(store.sketchFinished()).toBe(true);
+    expect(store.document()!.sketches[0].plane).toBe('XY');
     const projected = store.drawing()!.sketch;
     expect(Object.isFrozen(projected.entities[0].points[0])).toBe(true);
     expect(() => {
@@ -112,6 +113,21 @@ describe('shared CAD document', () => {
     }).toThrow(TypeError);
     expect(store.features().map((feature) => feature.id)).toEqual(['plate-extrude', 'hole-cut']);
     expect(localStorage.getItem('t360-cad-document')).toBeNull();
+  });
+
+  it('defaults old schema-1 document planes to XY and rejects unsupported plane attachments', () => {
+    const draft = fromLegacyProject(legacyProject());
+    const old = structuredClone(draft);
+    Reflect.deleteProperty(old.document!.sketches[0], 'plane');
+    store.load(old);
+    expect(store.document()!.sketches[0].plane).toBe('XY');
+    expect(toLegacyProject(store.snapshot()).sketch?.plane).toBe('XY');
+
+    const wrong = structuredClone(draft);
+    Reflect.set(wrong.document!.sketches[0], 'plane', 'XZ');
+    const before = store.snapshot();
+    expect(() => store.load(wrong)).toThrow('XY sketch plane');
+    expect(store.snapshot()).toBe(before);
   });
 
   it('ignores legacy solid history for a different drawing', () => {

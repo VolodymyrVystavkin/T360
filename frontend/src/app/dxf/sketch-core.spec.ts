@@ -1,22 +1,22 @@
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { DxfEditor } from './editor';
-import { seedSketch } from './editor-test-support';
+import { SketchEditor } from './sketch-editor';
+import { seedLegacySketch, seedSketch } from './editor-test-support';
 import { CadDocumentStore } from '../cad-document/store';
 import { newEntity, normalizeSketch } from './model';
 import { geometryError } from './geometry-validation';
 import { findSnap } from './snapping';
 
 describe('sketch core transactions and exact input', () => {
-  let editor: DxfEditor;
+  let editor: SketchEditor;
   beforeEach(() => {
     localStorage.clear();
     TestBed.configureTestingModule({
-      imports: [DxfEditor],
+      imports: [SketchEditor],
       providers: [provideHttpClient(), provideHttpClientTesting()],
     });
-    editor = TestBed.createComponent(DxfEditor).componentInstance;
+    editor = TestBed.createComponent(SketchEditor).componentInstance;
   });
   function exact(text: string) {
     editor.coordinateInput = text;
@@ -184,7 +184,7 @@ describe('sketch core transactions and exact input', () => {
     editor.autoDimensions();
     expect(editor.sketch.annotations).toHaveLength(0);
     editor.fit = () => {};
-    editor.save();
+    seedLegacySketch(editor);
     seedSketch(editor, (draft) => { draft.entities = []; });
     editor.restore();
     expect(editor.sketch.plane).toBe('XY');

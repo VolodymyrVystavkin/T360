@@ -27,7 +27,7 @@
 }
 .app-menu {
   display: flex;
-  gap: 2px;
+  gap: 4px;
 }
 .account-menu { position: relative; }
 .account-menu summary { cursor: pointer; list-style: none; }
@@ -45,7 +45,8 @@
   padding: 8px 10px;
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 0.8125rem;
+  min-height: 40px;
   list-style: none;
   cursor: pointer;
 }
@@ -129,7 +130,9 @@
   z-index: 50;
   left: 0;
   top: calc(100% + 8px);
+  width: max-content;
   min-width: 240px;
+  max-width: min(320px, calc(100vw - 24px));
   padding: 6px;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -146,6 +149,7 @@
   color: var(--text);
   border-radius: var(--radius-sm);
   font-size: 13px;
+  white-space: normal;
 }
 .dropdown button:hover {
   background: var(--brand-subtle);
@@ -191,6 +195,19 @@ aside p {
   .app-menu {
     margin-left: auto;
   }
+  .app-menu details:nth-child(2) .dropdown {
+    left: auto;
+    right: 0;
+  }
+  .app-menu .dropdown {
+    width: min(280px, calc(100vw - 24px));
+  }
+  .account-menu {
+    margin-left: auto;
+  }
+  .account-menu .dropdown {
+    width: min(280px, calc(100vw - 24px));
+  }
   .open-editor {
     display: none;
   }
@@ -199,6 +216,10 @@ aside p {
   }
   .document-bar {
     padding: 8px 12px;
+    min-width: 0;
+  }
+  .drawing-tab {
+    min-width: 0;
   }
   .document-hint {
     display: none;

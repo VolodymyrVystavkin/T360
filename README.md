@@ -55,6 +55,12 @@ docker compose build
 python3 tests/smoke.py http://localhost:8080
 ```
 
+Run the driven-sketch browser regression with Node 22 and Chrome or Chromium against a disposable development stack with Mailpit. Set `CHROME_BIN` if your browser executable is named differently from `google-chrome`.
+
+```bash
+node tests/browser/sketch-regeneration.mjs http://localhost:8080 http://localhost:8025
+```
+
 The Angular production output is `frontend/dist/frontend/browser`. Backend tests cover formulas, signed coefficients, zero variation, repeatability, distribution statistics, histogram conservation, yield, API responses, and input rejection. Frontend tests cover rendering, HTTP payloads, results, error recovery, and invalid specifications.
 
 ## Repository
@@ -113,8 +119,8 @@ and the measurement panel links the exact source geometry to 2D tolerance studie
 See the [CAD workspace guide](docs/cad-workspaces.md) and
 [OpenCADStudio architecture and licensing analysis](docs/reference/opencadstudio-analysis.md).
 
-**3D Model** uses build123d and Open CASCADE for solid operations and STEP exchange,
-with Three.js for viewing. **Dimensions & GD&T** links structured annotations and datum
+**Model** uses build123d and Open CASCADE for solid operations and STEP exchange.
+Sketch and Model share the persistent Three.js viewport. **Dimensions & GD&T** links structured annotations and datum
 records to sketch entities. **Reports** opens completed geometry studies and CAD tolerance results.
 
 Open **http://localhost:4200/cad** (development) or **http://localhost:8080/cad** (Docker) for the CAD workspace. Start an XY sketch from the Model ribbon or open an existing drawing in Sketch. Import and export supported DXF geometry, draw lines, circles and rectangles, edit numeric properties, measure, manage layers, undo and redo, and save to your project. Open the tolerance workspace from the navigation.
@@ -123,13 +129,13 @@ Install the updated backend requirements and run `npm ci` in `frontend`, or rebu
 
 ## Automatic engineering annotations
 
-In the DXF editor, click **Auto Dimension · All**, or select geometry (Shift-click for multiple entities) and use **Auto · Selected**. Manual **Dimension**, **Diameter**, **Radius**, and **Angular Dimension** tools are also available. Select a dimension to edit placement, style, precision, explicit tolerance or a visibly marked text override. Geometry edits update measurements; undo/redo and browser save/restore retain annotations.
+In Sketch, click **Auto Dimension · All**, or select geometry (Shift-click for multiple entities) and use **Auto · Selected**. Manual **Dimension**, **Diameter**, **Radius**, and **Angular Dimension** tools are also available. Select a dimension to edit placement, style, precision, explicit tolerance or a visibly marked text override. Geometry edits update measurements. Undo, redo and project saves retain annotations.
 
 The dedicated **ASME Y14.5** layer can be toggled independently. Its name is not a compliance claim. Export writes real DXF dimensions; unsupported import definitions/styles are reported. See [annotation instructions and limitations](docs/annotations.md) and [ADR-001](ADR.md). Rebuild containers with `docker compose up --build -d` to apply the updated frontend and backend.
 
 ## Analyze tolerances from CAD
 
-In the DXF Editor, click **Analyze Tolerances** to transfer the current drawing, including unsaved edits, into **Imported CAD Features** on the existing Tolerance Analysis page. Choose measurement rows, enter missing tolerances and assign signed coefficients. The program generates the relationship automatically; calculating with no selection uses all valid features with specified tolerances. Changed sources and text overrides still require review. Worst-case runs independently; Monte Carlo and the RSS tolerance index require explicit independent uniform assumptions. Source buttons reopen and highlight the geometry or original annotation.
+Finish or save the sketch, then reopen the committed sketch and choose **Analyze Tolerances**. In **Imported CAD Features**, choose measurement rows, enter missing tolerances and assign signed coefficients. The program generates the relationship automatically. Calculating with no selection uses all valid features with specified tolerances. Changed sources and text overrides still require review. Worst-case runs independently, and Monte Carlo and the RSS tolerance index require explicit independent uniform assumptions. Source buttons reopen and highlight the geometry or original annotation.
 
 Working drawings and CAD drafts persist in this browser. Revisions and source signatures detect stale inputs; refresh updates measurements and requires review of changed sources. Units must be explicitly assigned, with Pint conversion for result units. Geometry never supplies invented tolerances. See [supported geometry/dimensions, workflow and limitations](docs/cad-tolerance-workflow.md) and [ADR-002](ADR.md). Install updated backend requirements (including Pint) or rebuild containers before using the bridge. Try the deliberately synthetic [acceptance DXF](tests/fixtures/cad-clearance.dxf): its three explicit component dimensions produce +0.20 mm nominal clearance and [−0.05, +0.45] mm worst-case bounds after defining Housing − Shaft − Spacer.
 

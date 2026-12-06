@@ -24,11 +24,14 @@ import {
   HemisphereLight,
   Line,
   LineBasicMaterial,
+  LineLoop,
   Mesh,
+  MeshBasicMaterial,
   MeshStandardMaterial,
   OrthographicCamera,
   PerspectiveCamera,
   Plane,
+  PlaneGeometry,
   Quaternion,
   Raycaster,
   Scene,
@@ -37,13 +40,19 @@ import {
   WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { BehaviorSubject } from 'rxjs';
-import { millimetersPerUnit, type Point } from '../dxf/model';
+import type { DocumentSketch } from '../cad-document/model';
+import { xyWorkPlane, type WorkPlane } from '../cad-document/work-plane';
+import type { Point } from '../dxf/model';
+import type { SketchTool } from '../dxf/sketch-workspace';
+import { findSnap } from '../dxf/snapping';
 import { cadTheme } from '../ui/canvas-theme';
 import { UiPreferences } from '../ui/preferences';
 import { EngineeringReferences } from './engineering-references';
 import { ModelResult, Pick, PickMode, Vector } from './model';
 import { OrientationIndicator } from './orientation-indicator';
+import { SketchAnnotations, type SketchMark } from './sketch-annotations';
+import { NativeSketchGraphics, sketchMillimeters, type SketchDrawing } from './sketch-graphics';
+import { SketchPreviews, type SketchPreview } from './sketch-previews';
 import { ViewCubeComponent } from './view-cube';
 import {
   NavigationFrame,
@@ -57,7 +66,8 @@ import {
 import { ViewportDisplayOptions, defaultViewportDisplay } from './viewport-display-settings';
 import type {
   SketchViewport,
-  SketchViewportFrame,
+  SketchInput,
+  SketchPointer,
   ViewportCameraState,
   ViewportInteraction,
 } from './viewport-controls';
@@ -74,6 +84,26 @@ interface ReferenceLabel {
   readonly y: number;
 }
 
+interface SketchGesture {
+  pointerId: number;
+  start: Point;
+  last: Point;
+  pan: boolean;
+  moved: boolean;
+}
+
+interface ProjectedMark extends SketchMark {
+  x: number;
+  y: number;
+}
+
+interface AnnotationDrag {
+  id: string;
+  screen: Point;
+  plane: Point;
+  move: (id: string, delta: Point) => void;
+}
+
 export const SOLID_VIEWPORT_RENDERER = new InjectionToken<() => WebGLRenderer>(
   'Solid viewport renderer factory',
   { factory: () => () => new WebGLRenderer({ antialias: true }) },
@@ -86,15 +116,21 @@ export const SOLID_VIEWPORT_RENDERER = new InjectionToken<() => WebGLRenderer>(
     <div
       #canvas
       class="canvas"
-      [inert]="interaction() !== 'model' || pointerBlocked()"
-      aria-label="CAD model canvas"
+      [inert]="pointerBlocked() || (interaction() === 'sketch' && !sketchInput())"
+      [attr.data-sketch-tool]="interaction() === 'sketch' && sketchInput() ? sketchTool() : null"
+      [attr.aria-label]="interaction() === 'sketch' ? 'XY sketch viewport' : 'CAD model canvas'"
+      [attr.aria-busy]="pointerBlocked()"
       (pointerdown)="begin($event)"
+      (pointermove)="moveSketchPointer($event)"
       (pointerup)="pick($event)"
-      (pointercancel)="anchor = undefined"
+      (pointerleave)="leaveSketchPointer()"
+      (pointercancel)="cancelPointer()"
+      (wheel)="scrollSketch($event)"
+      (contextmenu)="sketchMenu($event)"
     ></div>
     @if (unavailable()) {
-      <p role="status" [hidden]="interaction() === 'sketch'">
-        WebGL 2 is required for the 3D preview. Kernel measurements remain available.
+      <p role="status">
+        WebGL 2 is required for the CAD viewport. Kernel measurements remain available.
       </p>
     } @else {
       <div class="reference-labels" aria-hidden="true">
@@ -117,15 +153,29 @@ export const SOLID_VIEWPORT_RENDERER = new InjectionToken<() => WebGLRenderer>(
         (home)="home()"
       />
     }
-    <div
-      #sketchSurface
-      class="sketch-surface"
-      [hidden]="interaction() !== 'sketch'"
-      [inert]="pointerBlocked()"
-      [attr.aria-busy]="pointerBlocked()"
-      role="application"
-      aria-label="XY sketch canvas"
-    ></div>
+    <div class="sketch-labels" (wheel)="scrollSketch($event)">
+      @for (label of sketchLabels(); track label.id) {
+        @let offset = annotationOffset(label.annotationId);
+        @if (label.annotationId && sketchTool() === 'select') {
+          <button type="button" class="sketch-label dimension" [class.boxed]="label.boxed"
+            [attr.data-annotation]="label.annotationId"
+            [disabled]="pointerBlocked()"
+            [style.left.px]="label.x + offset[0]" [style.top.px]="label.y + offset[1]"
+            [style.color]="label.color" [style.font-size.px]="label.fontSize"
+            (pointerdown)="beginLabelDrag(label.annotationId, $event)"
+            (pointermove)="moveLabelDrag($event)" (pointerup)="finishLabelDrag($event)"
+            (pointercancel)="clearAnnotationDrag()" (click)="selectAnnotation(label)">
+            {{ label.cells[0] }}
+          </button>
+        } @else {
+          <span class="sketch-label" [class]="label.kind" [class.boxed]="label.boxed"
+            [style.left.px]="label.x" [style.top.px]="label.y" [style.color]="label.color"
+            [style.font-size.px]="label.fontSize" [title]="label.title ?? ''">
+            @for (cell of label.cells; track $index) { <span>{{ cell }}</span> }
+          </span>
+        }
+      }
+    </div>
     <ng-content />
   `,
   styles: `
@@ -140,22 +190,12 @@ export const SOLID_VIEWPORT_RENDERER = new InjectionToken<() => WebGLRenderer>(
       height: 100%;
       touch-action: none;
     }
-    .sketch-surface {
-      position: absolute;
-      inset: 0;
-      overflow: hidden;
-      touch-action: none;
-    }
-    .sketch-surface[data-tool='pan'] {
-      cursor: grab;
-    }
-    .sketch-surface[data-tool='pan']:active {
-      cursor: grabbing;
-    }
-    .sketch-surface[data-tool]:not([data-tool='pan'], [data-tool='select']) {
+    .canvas[data-sketch-tool='pan'] { cursor: grab; }
+    .canvas[data-sketch-tool='pan']:active { cursor: grabbing; }
+    .canvas[data-sketch-tool]:not([data-sketch-tool='pan'], [data-sketch-tool='select']) {
       cursor: crosshair;
     }
-    :host:has(.sketch-surface:not([hidden])) t360-orientation-indicator {
+    :host:has(.canvas[data-sketch-tool]) t360-orientation-indicator {
       inset-block-end: 32px;
     }
     .reference-labels {
@@ -199,6 +239,37 @@ export const SOLID_VIEWPORT_RENDERER = new InjectionToken<() => WebGLRenderer>(
       border-radius: 50%;
       background: currentColor;
     }
+    .sketch-labels {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      pointer-events: none;
+    }
+    .sketch-label {
+      position: absolute;
+      display: inline-flex;
+      padding: 2px 4px;
+      transform: translate(-50%, -50%);
+      border: 1px solid transparent;
+      border-radius: 2px;
+      background: var(--cad-bg);
+      white-space: pre;
+      font-family: var(--mono);
+      line-height: 1.15;
+    }
+    button.sketch-label {
+      pointer-events: auto;
+      touch-action: none;
+      cursor: move;
+    }
+    .sketch-label.boxed { border-color: currentColor; }
+    .sketch-label.engineering {
+      transform: translate(0, -50%);
+      padding: 0;
+    }
+    .engineering span { padding: 3px 4px; }
+    .engineering span + span { border-inline-start: 1px solid currentColor; }
+    .sketch-label.constraint { transform: translate(0, 0); }
     view-cube {
       position: absolute;
       z-index: 1;
@@ -221,12 +292,10 @@ export class SolidViewport implements AfterViewInit, OnChanges, OnDestroy, Sketc
   pointerBlocked = input(false);
   sketchUnits = input<string | null>(null);
   sketchGrid = input(true);
+  committedSketches = input<readonly DocumentSketch[]>([]);
   selected = output<Pick | null>();
+  planeSelected = output<WorkPlane>();
   @ViewChild('canvas') host!: ElementRef<HTMLDivElement>;
-  @ViewChild('sketchSurface', { static: true }) private overlay!: ElementRef<HTMLDivElement>;
-  get sketchSurface() {
-    return this.overlay.nativeElement;
-  }
   unavailable = signal(false);
   protected readonly navigationFrame = signal<NavigationFrame>('z-up');
   protected readonly cameraOrientation = signal(
@@ -248,6 +317,24 @@ export class SolidViewport implements AfterViewInit, OnChanges, OnDestroy, Sketc
   private objects = new Group();
   private solid = new Group();
   private edges = new Group();
+  private readonly sketchGraphics = new NativeSketchGraphics();
+  private activeSketchDrawing?: SketchDrawing;
+  protected readonly sketchInput = signal<SketchInput | undefined>(undefined);
+  protected readonly sketchTool = signal<SketchTool>('select');
+  private sketchGesture?: SketchGesture;
+  private suppressSketchMenu = false;
+  private sketchHover?: string;
+  private sketchPreview?: SketchPreview;
+  protected readonly sketchLabels = signal<readonly ProjectedMark[]>([]);
+  private annotationDrag?: AnnotationDrag;
+  private readonly labelOffset = signal<Point>([0, 0]);
+  private readonly workPlane = new Mesh(new PlaneGeometry(2, 2), new MeshBasicMaterial({
+    color: 0x69bcc4, transparent: true, opacity: 0.18, depthTest: false, depthWrite: false,
+    side: DoubleSide,
+  }));
+  private readonly planeBorder = new LineLoop(new BufferGeometry().setFromPoints([
+    new Vector3(-1, -1, 0), new Vector3(1, -1, 0), new Vector3(1, 1, 0), new Vector3(-1, 1, 0),
+  ]), new LineBasicMaterial({ color: 0x80cbd7, depthTest: false, depthWrite: false }));
   private faceMaterial = new MeshStandardMaterial({
     color: 0x65b6c1,
     roughness: 0.48,
@@ -266,6 +353,8 @@ export class SolidViewport implements AfterViewInit, OnChanges, OnDestroy, Sketc
   });
   private edgeMaterial = new LineBasicMaterial({ color: 0x283c4b });
   private selectedEdge = new LineBasicMaterial({ color: 0xffd48a, depthTest: false });
+  private readonly sketchFace = this.faceMaterial.clone();
+  private readonly sketchEdge = this.edgeMaterial.clone();
   private ray = new Raycaster();
   private readonly xyPlane = new Plane(new Vector3(0, 0, 1));
   private readonly projectionPoint = new Vector3();
@@ -295,14 +384,11 @@ export class SolidViewport implements AfterViewInit, OnChanges, OnDestroy, Sketc
   private radius = 10;
   private orthographicSpan = 10;
   private origin = new Vector3();
+  private readonly sketchPreviews = new SketchPreviews(this.sketchGraphics, this.origin);
+  private readonly sketchAnnotations = new SketchAnnotations(this.sketchGraphics, this.origin);
   private width = 1;
   private height = 1;
   private pixelRatio = 0;
-  private sketchFrameDirty = false;
-  private readonly sketchFrame = new BehaviorSubject<SketchViewportFrame>({
-    width: 1, height: 1, pixelRatio: 1, pixelsPerUnit: 1, center: [0, 0],
-  });
-  readonly sketchFrames = this.sketchFrame.asObservable();
 
   ngAfterViewInit() {
     const element = this.host.nativeElement;
@@ -314,6 +400,19 @@ export class SolidViewport implements AfterViewInit, OnChanges, OnDestroy, Sketc
     }
     const theme = cadTheme();
     this.scene.background = new Color(theme.background);
+    this.solid.name = 'Solid bodies';
+    this.edges.name = 'Solid edges';
+    this.workPlane.name = 'XY work plane';
+    this.workPlane.renderOrder = 6;
+    this.planeBorder.renderOrder = 7;
+    this.workPlane.add(this.planeBorder);
+    this.sketchFace.color.set(0x8499aa);
+    this.sketchFace.transparent = true;
+    this.sketchFace.opacity = 0.34;
+    this.sketchFace.depthWrite = false;
+    this.sketchEdge.transparent = true;
+    this.sketchEdge.opacity = 0.53;
+    this.sketchEdge.depthWrite = false;
     this.references = new EngineeringReferences({
       gridMinor: theme.grid,
       gridMajor: theme.gridMajor,
@@ -328,6 +427,8 @@ export class SolidViewport implements AfterViewInit, OnChanges, OnDestroy, Sketc
       light,
       this.objects,
       this.references.group,
+      this.workPlane,
+      this.sketchGraphics.root,
     );
     this.objects.add(this.solid, this.edges);
     this.camera.position.set(0, -30, 20);
@@ -374,22 +475,25 @@ export class SolidViewport implements AfterViewInit, OnChanges, OnDestroy, Sketc
       this.radius = bounds.isEmpty()
         ? emptySceneRadius
         : Math.max(0.0001, bounds.getSize(new Vector3()).length() / 2);
-      if (this.activeInteraction === 'model' && !sameBody) this.home(false);
+      if (this.activeInteraction !== 'sketch' && !sameBody) this.home(false);
     }
     this.updateInteraction();
     if (this.controls) this.controls.enabled = this.ownsModelPointer();
     if (!this.ownsModelPointer()) this.anchor = undefined;
     const selection = this.selection();
+    const sketching = this.activeInteraction === 'sketch';
+    const muted = sketching && this.display().sketchBodies === 'muted';
+    this.objects.visible = !sketching || this.display().sketchBodies !== 'hidden';
     for (const node of this.solid.children as Mesh[]) {
       node.material =
-        selection?.kind === 'solid' ||
-        (selection?.kind === 'face' && node.userData['id'] === selection.id)
+        muted ? this.sketchFace : !sketching && (selection?.kind === 'solid' ||
+        (selection?.kind === 'face' && node.userData['id'] === selection.id))
           ? this.selectedFace
           : this.faceMaterial;
     }
     for (const node of this.edges.children as Line[]) {
       node.material =
-        selection?.kind === 'edge' && node.userData['id'] === selection.id
+        muted ? this.sketchEdge : !sketching && selection?.kind === 'edge' && node.userData['id'] === selection.id
           ? this.selectedEdge
           : this.edgeMaterial;
     }
@@ -465,6 +569,24 @@ export class SolidViewport implements AfterViewInit, OnChanges, OnDestroy, Sketc
       this.cameraOrientation.set(rotation.clone());
     }
     this.camera.updateMatrixWorld();
+    const sketch = this.activeInteraction === 'sketch' ? this.activeSketchDrawing : undefined;
+    this.sketchGraphics.showCommitted(this.committedSketches(), sketch?.sketch.drawing_id, this.origin);
+    this.sketchGraphics.committed.visible = this.display().showSketches;
+    this.sketchGraphics.showActive(sketch, this.origin);
+    const preview = this.activeInteraction === 'sketch' ? this.sketchPreview : undefined;
+    this.sketchPreviews.show(preview, this.sketchUnits(), this.origin);
+    const visibleHeight = this.camera instanceof OrthographicCamera
+      ? 2 * this.orthographicSpan
+      : 2 * this.camera.position.distanceTo(this.target) * Math.tan(perspectiveFov * Math.PI / 360);
+    const millimetersPerPixel = visibleHeight / (this.height * this.camera.zoom);
+    this.sketchGraphics.updateDashes(millimetersPerPixel);
+    if (this.renderer) this.projectSketchLabels(sketch, 1 / millimetersPerPixel);
+    this.workPlane.visible = this.activeInteraction === 'select-sketch-plane';
+    if (this.workPlane.visible) {
+      this.workPlane.position.copy(this.origin).negate();
+      this.workPlane.scale.setScalar(Math.max(20, this.radius * 1.25));
+      this.workPlane.updateMatrixWorld();
+    }
     if (this.renderer && this.references) {
       const display = this.activeInteraction === 'sketch'
         ? { ...this.display(), showGrid: this.sketchGrid() }
@@ -477,34 +599,41 @@ export class SolidViewport implements AfterViewInit, OnChanges, OnDestroy, Sketc
       this.projectReferenceLabels(display, this.references.axisTips);
       this.renderer.render(this.scene, this.camera);
     }
-    if (this.activeInteraction === 'sketch') this.publishSketchFrame();
   }
 
   private get sketchUnitScale() {
-    return this.unitScale(this.sketchUnits());
+    return sketchMillimeters(this.sketchUnits());
   }
 
-  private publishSketchFrame() {
-    const unit = this.sketchUnitScale;
-    const pixelScale = this.height * this.camera.zoom / (2 * this.orthographicSpan);
-    const center: Point = [
-      (this.target.x + this.origin.x) / unit,
-      (this.target.y + this.origin.y) / unit,
-    ];
-    const previous = this.sketchFrame.value;
-    const frame = {
-      width: this.width, height: this.height, pixelRatio: this.pixelRatio,
-      pixelsPerUnit: pixelScale * unit, center,
+  drawActiveSketch(drawing: SketchDrawing | undefined) {
+    this.activeSketchDrawing = drawing;
+    if (this.initialized) this.draw();
+  }
+
+  drawSketchPreview(preview: SketchPreview | undefined) {
+    this.sketchPreview = preview;
+    if (this.initialized) this.draw();
+  }
+
+  get pixelsPerUnit() {
+    return this.sketchUnitScale * this.height * this.camera.zoom / (2 * this.orthographicSpan);
+  }
+
+  attachSketch(input: SketchInput) {
+    this.sketchInput.set(input);
+    return () => {
+      if (this.sketchInput() !== input) return;
+      this.sketchInput.set(undefined);
+      this.cancelPointer();
+      this.activeSketchDrawing = undefined;
+      this.sketchPreview = undefined;
+      if (this.initialized) this.draw();
     };
-    if (
-      this.sketchFrameDirty ||
-      frame.width !== previous.width || frame.height !== previous.height ||
-      frame.pixelRatio !== previous.pixelRatio || frame.pixelsPerUnit !== previous.pixelsPerUnit ||
-      center[0] !== previous.center[0] || center[1] !== previous.center[1]
-    ) {
-      this.sketchFrameDirty = false;
-      this.sketchFrame.next(frame);
-    }
+  }
+
+  setSketchTool(tool: SketchTool) {
+    this.sketchTool.set(tool);
+    this.setSketchHover();
   }
 
   planeToScreen([x, y]: Point): Point {
@@ -513,6 +642,21 @@ export class SolidViewport implements AfterViewInit, OnChanges, OnDestroy, Sketc
       x * unit - this.origin.x, y * unit - this.origin.y, -this.origin.z,
     ).project(this.camera);
     return [(projected.x + 1) * this.width / 2, (1 - projected.y) * this.height / 2];
+  }
+
+  private projectSketchLabels(sketch: SketchDrawing | undefined, scale: number) {
+    const labels: ProjectedMark[] = [];
+    const marks = this.sketchAnnotations.update(
+      this.committedSketches(), sketch, this.display().showSketches, this.origin, scale,
+    );
+    for (const mark of marks) {
+      const unit = sketchMillimeters(mark.units);
+      const point = this.projectionPoint.set(mark.position[0] * unit - this.origin.x,
+        mark.position[1] * unit - this.origin.y, -this.origin.z).project(this.camera);
+      if (Math.abs(point.z) > 1 || Math.abs(point.x) > 1.15 || Math.abs(point.y) > 1.15) continue;
+      labels.push({ ...mark, x: (point.x + 1) * this.width / 2, y: (1 - point.y) * this.height / 2 });
+    }
+    if (labels.length || this.sketchLabels().length) this.sketchLabels.set(labels);
   }
 
   screenToPlane([x, y]: Point): Point | null {
@@ -625,22 +769,23 @@ export class SolidViewport implements AfterViewInit, OnChanges, OnDestroy, Sketc
 
   private updateInteraction() {
     const next = this.interaction();
-    if (next === this.activeInteraction) return;
+    const last = this.activeInteraction;
+    if (next === last) return;
     const previous = this.saveCamera();
     this.activeInteraction = next;
     if (next === 'sketch') {
       this.modelCamera = previous;
-      this.sketchFrameDirty = true;
       if (this.sketchCamera) this.restoreCamera(this.sketchCamera);
       else this.alignToSketchPlane();
-    } else {
+    } else if (last === 'sketch') {
+      this.cancelPointer();
       this.sketchCamera = previous;
       if (this.modelCamera) this.restoreCamera(this.modelCamera);
     }
   }
 
   private ownsModelPointer() {
-    return this.activeInteraction === 'model' && !this.pointerBlocked();
+    return this.activeInteraction !== 'sketch' && !this.pointerBlocked();
   }
 
   /** Apply orbit angles in radians. Only the model view can orbit. */
@@ -653,7 +798,7 @@ export class SolidViewport implements AfterViewInit, OnChanges, OnDestroy, Sketc
 
   panBy([x, y]: Point) {
     if (this.pointerBlocked() || !Number.isFinite(x) || !Number.isFinite(y)) return;
-    if (this.activeInteraction === 'model') {
+    if (this.activeInteraction !== 'sketch') {
       this.cancelCameraAnimation();
       this.controls?.pan(x, y);
     } else {
@@ -665,7 +810,7 @@ export class SolidViewport implements AfterViewInit, OnChanges, OnDestroy, Sketc
 
   zoomBy(factor: number, anchor: Point = [this.width / 2, this.height / 2]) {
     if (this.pointerBlocked() || !Number.isFinite(factor) || factor <= 0) return;
-    if (this.activeInteraction === 'model') {
+    if (this.activeInteraction !== 'sketch') {
       this.cancelCameraAnimation();
       this.controls?.dollyIn(1 / factor);
     } else {
@@ -682,7 +827,7 @@ export class SolidViewport implements AfterViewInit, OnChanges, OnDestroy, Sketc
   fitSketch(bounds?: { minimum: Point; maximum: Point }, units = this.sketchUnits()) {
     if (this.activeInteraction !== 'sketch') return;
     const { minimum, maximum } = bounds ?? { minimum: [0, 0], maximum: [0, 0] };
-    const unit = this.unitScale(units);
+    const unit = sketchMillimeters(units);
     const x = (minimum[0] + maximum[0]) * unit / 2;
     const y = (minimum[1] + maximum[1]) * unit / 2;
     const unitsPerPixel = bounds ? Math.max(
@@ -693,10 +838,6 @@ export class SolidViewport implements AfterViewInit, OnChanges, OnDestroy, Sketc
     this.orthographicSpan = unitsPerPixel * unit * this.height / 2;
     this.camera.zoom = 1;
     this.resize();
-  }
-
-  private unitScale(units: string | null) {
-    return units && Object.hasOwn(millimetersPerUnit, units) ? millimetersPerUnit[units] : 1;
   }
 
   private translateXY(x: number, y: number) {
@@ -712,6 +853,10 @@ export class SolidViewport implements AfterViewInit, OnChanges, OnDestroy, Sketc
 
   protected snapTo(view: ViewOrientation) {
     if (!this.ownsModelPointer()) return;
+    if (view.id === 'top') {
+      this.setNavigationFrame('z-up');
+      this.projection(true);
+    }
     this.moveCamera(view, this.target.clone(), this.camera.position.distanceTo(this.target), this.camera.zoom);
   }
 
@@ -825,16 +970,183 @@ export class SolidViewport implements AfterViewInit, OnChanges, OnDestroy, Sketc
     this.cameraAnimation = undefined;
   }
   begin(event: PointerEvent) {
+    const input = this.activeSketchInput();
+    if (input) {
+      this.suppressSketchMenu = false;
+      const pan = event.button === 1 || event.button === 2 || this.sketchTool() === 'pan';
+      if (!pan && event.button !== 0) return;
+      if (pan) event.preventDefault();
+      const point = this.eventPoint(event);
+      this.sketchGesture = { pointerId: event.pointerId, start: point, last: point, pan, moved: false };
+      if (event.isTrusted) (event.currentTarget as HTMLElement | null)?.setPointerCapture?.(event.pointerId);
+      if (!pan) {
+        const pointer = this.sketchPointer(event, point);
+        if (pointer.annotationId) this.beginAnnotationDrag(pointer.annotationId, point);
+        input.pointerDown(pointer);
+      }
+      return;
+    }
     if (this.ownsModelPointer() && event.button === 0)
       this.anchor = new Vector2(event.clientX, event.clientY);
   }
+
+  protected moveSketchPointer(event: PointerEvent) {
+    const input = this.activeSketchInput();
+    const gesture = this.sketchGesture;
+    if (!input || (gesture && gesture.pointerId !== event.pointerId)) return;
+    const point = this.eventPoint(event);
+    if (gesture) {
+      const [dx, dy] = [point[0] - gesture.last[0], point[1] - gesture.last[1]];
+      gesture.last = point;
+      gesture.moved ||= Math.hypot(point[0] - gesture.start[0], point[1] - gesture.start[1]) > 4;
+      if (gesture.pan) {
+        this.panBy([dx, dy]);
+        this.suppressSketchMenu ||= gesture.moved;
+        return;
+      }
+      if (this.annotationDrag && gesture.moved) {
+        this.updateAnnotationOffset(point);
+        return;
+      }
+    }
+    const pointer = this.sketchPointer(event, point);
+    this.setSketchHover(this.sketchTool() === 'select' ? pointer.entityId : undefined);
+    input.pointerMove(pointer);
+  }
+
+  protected leaveSketchPointer() {
+    if (this.sketchGesture) return;
+    this.setSketchHover();
+    this.activeSketchInput()?.pointerLeave();
+  }
+
+  protected cancelPointer() {
+    this.anchor = undefined;
+    this.sketchGesture = undefined;
+    this.clearAnnotationDrag();
+    this.setSketchHover();
+    this.sketchInput()?.pointerLeave();
+  }
+
+  protected scrollSketch(event: WheelEvent) {
+    if (!this.activeSketchInput() || event.deltaY === 0) return;
+    event.preventDefault();
+    this.zoomBy(event.deltaY < 0 ? 1.15 : 1 / 1.15, this.eventPoint(event));
+  }
+
+  protected sketchMenu(event: MouseEvent) {
+    const input = this.activeSketchInput();
+    if (!input) return;
+    event.preventDefault();
+    if (!this.suppressSketchMenu) input.contextMenu(event);
+    this.suppressSketchMenu = false;
+  }
+
+  private activeSketchInput() {
+    return this.activeInteraction === 'sketch' && !this.pointerBlocked() && !this.unavailable()
+      ? this.sketchInput() : undefined;
+  }
+
+  private eventPoint(event: MouseEvent): Point {
+    const rect = (this.renderer?.domElement ?? this.host.nativeElement).getBoundingClientRect();
+    return [
+      (event.clientX - rect.left) * this.width / (rect.width || this.width),
+      (event.clientY - rect.top) * this.height / (rect.height || this.height),
+    ];
+  }
+
+  private sketchPointer(event: PointerEvent, point: Point): SketchPointer {
+    const local = this.screenToPlane(point);
+    const sketch = this.activeSketchDrawing?.sketch;
+    const hidden = new Set(sketch?.hidden_layers);
+    const annotationId = local && this.sketchTool() === 'select'
+      ? this.sketchAnnotations.hit(local, 5 / this.pixelsPerUnit) : undefined;
+    const entityId = local && sketch ? findSnap(local,
+      sketch.entities.filter((entity) => !hidden.has(entity.layer)), this.pixelsPerUnit, 6,
+      ['nearest', 'endpoint', 'center'],
+    )?.entityId : undefined;
+    return {
+      point, entityId, annotationId, background: !entityId && !annotationId,
+      shiftKey: event.shiftKey, button: event.button,
+    };
+  }
+
+  protected annotationOffset(id?: string): Point {
+    return id && this.annotationDrag?.id === id ? this.labelOffset() : [0, 0];
+  }
+
+  protected beginLabelDrag(id: string, event: PointerEvent) {
+    if (event.button !== 0 || !this.activeSketchInput()) return;
+    this.beginAnnotationDrag(id, this.eventPoint(event));
+    if (event.isTrusted && this.annotationDrag)
+      (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  }
+
+  protected moveLabelDrag(event: PointerEvent) {
+    this.updateAnnotationOffset(this.eventPoint(event));
+  }
+
+  protected finishLabelDrag(event: PointerEvent) {
+    this.endAnnotationDrag(this.eventPoint(event));
+  }
+
+  protected selectAnnotation(label: ProjectedMark) {
+    this.activeSketchInput()?.click({ point: [label.x, label.y], annotationId: label.annotationId });
+  }
+
+  protected clearAnnotationDrag() {
+    if (!this.annotationDrag) return;
+    this.annotationDrag = undefined;
+    this.labelOffset.set([0, 0]);
+  }
+
+  private beginAnnotationDrag(id: string, screen: Point) {
+    const move = this.activeSketchDrawing?.moveAnnotation;
+    const plane = this.screenToPlane(screen);
+    if (move && plane) this.annotationDrag = { id, screen, plane, move };
+  }
+
+  private updateAnnotationOffset(point: Point) {
+    const drag = this.annotationDrag;
+    if (drag) this.labelOffset.set([point[0] - drag.screen[0], point[1] - drag.screen[1]]);
+  }
+
+  private endAnnotationDrag(point: Point): boolean {
+    const drag = this.annotationDrag;
+    if (!drag) return false;
+    this.clearAnnotationDrag();
+    if (!this.activeSketchInput() || Math.hypot(point[0] - drag.screen[0], point[1] - drag.screen[1]) <= 4)
+      return false;
+    const plane = this.screenToPlane(point);
+    if (!plane) return false;
+    drag.move(drag.id, [plane[0] - drag.plane[0], plane[1] - drag.plane[1]]);
+    return true;
+  }
+
+  private setSketchHover(entityId?: string) {
+    if (this.sketchHover === entityId) return;
+    this.sketchHover = entityId;
+    if (this.activeSketchDrawing) this.drawActiveSketch({ ...this.activeSketchDrawing, hoverId: entityId });
+  }
+
   pick(event: PointerEvent) {
+    if (this.activeInteraction === 'sketch') {
+      const gesture = this.sketchGesture;
+      if (!gesture || gesture.pointerId !== event.pointerId) return;
+      this.sketchGesture = undefined;
+      if (this.endAnnotationDrag(this.eventPoint(event))) return;
+      const input = this.activeSketchInput();
+      if (!input || gesture.pan) return;
+      const pointer = this.sketchPointer(event, this.eventPoint(event));
+      input.pointerUp(pointer);
+      if (!gesture.moved) input.click(pointer);
+      return;
+    }
     const anchor = this.anchor;
     this.anchor = undefined;
     if (
       !this.ownsModelPointer() ||
       !this.renderer ||
-      !this.model() ||
       event.button !== 0 ||
       !anchor ||
       anchor.distanceTo(new Vector2(event.clientX, event.clientY)) > 4
@@ -846,6 +1158,11 @@ export class SolidViewport implements AfterViewInit, OnChanges, OnDestroy, Sketc
       1 - (2 * (event.clientY - rect.top)) / rect.height,
     );
     this.ray.setFromCamera(pointer, this.camera);
+    if (this.activeInteraction === 'select-sketch-plane') {
+      if (this.ray.intersectObject(this.workPlane, false).length) this.planeSelected.emit(xyWorkPlane);
+      return;
+    }
+    if (!this.model()) return;
     this.ray.params.Line = { threshold: this.radius / 60 };
     const mode = this.mode();
     const hit = this.ray.intersectObjects(
@@ -861,18 +1178,26 @@ export class SolidViewport implements AfterViewInit, OnChanges, OnDestroy, Sketc
     );
   }
   ngOnDestroy() {
+    this.initialized = false;
+    this.sketchInput.set(undefined);
     this.cancelCameraAnimation();
     this.observer?.disconnect();
     this.pixelRatioQuery?.removeEventListener('change', this.onPixelRatioChange);
     this.controls?.dispose();
-    this.sketchFrame.complete();
     this.references?.dispose();
+    this.sketchGraphics.dispose();
+    this.workPlane.geometry.dispose();
+    this.workPlane.material.dispose();
+    this.planeBorder.geometry.dispose();
+    this.planeBorder.material.dispose();
     this.clearGeometry();
     for (const material of [
       this.faceMaterial,
       this.selectedFace,
       this.edgeMaterial,
       this.selectedEdge,
+      this.sketchFace,
+      this.sketchEdge,
     ])
       material.dispose();
     this.renderer?.dispose();

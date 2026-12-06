@@ -49,6 +49,17 @@
   border-block-end: 1px solid var(--border);
 }
 
+.workspace-heading:has(t360-viewport-display) {
+  position: relative;
+  z-index: 3;
+}
+
+.sketch-model-properties > summary {
+  padding: 0.65rem 0.75rem;
+  cursor: pointer;
+  font-size: 0.85rem;
+}
+
 .workspace-heading h1 {
   margin: 0;
   font-size: 1.125rem;
@@ -116,6 +127,15 @@ t360-cad-ribbon {
   min-inline-size: 0;
   min-block-size: 0;
   border-block-start: 1px solid var(--border);
+}
+
+@media (max-width: 959px) {
+  .browser-pane,
+  .properties-pane {
+    max-block-size: min(40dvh, 20rem);
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
 }
 
 .view {
@@ -231,19 +251,6 @@ t360-cad-ribbon {
     grid-template:
       'browser viewport properties' minmax(0, 1fr) /
       var(--browser-width) minmax(0, 1fr) var(--properties-width);
-  }
-
-  .sketch-layout {
-    --browser-width: clamp(10rem, 17vw, 14.375rem);
-    --properties-width: clamp(11rem, 19vw, 16.875rem);
-  }
-
-  .sketch-left-closed {
-    --browser-width: 0px;
-  }
-
-  .sketch-right-closed {
-    --properties-width: 0px;
   }
 
   .sketch-pane {

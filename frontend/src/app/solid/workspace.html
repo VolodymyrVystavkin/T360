@@ -3,12 +3,14 @@
     <h1>CAD Workspace</h1>
     @if (modelVisible() && sketch()) {
       <small>{{ cadLabel }}</small>
+    } @else if (!modelVisible()) {
+      <t360-viewport-display [settings]="displayOptions()" (settingsChange)="displayOptions.set($event)" />
     }
   </header>
 
   <section class="sketch-pane" aria-label="Sketch" [hidden]="modelVisible()">
     @defer (when !modelVisible()) {
-      <dxf-editor
+      <t360-sketch-editor
         #sketchEditor
         [active]="!modelVisible()"
         [viewport]="viewport"
@@ -27,7 +29,7 @@
   </section>
 
   <div class="model-pane" [hidden]="!modelVisible()">
-    <t360-cad-ribbon [tabs]="ribbonTabs()">
+    <t360-cad-ribbon [tabs]="ribbonTabs()" (activeTabChange)="switchModelTab($event)">
       <ng-template cadRibbonControls="view" cadRibbonGroup="Display">
         <t360-viewport-display
           [settings]="displayOptions()"
@@ -38,6 +40,17 @@
 
     <input #stepInput type="file" accept=".step,.stp" (change)="importStep($event)" hidden />
     <div class="workspace-notices">
+      @if (regenerationError(); as failure) {
+        <p class="error" role="alert">
+          Solid regeneration failed. {{ failure }}
+          @if (model()) {
+            The last valid solid remains visible.
+          }
+        </p>
+        <button class="ui-button" type="button" [disabled]="busy()" (click)="retryRegeneration()">
+          Retry regeneration
+        </button>
+      }
       @if (error()) {
         <p class="error" role="alert">{{ error() }}</p>
       }
@@ -57,7 +70,7 @@
             class="ui-button primary"
             type="button"
             #xyPlane
-            (click)="workspaceState.chooseXyPlane()"
+            (click)="workspaceState.choosePlane(xyWorkPlane)"
           >
             XY Plane
           </button>
@@ -67,12 +80,7 @@
     </div>
   </div>
 
-  <div
-    class="work-area"
-    [class.sketch-layout]="!modelVisible()"
-    [class.sketch-left-closed]="!modelVisible() && !sketchEditor()?.leftPanelOpen"
-    [class.sketch-right-closed]="!modelVisible() && !sketchEditor()?.rightPanelOpen"
-  >
+  <div class="work-area">
     <section class="view" aria-label="CAD viewport">
       <div class="viewport-area">
         <solid-viewport
@@ -81,13 +89,15 @@
           [mode]="mode()"
           [selection]="selection()"
           [display]="displayOptions()"
-          [interaction]="modelVisible() ? 'model' : 'sketch'"
+          [interaction]="viewportInteraction()"
           [pointerBlocked]="
             modelVisible() ? modelPending() : !sketchEditor() || !!sketchEditor()?.drawingPending()
           "
           [sketchUnits]="sketchUnits()"
           [sketchGrid]="sketchEditor()?.grid() ?? true"
+          [committedSketches]="committedSketches()"
           (selected)="pick($event)"
+          (planeSelected)="workspaceState.choosePlane($event)"
         >
           <div class="sketch-hud" [hidden]="modelVisible()">
             <ng-container [ngTemplateOutlet]="sketchEditor()?.viewportHud()" />
@@ -96,19 +106,25 @@
         <t360-loading-overlay [operation]="modelVisible() ? visibleLoading() : null" />
       </div>
     </section>
-    <aside class="browser-pane" aria-label="Model browser" [hidden]="!modelVisible()">
+    <aside class="browser-pane" aria-label="Model browser">
       <t360-model-browser
         [drawingName]="sketch() ? cadLabel : null"
         [features]="features()"
         [model]="model()"
-        [busy]="busy() || workspaceState.mode() === 'select-sketch-plane'"
+        [busy]="busy() || workspaceState.mode() === 'select-sketch-plane' || !modelVisible()"
         (featureSelected)="build(features(), $event)"
         (removeLastFeature)="removeLast()"
-        (openSketch)="workspaceState.openSketch()"
+        (openSketch)="editSketch(false)"
       />
+      @if (!modelVisible() && sketchEditor()?.leftPanelOpen) {
+        <ng-container [ngTemplateOutlet]="sketchEditor()?.browserPanel()" />
+      }
     </aside>
-    <aside class="properties-pane" aria-label="Model properties" [hidden]="!modelVisible()">
-      @if (featureEditorOpen() && sketch()?.units) {
+    <aside class="properties-pane" aria-label="Properties">
+      @if (!modelVisible() && sketchEditor()?.rightPanelOpen) {
+        <ng-container [ngTemplateOutlet]="sketchEditor()?.inspectorPanel()" />
+      }
+      @if (modelVisible() && featureEditorOpen() && sketch()?.units) {
         <form
           #featureEditor
           class="feature-editor"
@@ -250,15 +266,15 @@
           </fieldset>
         </form>
       }
-      <t360-solid-properties [model]="model()" [selection]="selection()" />
+      @if (modelVisible()) {
+        <t360-solid-properties [model]="model()" [selection]="selection()" />
+      } @else if (model()) {
+        <details class="sketch-model-properties">
+          <summary>Solid properties</summary>
+          <t360-solid-properties [model]="model()" [selection]="selection()" />
+        </details>
+      }
     </aside>
-
-    <div class="browser-pane" [hidden]="modelVisible() || !sketchEditor()?.leftPanelOpen">
-      <ng-container [ngTemplateOutlet]="sketchEditor()?.browserPanel()" />
-    </div>
-    <div class="properties-pane" [hidden]="modelVisible() || !sketchEditor()?.rightPanelOpen">
-      <ng-container [ngTemplateOutlet]="sketchEditor()?.inspectorPanel()" />
-    </div>
   </div>
 
   <footer class="view-status" aria-label="Viewport status" [hidden]="!modelVisible()">

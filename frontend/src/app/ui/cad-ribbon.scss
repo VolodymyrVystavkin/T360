@@ -51,6 +51,31 @@
   gap: 0.15rem 0;
 }
 
+@media (max-width: 639px) {
+  .tab-list button {
+    min-block-size: 44px;
+  }
+
+  .ribbon-panel {
+    flex-wrap: nowrap;
+    min-block-size: 0;
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+  }
+
+  .ribbon-group {
+    flex: none;
+  }
+
+  .commands {
+    flex-wrap: nowrap;
+  }
+
+  .command button {
+    min-block-size: 44px;
+  }
+}
+
 .ribbon-panel[hidden] {
   display: none;
 }

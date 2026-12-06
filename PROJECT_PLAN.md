@@ -496,6 +496,23 @@ The observed application, preservation contracts and rollback steps are in the [
 
 T360-002 retains Finish/Edit as compatibility metadata beside the document. Selection, camera preferences and command previews stay in the workspaces. The Release 1 project adapter checks that a save can carry the entire document. The real-browser characterization and reusable fixtures remain part of the [migration gate](docs/testing/regression-baseline.md#migration-gate).
 
+### Native viewport correction
+
+[ADR-011](ADR.md#adr-011--native-sketches-in-the-persistent-cad-scene) supersedes the Konva overlay in the original T360-004 and T360-005 increments. The correction keeps the shared document, transactional editing, exact geometry contracts and project compatibility.
+
+| Step | Deliverable | Independent regression |
+| --- | --- | --- |
+| **5.1 · Verified** | Record the current renderer, edit lifecycle, persistence and geometry limits. Replace the Konva architecture decision and establish migration gates. | Existing frontend baseline passed with 212 tests. |
+| **5.2 · Verified** | Make view orientation, projection, edit mode, work plane and selection independent. Use the schema-1 XY plane field. | Camera, document and application-route suites covered Top orthographic, other orientations and orbit, unsupported planes and legacy load. |
+| **5.3 · Verified** | Render committed and active native entities, construction geometry and control points in managed Three.js scene groups. Keep solid bodies visible during editing. | Viewport regressions covered scene and renderer identity, plane selection, unit transforms, visibility and display-buffer disposal. |
+| **5.4 · Verified** | Route native sketch pointers, pan/zoom, exact coordinates, snapping, selection and command previews through the shared camera. | Pointer and sketch suites covered hit tolerance, window selection, pan/orbit ownership, precision tools and preview isolation. |
+| **5.5 · Verified** | Port dimension leaders and labels, constraint indicators, GD&T and engineering measurement overlays. Keep annotation edits transactional. | Viewport and sketch suites checked projected annotations, layer visibility, attachment, drag, editing and undo. |
+| **5.6 · Verified** | Connect the native edit transaction, contextual ribbon, Model Browser, Properties and feature creation to one viewport. Preserve existing project saves and reads. | The 126 focused tests covered the native viewport, sketch commands, Finish, Cancel, open-sketch saving and route compatibility. |
+| **5.7 · Verified** | Retire the standalone editor, Konva surface and Konva package after native parity checks. Preserve native and DXF exchange. | Production import graph and lockfile clear of Konva. All 216 frontend tests and the production build passed. |
+| **5.8 · Verified** | Run the native browser workflow and update the user guide and dependency evidence. | 216 frontend tests and 149 PostgreSQL-backed tests passed, along with the production build and Compose smoke. Chromium verified Top orthographic, native XY editing over an existing solid, precision tools, SciPy constraints and dimensions, Finish and Cancel with camera restoration, extrusion, project save and reopen, and explicit native and DXF round trips. No DXF requests occurred during native modeling. |
+
+Release 1 saves one XY sketch per project. Extend the sketch-plane and feature-replay contracts with preservation and round-trip tests before enabling XZ, YZ or arbitrary planar-face attachments. [CAD workspace guide](docs/cad-workspaces.md) [Dependency audit](docs/compliance/dependency-license-audit.md#frontend)
+
 ## Public resources named in the assignment
 
 - Enventive public feature descriptions: https://enventive.com/enventive-concept-tolerance-analysis-software/

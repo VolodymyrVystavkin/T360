@@ -20,10 +20,12 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { finalize } from 'rxjs';
 import { CadDocumentStore } from '../cad-document/store';
+import { activeSketch } from '../cad-document/model';
+import { xyWorkPlane } from '../cad-document/work-plane';
 import { ProjectWorkspace } from '../accounts/projects';
 import { errorMessage } from '../accounts/session';
 import { newId } from '../core/id';
-import { DxfEditor } from '../dxf/editor';
+import { SketchEditor } from '../dxf/sketch-editor';
 import { GeometryInspection, SketchFeature, cadError } from '../dxf/geometry-api';
 import { Point, type Sketch } from '../dxf/model';
 import { SketchEditSession } from '../dxf/sketch-edit-session';
@@ -89,7 +91,7 @@ const modelMessages: Record<Operation, string> = {
     CadRibbon,
     CadRibbonControls,
     DeferredLoader,
-    DxfEditor,
+    SketchEditor,
     InlineLoader,
     LoadingOverlay,
     NgTemplateOutlet,
@@ -117,9 +119,15 @@ export class SolidWorkspace {
   private readonly projectSaving = this.loading.pending('solid-save');
   readonly project = inject(ProjectWorkspace);
   readonly sketch = computed(() => this.documents.drawing()?.sketch);
+  protected readonly committedSketches = computed(() => this.documents.document()?.sketches ?? []);
   readonly entry = input<CadWorkspaceEntry>({ mode: 'model' });
   readonly analyze = output<void>();
   protected readonly workspaceState = new CadWorkspaceState(this.entry);
+  protected readonly xyWorkPlane = xyWorkPlane;
+  protected readonly viewportInteraction = computed(() => {
+    const mode = this.workspaceState.mode();
+    return mode === 'sketch' || mode === 'select-sketch-plane' ? mode : 'model';
+  });
   protected readonly modelVisible = computed(() => this.workspaceState.mode() !== 'sketch');
   protected readonly sketchUnits = computed(() => {
     const draft = this.sketchEdit.current();
@@ -133,10 +141,11 @@ export class SolidWorkspace {
   model = signal<ModelResult | null>(null);
   busy = signal(false);
   error = signal('');
+  protected readonly regenerationError = signal('');
   message = signal('');
   private readonly viewport = viewChild(SolidViewport);
   private readonly ribbon = viewChild(CadRibbon);
-  protected readonly sketchEditor = viewChild<DxfEditor>('sketchEditor');
+  protected readonly sketchEditor = viewChild<SketchEditor>('sketchEditor');
   private readonly xyPlane = viewChild<ElementRef<HTMLButtonElement>>('xyPlane');
   private readonly fileInput = viewChild<ElementRef<HTMLInputElement>>('stepInput');
   private readonly featureEditor = viewChild<ElementRef<HTMLFormElement>>('featureEditor');
@@ -151,8 +160,11 @@ export class SolidWorkspace {
   protected readonly viewPresets = [
     { id: 'iso', label: 'Isometric' },
     { id: 'top', label: 'Top' },
+    { id: 'bottom', label: 'Bottom' },
     { id: 'front', label: 'Front' },
+    { id: 'back', label: 'Back' },
     { id: 'right', label: 'Right' },
+    { id: 'left', label: 'Left' },
   ] as const;
   private readonly featureOperation = signal<Operation>('extrude');
   get operation() {
@@ -196,6 +208,11 @@ export class SolidWorkspace {
   );
 
   body = computed(() => this.model()?.features.find((f) => f.id === this.model()?.display_id));
+  private readonly modelCurrent = computed(() => {
+    const model = this.model();
+    const sketch = this.sketch();
+    return !!sketch && model?.drawing_id === sketch.drawing_id && model.revision === sketch.revision;
+  });
   selectedFace = computed(() =>
     this.selection()?.kind === 'face'
       ? this.model()?.faces.find((face) => face.id === this.selection()?.id)
@@ -221,7 +238,7 @@ export class SolidWorkspace {
     const canFinishEdge =
       canModify &&
       canSelect &&
-      model?.drawing_id === sketch?.drawing_id &&
+      this.modelCurrent() &&
       features.some((feature) => feature.id === model?.display_id);
     const activeOperation = this.featureEditorOpen() ? this.operation : null;
     const featureCommand = (
@@ -251,8 +268,8 @@ export class SolidWorkspace {
             label: 'Start 2D Sketch',
             icon: 'plus',
             group: 'Sketch',
-            tooltip: 'Select a sketch plane to start a new sketch.',
-            enabled: idle,
+            tooltip: sketch ? 'Use Edit Sketch for the existing XY sketch.' : 'Select a sketch plane to start a new sketch.',
+            enabled: idle && !sketch,
             action: () => this.selectSketchPlane(),
           },
           {
@@ -262,7 +279,7 @@ export class SolidWorkspace {
             group: 'Sketch',
             tooltip: 'Open the current sketch for editing.',
             enabled: idle && !!sketch,
-            action: () => this.workspaceState.openSketch('edit'),
+            action: () => this.editSketch(),
           },
           featureCommand(
             'extrude',
@@ -397,7 +414,7 @@ export class SolidWorkspace {
             icon: 'export',
             group: 'Interchange',
             tooltip: 'Export the displayed T360 feature as STEP.',
-            enabled: idle && !!model?.drawing_id,
+            enabled: idle && this.modelCurrent(),
             action: () => this.exportStep(),
           },
           {
@@ -458,8 +475,19 @@ export class SolidWorkspace {
     afterNextRender(() => this.xyPlane()?.nativeElement.focus(), { injector: this.injector });
   }
 
+  protected editSketch(unlock = true) {
+    const sketch = activeSketch(this.documents.document());
+    this.workspaceState.openSketch(unlock ? 'edit' : undefined, sketch?.plane);
+  }
+
+  protected switchModelTab(tab: string) {
+    if (tab === 'inspect') this.workspaceState.inspect();
+    else if (this.workspaceState.mode() === 'inspect') this.workspaceState.openModel();
+  }
+
   protected returnToModel() {
     this.workspaceState.openModel();
+    this.ribbon()?.activeTab.set('model');
     afterNextRender(() => this.ribbon()?.focusActiveTab(), { injector: this.injector });
   }
 
@@ -486,22 +514,28 @@ export class SolidWorkspace {
     if (sketch?.drawing_id === this.modelSketch?.drawing_id &&
         sketch?.revision === this.modelSketch?.revision) return;
     this.modelSketch = sketch;
+    this.regenerationError.set('');
     this.profiles.set([]);
     this.profileId = '';
     this.circleId = '';
     const displayed = this.model();
-    if (displayed?.drawing_id &&
-        (displayed.drawing_id !== sketch?.drawing_id || !sketch?.entities.length)) {
+    if (displayed?.drawing_id && displayed.drawing_id !== sketch?.drawing_id) {
       this.model.set(null);
       this.pick(null);
       this.baseId = this.toolId = this.edgeId = '';
     }
-    if (sketch?.entities.length) this.inspect();
+    if (sketch && (sketch.entities.length || this.features().length)) this.inspect();
   }
-  inspect() {
+
+  protected retryRegeneration() {
+    this.inspect();
+  }
+
+  private inspect() {
     const sketch = this.sketch();
     if (!sketch || this.busy()) return;
     const version = this.documents.snapshot();
+    const replaying = this.features().length > 0;
     this.busy.set(true);
     this.error.set('');
     this.http
@@ -516,7 +550,10 @@ export class SolidWorkspace {
             message: 'Recognizing closed profiles for 3D modeling…',
             blocking: true,
           },
-          () => this.stopWaiting('Stopped waiting for sketch profiles.'),
+          () => {
+            if (replaying) this.regenerationError.set('Stopped waiting for sketch profiles.');
+            this.stopWaiting('Stopped waiting for sketch profiles.');
+          },
         ),
         takeUntilDestroyed(this.destroy),
       )
@@ -534,7 +571,7 @@ export class SolidWorkspace {
             this.build(features, features.some((feature) => feature.id === shown) ? shown : undefined);
           }
         },
-        error: (error) => this.onError(error, 'Could not read sketch profiles.'),
+        error: (error) => this.onModelError(error, version, 'Could not read sketch profiles.', replaying),
       });
   }
   chooseOperation(kind: Operation) {
@@ -582,6 +619,7 @@ export class SolidWorkspace {
         !this.edgeId ||
         !this.size ||
         this.size <= 0 ||
+        !this.modelCurrent() ||
         this.baseId !== this.body()?.id
       ) {
         this.error.set(
@@ -626,7 +664,10 @@ export class SolidWorkspace {
               : 'Rebuilding feature history and tessellating the model…',
             blocking: true,
           },
-          () => this.stopWaiting('Stopped waiting for the model. Your last model is still open.'),
+          () => {
+            if (!save) this.regenerationError.set('Stopped waiting for the solid rebuild.');
+            this.stopWaiting('Stopped waiting for the model.');
+          },
         ),
         takeUntilDestroyed(this.destroy),
         finalize(() => {
@@ -643,11 +684,12 @@ export class SolidWorkspace {
             this.documents.replaceFeatures(proposed, version);
             this.message.set(this.documents.storageError());
           }
+          this.regenerationError.set('');
           this.display(model);
           this.baseId = model.display_id;
           this.toolId = proposed.find((item) => item.id !== this.baseId)?.id ?? '';
         },
-        error: (error) => this.onError(error, 'Could not build the solid.'),
+        error: (error) => this.onModelError(error, version, 'Could not build the solid.', !save),
       });
   }
   private display(result: ModelResult) {
@@ -682,6 +724,7 @@ export class SolidWorkspace {
       if (!this.fromProfile) this.operation = 'extrude';
       this.model.set(null);
       this.selection.set(null);
+      this.regenerationError.set('');
       this.message.set(this.documents.storageError());
     }
   }
@@ -717,7 +760,7 @@ export class SolidWorkspace {
       });
   }
   exportStep() {
-    if (this.busy() || !this.model()?.drawing_id || !this.features().length) return;
+    if (this.busy() || !this.modelCurrent() || !this.features().length) return;
     const request = {
       sketch: this.sketch(),
       features: this.features(),
@@ -763,6 +806,18 @@ export class SolidWorkspace {
   }
   private onError(error: unknown, fallback: string) {
     this.error.set(cadError(error as Parameters<typeof cadError>[0], fallback));
+    this.busy.set(false);
+  }
+  private onModelError(
+    error: unknown,
+    version: ReturnType<CadDocumentStore['snapshot']>,
+    fallback: string,
+    replaying: boolean,
+  ) {
+    if (this.documents.snapshot() === version) {
+      const notice = replaying ? this.regenerationError : this.error;
+      notice.set(cadError(error as Parameters<typeof cadError>[0], fallback));
+    }
     this.busy.set(false);
   }
 }

@@ -1,7 +1,8 @@
 import { normalizeSketch, type Sketch } from '../dxf/model';
 import { operations, type SolidFeature } from '../solid/model';
+import { xyWorkPlane, type WorkPlane } from './work-plane';
 
-export type DocumentSketch = Omit<Sketch, 'edit_state'>;
+export type DocumentSketch = Omit<Sketch, 'edit_state' | 'plane'> & { plane: WorkPlane };
 
 export interface DocumentFeature {
   sketch_id: string;
@@ -29,7 +30,7 @@ export interface CadDocument {
 
 export function normalizeDocumentSketch(sketch: Sketch): DocumentSketch {
   const { edit_state, ...geometry } = normalizeSketch(sketch);
-  return geometry;
+  return { ...geometry, plane: geometry.plane ?? xyWorkPlane };
 }
 
 export function activeSketch(document: CadDocument | null): DocumentSketch | undefined {

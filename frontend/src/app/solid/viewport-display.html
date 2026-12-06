@@ -12,6 +12,14 @@
         {{ option.label }}
       </label>
     }
+    <label>
+      Solid bodies in Sketch
+      <select #bodies [value]="settings().sketchBodies" (change)="setSketchBodies(bodies.value)">
+        <option value="muted">Transparent</option>
+        <option value="solid">Solid</option>
+        <option value="hidden">Hidden</option>
+      </select>
+    </label>
     <details
       #gridSettings
       class="grid-settings"

@@ -84,7 +84,7 @@
   <ul aria-label="Sketch constraints">
     @for (item of constraints(); track item.id) {
       <li>
-        <button type="button" (click)="select.emit(sourceIds(item))" class="feature">
+        <button type="button" (click)="constraintGeometrySelected.emit(sourceIds(item))" class="feature">
           {{ item.label || labels[item.kind] }}
         </button>
         @if (item.value !== null && item.value !== undefined) {
@@ -96,7 +96,7 @@
               #driving
               type="number"
               step="any"
-              [ngModel]="item.value"
+              [value]="item.value"
               [disabled]="!editable() || busy()"
               (change)="drive(item.id, driving)"
             />

@@ -1,28 +1,41 @@
+import { SketchEditSession } from './sketch-edit-session';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
-import { BehaviorSubject } from 'rxjs';
-import { DxfEditor } from './editor';
-import { mockSketchRendering, seedSketch } from './editor-test-support';
-import Konva from 'konva';
-import { ANNOTATION_LAYER, newEntity, type Point } from './model';
+import { SketchEditor } from './sketch-editor';
+import { seedLegacySketch, seedSketch, sketchViewportHarness } from './editor-test-support';
+import { ANNOTATION_LAYER, newEntity } from './model';
 import { LoadingService } from '../loading/loading.service';
-import type { SketchViewport, SketchViewportFrame } from '../solid/viewport-controls';
 import type { ConstraintResult } from './constraint-types';
 
 describe('DXF sketch editing', () => {
-  let editor: DxfEditor;
-  let fixture: ComponentFixture<DxfEditor>;
+  let editor: SketchEditor;
+  let fixture: ComponentFixture<SketchEditor>;
   beforeEach(() => {
     localStorage.clear();
     TestBed.configureTestingModule({
-      imports: [DxfEditor],
+      imports: [SketchEditor],
       providers: [provideHttpClient(), provideHttpClientTesting()],
     });
-    fixture = TestBed.createComponent(DxfEditor);
+    fixture = TestBed.createComponent(SketchEditor);
+    fixture.componentRef.setInput('viewport', sketchViewportHarness());
     editor = fixture.componentInstance;
   });
   afterEach(() => TestBed.inject(HttpTestingController).verify());
+  it('keeps an independent string selection when a caller supplies a browser event or invalid IDs', () => {
+    const line = newEntity('line', [[0, 0], [10, 0]]);
+    seedSketch(editor, (draft) => { draft.entities = [line]; });
+    const ids = [line.id];
+    editor.highlightGeometry(ids);
+    ids.length = 0;
+    editor.highlightGeometry(new Event('select') as unknown as string[]);
+    expect(editor.selectionIds).toEqual([line.id]);
+    expect(editor.selectedCount).toBe(1);
+
+    editor.highlightGeometry([0, line.id, null] as unknown as string[]);
+    expect(editor.selectionIds).toEqual([line.id]);
+    expect(editor.selected).toBe(line.id);
+  });
   it('snaps to fractional endpoints, excludes hidden layers and can disable snapping', () => {
     seedSketch(editor, (draft) => {
       draft.entities = [
@@ -167,44 +180,39 @@ describe('DXF sketch editing', () => {
     expect(editor.sketch.entities[0].points[1]).toEqual([14, 0]);
   });
   it('reopens exported native JSON with the drawing and entity revisions and finished state', async () => {
-    const restoreRendering = mockSketchRendering();
-    try {
-      fixture.detectChanges();
-      editor.name = 'Native plate';
-      editor.changeUnits('in');
-      editor.setTool('circle');
-      editor.addDrawingPoint([2, 3]);
-      editor.addDrawingPoint([3, 3]);
-      editor.autoDimensions();
-      editor.finishSketch();
-      const original = editor.sketch;
-      const download = vi.spyOn(editor, 'download').mockImplementation(() => {});
-      editor.exportNative();
-      const [blob, filename] = download.mock.calls[0];
-      expect(filename).toBe('Native plate.t360.json');
-      const json = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result));
-        reader.onerror = reject;
-        reader.readAsText(blob);
-      });
-      expect(JSON.parse(json)).toEqual({ name: 'Native plate', sketch: original });
+    fixture.detectChanges();
+    editor.name = 'Native plate';
+    editor.changeUnits('in');
+    editor.setTool('circle');
+    editor.addDrawingPoint([2, 3]);
+    editor.addDrawingPoint([3, 3]);
+    editor.autoDimensions();
+    editor.finishSketch();
+    const original = editor.sketch;
+    const download = vi.spyOn(editor, 'download').mockImplementation(() => {});
+    editor.exportNative();
+    const [blob, filename] = download.mock.calls[0];
+    expect(filename).toBe('Native plate.t360.json');
+    const json = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = reject;
+      reader.readAsText(blob);
+    });
+    expect(JSON.parse(json)).toEqual({ name: 'Native plate', sketch: original });
 
-      editor.fresh();
-      const file = Object.assign(new File([json], filename), { text: async () => json });
-      editor.importNative({ target: { files: [file], value: filename } } as unknown as Event);
-      const validation = await vi.waitFor(() =>
-        TestBed.inject(HttpTestingController).expectOne('/api/v1/drawings/validate-native'),
-      );
-      expect(validation.request.body).toEqual(original);
-      validation.flush(original);
-      expect(editor.name).toBe('Native plate');
-      expect(editor.sketch).toEqual(original);
-      expect(editor.finished).toBe(true);
-    } finally {
-      fixture.destroy();
-      restoreRendering();
-    }
+    editor.fresh();
+    const file = Object.assign(new File([json], filename), { text: async () => json });
+    editor.importNative({ target: { files: [file], value: filename } } as unknown as Event);
+    const validation = await vi.waitFor(() =>
+      TestBed.inject(HttpTestingController).expectOne('/api/v1/drawings/validate-native'),
+    );
+    expect(validation.request.body).toEqual(original);
+    validation.flush(original);
+    expect(editor.name).toBe('Native plate');
+    expect(editor.sketch).toEqual(original);
+    expect(editor.finished).toBe(true);
+    fixture.destroy();
   });
   it('generates for selected geometry and allows explicit radius and diameter tools', () => {
     const circle = newEntity('circle', [[0, 0]], 10),
@@ -254,7 +262,7 @@ describe('DXF sketch editing', () => {
     editor.annotationProperty('minus', '0.05');
     editor.annotationProperty('text_override', 'Inspection');
     editor.toggleLayer(ANNOTATION_LAYER);
-    editor.save();
+    seedLegacySketch(editor);
     editor.fresh();
     editor.restore();
     expect(editor.layers.filter((l) => l === ANNOTATION_LAYER)).toHaveLength(1);
@@ -331,71 +339,38 @@ describe('DXF sketch editing', () => {
   });
 });
 
-it('uses the shared viewport for Konva size, drawing coordinates, pan and zoom', () => {
-  const restoreRendering = mockSketchRendering();
-  try {
-    TestBed.configureTestingModule({
-      imports: [DxfEditor],
-      providers: [provideHttpClient(), provideHttpClientTesting()],
-    });
-    const frame = new BehaviorSubject<SketchViewportFrame>({
-      width: 400, height: 300, pixelRatio: 1.25, center: [25, 12], pixelsPerUnit: 6,
-    });
-    const viewport: SketchViewport = {
-      sketchSurface: document.createElement('div'),
-      unavailable: () => false,
-      sketchFrames: frame,
-      screenToPlane: vi.fn((): Point => [4, 8]),
-      planeToScreen: vi.fn((): Point => [70, 91]),
-      panBy: vi.fn(),
-      zoomBy: vi.fn(),
-      fitSketch: vi.fn(),
-    };
-    const fixture = TestBed.createComponent(DxfEditor);
-    fixture.componentRef.setInput('viewport', viewport);
-    fixture.detectChanges();
-    const editor = fixture.componentInstance;
-    const stage = Konva.stages.find((s) => s.container() === viewport.sketchSurface)!;
-    const layer = stage.getLayers()[0];
-    expect(stage.container()).toBe(viewport.sketchSurface);
-    editor.snap = false;
-    expect(editor.world([70, 91])).toEqual([4, 8]);
-    expect(viewport.screenToPlane).toHaveBeenCalledWith([70, 91]);
-    expect(editor.zoom).toBe(6);
-    expect(layer.getCanvas().getWidth()).toBe(500);
-
-    frame.next({ width: 640, height: 480, pixelRatio: 2, center: [25, 12], pixelsPerUnit: 9.6 });
-    expect(stage.width()).toBe(640);
-    expect(stage.height()).toBe(480);
-    expect(layer.getCanvas().getWidth()).toBe(1280);
-    expect(layer.getCanvas().getHeight()).toBe(960);
-    expect(Konva.stages.filter((s) => s.container() === viewport.sketchSurface)).toEqual([stage]);
-
-    const wheel = new WheelEvent('wheel', { clientX: 70, clientY: 91, deltaY: -10 });
-    stage.setPointersPositions(wheel);
-    stage.fire('wheel', { evt: wheel });
-    expect(viewport.zoomBy).toHaveBeenCalledWith(1.15, [70, 91]);
-    editor.setTool('pan');
-    const bound = stage.dragBoundFunc();
-    const event = new MouseEvent('mousemove');
-    expect(bound.call(stage, { x: 12, y: 20 }, event)).toEqual({ x: 0, y: 0 });
-    expect(bound.call(stage, { x: 16, y: 24 }, event)).toEqual({ x: 0, y: 0 });
-    expect(viewport.panBy).toHaveBeenNthCalledWith(1, [12, 20]);
-    expect(viewport.panBy).toHaveBeenNthCalledWith(2, [4, 4]);
-    expect(stage.position()).toEqual({ x: 0, y: 0 });
-    fixture.destroy();
-    expect(frame.observed).toBe(false);
-    expect(viewport.sketchSurface.querySelector('canvas')).toBeNull();
-  } finally {
-    restoreRendering();
-  }
+it('connects commands to viewport input and submits geometry for native rendering', () => {
+  TestBed.configureTestingModule({
+    imports: [SketchEditor],
+    providers: [provideHttpClient(), provideHttpClientTesting()],
+  });
+  const viewport = sketchViewportHarness();
+  const fixture = TestBed.createComponent(SketchEditor);
+  fixture.componentRef.setInput('viewport', viewport);
+  fixture.detectChanges();
+  const editor = fixture.componentInstance;
+  const input = viewport.attachSketch.mock.calls[0][0];
+  editor.snap = false;
+  editor.setTool('line');
+  expect(viewport.setSketchTool).toHaveBeenCalledWith('line');
+  input.click({ point: [104, 392] });
+  input.pointerMove({ point: [140, 320] });
+  expect(viewport.drawSketchPreview.mock.lastCall?.[0]?.draft).toMatchObject({
+    start: [1, 2], cursor: [10, 20],
+  });
+  input.click({ point: [140, 320] });
+  expect(editor.sketch.entities[0].points).toEqual([[1, 2], [10, 20]]);
+  expect(viewport.drawActiveSketch.mock.lastCall?.[0]?.sketch).toBe(editor.sketch);
+  expect(fixture.nativeElement.querySelector('canvas')).toBeNull();
+  fixture.destroy();
+  expect(viewport.detach).toHaveBeenCalledOnce();
 });
 
 describe('CAD presentation controls preserve native geometry', () => {
   beforeEach(() => {
     localStorage.clear();
     TestBed.configureTestingModule({
-      imports: [DxfEditor],
+      imports: [SketchEditor],
       providers: [provideHttpClient(), provideHttpClientTesting()],
     });
   });
@@ -404,7 +379,7 @@ describe('CAD presentation controls preserve native geometry', () => {
     localStorage.removeItem('t360-sketch');
   });
   it('panel visibility and entity explorer selection leave serialized drawing values unchanged', () => {
-    const editor = TestBed.createComponent(DxfEditor).componentInstance;
+    const editor = TestBed.createComponent(SketchEditor).componentInstance;
     seedSketch(editor, (draft) => {
       draft.entities = [
         newEntity('line', [
@@ -423,35 +398,36 @@ describe('CAD presentation controls preserve native geometry', () => {
     expect(JSON.stringify(editor.sketch)).toBe(before);
   });
   it('zoom buttons preserve the center model coordinate and all entity data', () => {
-    const restoreRendering = mockSketchRendering();
-    try {
-      const fixture = TestBed.createComponent(DxfEditor);
-      const editor = fixture.componentInstance;
-      seedSketch(editor, (draft) => { draft.entities = [newEntity('circle', [[5, 6]], 10)]; });
-      fixture.detectChanges();
-      const before = JSON.stringify(editor.sketch);
-      const [x, y] = editor.world([400, 300], false);
-      editor.zoomBy(1.15);
-      const [zoomedX, zoomedY] = editor.world([400, 300], false);
-      expect(zoomedX).toBeCloseTo(x);
-      expect(zoomedY).toBeCloseTo(y);
-      expect(JSON.stringify(editor.sketch)).toBe(before);
-      fixture.destroy();
-    } finally {
-      restoreRendering();
-    }
-  });
-  it('reports local save state accurately after geometry and name edits', () => {
-    const editor = TestBed.createComponent(DxfEditor).componentInstance;
+    const fixture = TestBed.createComponent(SketchEditor);
+    const viewport = sketchViewportHarness();
+    fixture.componentRef.setInput('viewport', viewport);
+    const editor = fixture.componentInstance;
     seedSketch(editor, (draft) => { draft.entities = [newEntity('circle', [[5, 6]], 10)]; });
-    editor.save();
-    expect(editor.saveStatus).toBe('Saved in this browser');
-    editor.name = 'Renamed drawing';
-    editor.render();
-    expect(editor.saveStatus).toBe('Unsaved changes');
-    editor.save();
+    fixture.detectChanges();
+    const before = JSON.stringify(editor.sketch);
+    const center = editor.world([400, 300], false)!;
+    editor.zoomBy(1.15);
+    expect(viewport.zoomBy).toHaveBeenCalledWith(1.15);
+    expect(editor.world([400, 300], false)).toEqual(center.map((value) => expect.closeTo(value, 12)));
+    expect(JSON.stringify(editor.sketch)).toBe(before);
+    fixture.destroy();
+  });
+  it('keeps edits in the session until Save Sketch publishes the document', () => {
+    TestBed.overrideComponent(SketchEditor, { add: { providers: [SketchEditSession] } });
+    const fixture = TestBed.createComponent(SketchEditor);
+    const editor = fixture.componentInstance;
+    seedSketch(editor, (draft) => { draft.entities = [newEntity('circle', [[5, 6]], 10)]; });
+    const original = editor.cad.drawing();
+    fixture.debugElement.injector.get(SketchEditSession).begin();
+    editor.renameDrawing('Renamed drawing');
     editor.selected = editor.sketch.entities[0].id;
     editor.property('radius', '12');
-    expect(editor.saveStatus).toBe('Unsaved changes');
+    expect(editor.saveStatus).toBe('Uncommitted changes');
+    expect(editor.cad.drawing()).toBe(original);
+    editor.save();
+    expect(editor.saveStatus).toBe('Working document');
+    expect(editor.cad.drawing()).toMatchObject({
+      name: 'Renamed drawing', sketch: { entities: [{ radius: 12 }] },
+    });
   });
 });

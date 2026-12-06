@@ -49,8 +49,11 @@ export const viewOrientations: readonly ViewOrientation[] = signs
 export const standardViews = {
   iso: viewOrientations.find((view) => view.id === 'top-front-right')!,
   top: viewOrientations.find((view) => view.id === 'top')!,
+  bottom: viewOrientations.find((view) => view.id === 'bottom')!,
   front: viewOrientations.find((view) => view.id === 'front')!,
+  back: viewOrientations.find((view) => view.id === 'back')!,
   right: viewOrientations.find((view) => view.id === 'right')!,
+  left: viewOrientations.find((view) => view.id === 'left')!,
 };
 
 const worldToYUpFrame = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2);

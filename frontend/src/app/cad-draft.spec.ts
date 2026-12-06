@@ -3,7 +3,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 import { CadDraftService, CadExtraction } from './cad-draft.service';
 import { CadDocumentStore } from './cad-document/store';
-import { DxfEditor } from './dxf/editor';
+import { SketchEditor } from './dxf/sketch-editor';
 import { provideRouter } from '@angular/router';
 import { Workbench } from './workbench';
 import { AccountSession } from './accounts/session';
@@ -23,7 +23,7 @@ describe('Persistent CAD draft integration', () => {
   let http: HttpTestingController;
   beforeEach(async () => {
     localStorage.clear();
-    TestBed.configureTestingModule({ imports: [Workbench, DxfEditor, CadFeatures], providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])] });
+    TestBed.configureTestingModule({ imports: [Workbench, SketchEditor, CadFeatures], providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])] });
     await TestBed.compileComponents();
     service = TestBed.inject(CadDraftService); http = TestBed.inject(HttpTestingController);
     documents = TestBed.inject(CadDocumentStore);
@@ -31,7 +31,7 @@ describe('Persistent CAD draft integration', () => {
   afterEach(() => { http.verify(); TestBed.resetTestingModule(); localStorage.clear(); });
 
   it('transfers unsaved editor state and emits navigation after successful extraction', () => {
-    const editor = TestBed.createComponent(DxfEditor).componentInstance;
+    const editor = TestBed.createComponent(SketchEditor).componentInstance;
     const sketch = { ...emptySketch(), drawing_id: 'drawing-1', entities: extraction().features[0].geometry };
     documents.replaceSketch({ name: 'Drawing', sketch });
     editor.selected = 'line-1';
@@ -102,7 +102,7 @@ describe('Persistent CAD draft integration', () => {
     const component = TestBed.createComponent(CadFeatures).componentInstance;
     const row = service.draft()!.rows[0]; row.feature.annotation_id = 'dim-1';
     let opened = false; component.openEditor.subscribe(() => opened = true); component.source(row);
-    const editor = TestBed.createComponent(DxfEditor).componentInstance;
+    const editor = TestBed.createComponent(SketchEditor).componentInstance;
     editor.resumeDrawing();
     expect(opened).toBe(true); expect(editor.selected).toBe('line-1');
     expect(editor.selectionIds).toEqual(['line-1']); expect(editor.selectedAnnotation).toBe('dim-1');

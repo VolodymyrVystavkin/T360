@@ -40,7 +40,7 @@ export class GeometryPanel {
   readonly visibleLoading = this.loading.visible('sketch-measurement');
   sketch = input.required<Sketch>();
   version = input.required<number>();
-  selected = input.required<string[]>();
+  selected = input.required<readonly string[]>();
   snapshot = input.required<() => Sketch>();
   editable = input(true);
   measurement = input<Measurement | null>(null);

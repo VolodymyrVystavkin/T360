@@ -3,18 +3,15 @@ import {
   ChangeDetectorRef,
   DestroyRef,
   Component,
-  ElementRef,
   HostListener,
   OnDestroy,
   TemplateRef,
-  ViewChild,
   inject,
   input,
   output,
   signal,
   viewChild,
 } from '@angular/core';
-import { NgTemplateOutlet } from '@angular/common';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { from, map, NEVER, switchMap, takeUntil } from 'rxjs';
 import { UiIcon } from '../ui/icon';
@@ -49,6 +46,7 @@ import {
   removeOrphanAnnotations,
   annotationText,
   placeAnnotation,
+  textBounds,
 } from './annotations';
 import {
   entitiesInWindow,
@@ -81,13 +79,12 @@ import { pruneEngineeringAnnotations } from '../gdt/model';
 import { finishIssues, isSketchTool, isViewTool, SketchTool } from './sketch-workspace';
 import { RibbonAction, RibbonState, SketchRibbon } from './sketch-ribbon';
 import { SketchTransactions } from './sketch-transactions';
-import type { SketchViewport } from '../solid/viewport-controls';
-import { SketchCanvas, type SketchPointer } from './sketch-canvas';
+import type { SketchPointer, SketchViewport } from '../solid/viewport-controls';
 import { SketchFileStorage } from './sketch-file-storage';
 export type { Entity } from './model';
 
 @Component({
-  selector: 'dxf-editor',
+  selector: 't360-sketch-editor',
   imports: [
     FormsModule,
     UiIcon,
@@ -98,20 +95,17 @@ export type { Entity } from './model';
     ConstraintPanel,
     InlineLoader,
     LoadingOverlay,
-    NgTemplateOutlet,
   ],
   providers: [SketchTransactions, SketchFileStorage],
-  templateUrl: './editor.html',
-  styleUrl: './editor.scss',
+  templateUrl: './sketch-editor.html',
+  styleUrl: './sketch-editor.scss',
 })
-export class DxfEditor implements AfterViewInit, OnDestroy {
-  @ViewChild('canvas') private standaloneCanvas!: ElementRef<HTMLDivElement>;
-  private readonly surface = new SketchCanvas();
+export class SketchEditor implements AfterViewInit, OnDestroy {
+  private detachViewport?: () => void;
   cad = inject(CadDraftService);
   private readonly transactions = inject(SketchTransactions);
   private readonly editSession = this.transactions.session;
   private readonly sessionEnded = this.editSession?.ended ?? NEVER;
-  readonly integrated = !!this.editSession;
   private readonly scope = this.transactions.scope;
   private readonly files = inject(SketchFileStorage);
   private destroyRef = inject(DestroyRef);
@@ -130,8 +124,6 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
   readonly drawingLoading = this.loading.visible('sketch');
   readonly drawingPending = this.loading.pending('sketch');
   readonly exporting = this.loading.visible('sketch-export');
-  readonly saving = this.loading.visible('sketch-save');
-  readonly savePending = this.loading.pending('sketch-save');
   private selectionWindow: { start: Point; end: Point } | null = null;
   private skipClick = false;
   private trimPreview: Point[] = [];
@@ -156,7 +148,15 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
   annotationLayer = ANNOTATION_LAYER;
   selectedAnnotation = '';
   angularFirst = '';
-  selectionIds: string[] = [];
+  private geometrySelection: readonly string[] = Object.freeze([]);
+  get selectionIds() {
+    return this.geometrySelection;
+  }
+  set selectionIds(ids: readonly string[]) {
+    if (Array.isArray(ids)) {
+      this.geometrySelection = Object.freeze(ids.filter((id) => typeof id === 'string'));
+    }
+  }
   settingsOpen = false;
   explorerLimit = 100;
   @HostListener('window:resize') adaptPanels() {
@@ -169,8 +169,9 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
   set leftPanelOpen(open: boolean) { this.leftPanel.set(open); }
   get rightPanelOpen() { return this.rightPanel(); }
   set rightPanelOpen(open: boolean) { this.rightPanel.set(open); }
-  saveStatus = 'Unsaved changes';
-  private savedSnapshot = '';
+  get saveStatus() {
+    return this.editSession?.hasChanges ? 'Uncommitted changes' : 'Working document';
+  }
   get selectedCount() {
     return this.selectedAnnotation
       ? 1
@@ -195,9 +196,10 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     this.render();
   }
   snapshotGeometry = () => this.sketch;
-  highlightGeometry(ids: string[]) {
+  highlightGeometry(ids: readonly string[]) {
+    if (!Array.isArray(ids)) return;
     this.selectionIds = ids;
-    this.selected = ids[0] || '';
+    this.selected = this.selectionIds[0] ?? '';
     this.selectedAnnotation = '';
     this.rightPanelOpen = true;
     this.setTool('select');
@@ -276,7 +278,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     return [];
   }
   zoomBy(factor: number) {
-    this.surface.zoomBy(factor);
+    this.viewport()?.zoomBy(factor);
   }
   annotationStyle = defaultStyle();
   annotationPrecision = 2;
@@ -326,7 +328,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
         this.cancelSketch();
         break;
       case 'save':
-        void this.save();
+        this.save();
         break;
       case 'selectAll':
         this.selectAll();
@@ -473,7 +475,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
   extraLayers: string[] = [];
   start: Point | null = null;
   cursor: Point = [0, 0];
-  get zoom() { return this.surface.zoom; }
+  get zoom() { return this.viewport()?.pixelsPerUnit ?? 1; }
   get layers() {
     return [
       ...new Set([
@@ -525,27 +527,15 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
   }
 
   resumeDrawing() {
-    const state = this.transactions.drawing();
-    if (state && !this.integrated) {
-      this.transactions.edit(() => {}, this.transactions.version(), false);
-      this.modelChanged();
-      this.savedSnapshot = JSON.stringify({ name: this.name, sketch: this.sketch });
-      const saved = this.files.projectData();
-      const savedDrawing = saved?.drawing_name === state.name &&
-        saved.sketch?.drawing_id === state.sketch.drawing_id && saved.sketch?.revision === state.sketch.revision;
-      this.saveStatus = this.cad.storageError() ? 'Storage unavailable' : this.scope.accountId
-        ? savedDrawing ? 'Saved to project' : 'Project workspace draft'
-        : 'Saved in this browser';
-    }
     const highlight = this.cad.highlight();
     if (highlight) {
       this.rightPanelOpen = true;
       this.selectionIds = highlight.ids;
-      this.selected = highlight.ids[0] || '';
+      this.selected = this.selectionIds[0] ?? '';
       this.selectedAnnotation = highlight.annotation || '';
       this.geometryMeasurement = highlight.measurement ?? null;
       const layers = [
-        ...this.sketch.entities.filter((e) => highlight.ids.includes(e.id)).map((e) => e.layer),
+        ...this.sketch.entities.filter((e) => this.selectionIds.includes(e.id)).map((e) => e.layer),
         ANNOTATION_LAYER,
       ];
       if (!highlight.measurement) {
@@ -557,11 +547,9 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     }
   }
   ngAfterViewInit() {
-    if (!this.integrated) this.resumeDrawing();
     const viewport = this.viewport();
-    this.surface.mount(viewport?.sketchSurface ?? this.standaloneCanvas.nativeElement, viewport, {
-      active: this.active,
-      redraw: () => this.render(),
+    if (!viewport) return;
+    this.detachViewport = viewport.attachSketch({
       click: (pointer) => {
         this.click(pointer);
         this.changeDetector.markForCheck();
@@ -580,23 +568,25 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
         this.renderInteraction(false);
       },
     });
-    this.surface.setTool(this.tool);
-    this.fit();
+    viewport.setSketchTool(this.tool);
+    this.render();
   }
 
   ngOnDestroy() {
-    this.surface.destroy();
+    this.detachViewport?.();
   }
 
   private beginSelection(pointer: SketchPointer) {
     this.skipClick = false;
     if (this.tool !== 'select' || this.busy || pointer.button !== 0 || !pointer.background) return;
     const point = this.world(pointer.point, false);
+    if (!point) return;
     this.selectionWindow = { start: point, end: point };
   }
 
   private movePointer(pointer: SketchPointer) {
     const sketchPoint = this.world(pointer.point, !this.lineEdit && this.tool !== 'select');
+    if (!sketchPoint) return;
     this.cursor = sketchPoint;
     if (this.selectionWindow) this.selectionWindow.end = sketchPoint;
     if (this.lineEdit)
@@ -610,6 +600,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     this.selectionWindow = null;
     if (!window || this.tool !== 'select' || this.busy) return;
     const finish = this.world(pointer.point, false);
+    if (!finish) return;
     if (Math.hypot(finish[0] - window.start[0], finish[1] - window.start[1]) * this.zoom < 5)
       return;
     const hidden = this.hidden;
@@ -627,7 +618,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
   }
 
   finishSketch() {
-    if ((!this.integrated && !this.canEdit) || !this.validateSketch('finishing')) return;
+    if (!this.validateSketch('finishing')) return;
     if (!this.finished && !this.transactions.edit((draft) => { draft.edit_state = 'finished'; }))
       return;
     if (!this.publishSketch()) return;
@@ -724,7 +715,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     this.arcMenuOpen = false;
     this.snapCandidate = null;
     this.angularFirst = '';
-    this.surface.setTool(tool);
+    this.viewport()?.setSketchTool(tool);
     this.message =
       tool === 'select'
         ? 'Select geometry to edit its properties.'
@@ -735,8 +726,9 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
             : this.drawingPrompt || 'Click the first point, then the second point.';
     this.render();
   }
-  world(point: Point, applySnap = true): Point {
-    let value = this.surface.screenToPlane(point);
+  world(point: Point, applySnap = true): Point | null {
+    let value = this.viewport()?.screenToPlane(point);
+    if (!value) return null;
     const ortho = this.orthogonal && ['line', 'polyline'].includes(this.tool) && this.start;
     const hidden = this.hidden;
     if (ortho) value = orthogonalPoint(ortho, value);
@@ -777,7 +769,8 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     this.contextMenu = null;
     const geometryId = pointer.entityId ?? '';
     if (this.lineEdit) {
-      this.applyLineEdit(geometryId, this.world(pointer.point, false));
+      const point = this.world(pointer.point, false);
+      if (point) this.applyLineEdit(geometryId, point);
       return;
     }
     if (['dimension', 'diameter', 'radius', 'angular'].includes(this.tool)) {
@@ -797,6 +790,7 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
       return;
     }
     const point = this.world(pointer.point);
+    if (!point) return;
     this.cursor = point;
     this.addDrawingPoint(point);
   }
@@ -1373,7 +1367,30 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     this.fit();
   }
   fit() {
-    this.surface.fit(this.sketch);
+    const viewport = this.viewport();
+    if (!viewport) return;
+    const sketch = this.sketch;
+    const minimum: Point = [Infinity, Infinity];
+    const maximum: Point = [-Infinity, -Infinity];
+    const add = (x: number, y: number) => {
+      minimum[0] = Math.min(minimum[0], x);
+      minimum[1] = Math.min(minimum[1], y);
+      maximum[0] = Math.max(maximum[0], x);
+      maximum[1] = Math.max(maximum[1], y);
+    };
+    for (const item of sketch.entities) {
+      if (item.type === 'circle' || item.type === 'arc') {
+        const [[x, y]] = item.points;
+        add(x - item.radius, y - item.radius);
+        add(x + item.radius, y + item.radius);
+      } else for (const [x, y] of item.points) add(x, y);
+    }
+    for (const annotation of sketch.annotations) {
+      const [left, top, right, bottom] = textBounds(annotation);
+      add(left, top);
+      add(right, bottom);
+    }
+    viewport.fitSketch(Number.isFinite(minimum[0]) ? { minimum, maximum } : undefined, sketch.units);
   }
 
   private modelChanged() {
@@ -1386,28 +1403,18 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     this.render();
   }
   render() {
-    if (this.editSession) {
-      this.saveStatus = this.editSession.hasChanges ? 'Uncommitted changes' : 'No uncommitted changes';
-    } else if (this.saveStatus !== 'Storage unavailable') {
-      this.saveStatus =
-        this.savedSnapshot === JSON.stringify({ name: this.name, sketch: this.sketch })
-          ? 'Saved in this browser'
-          : 'Unsaved changes';
-    }
     this.changeDetector.markForCheck();
-    if (!this.surface.mounted) return;
+    const viewport = this.viewport();
+    if (!viewport || !this.active()) return;
     const version = this.transactions.version();
-    this.surface.draw({
+    viewport.drawActiveSketch({
       sketch: this.sketch,
-      tool: this.tool,
-      grid: this.grid(),
       selected: this.selected,
       selectionIds: this.selectionIds,
       selectedAnnotation: this.selectedAnnotation,
-      measurement: this.geometryMeasurement,
-      canEdit: this.canEdit,
+      highlightedIds: this.geometryMeasurement?.entity_ids,
       start: this.start,
-      moveAnnotation: (id, delta) => this.moveAnnotation(id, delta, version),
+      moveAnnotation: this.canEdit ? (id, delta) => this.moveAnnotation(id, delta, version) : undefined,
     });
     this.renderInteraction();
   }
@@ -1425,11 +1432,12 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
   }
 
   private renderInteraction(preview = true) {
-    if (!this.surface.mounted) return;
+    const viewport = this.viewport();
+    if (!viewport || !this.active()) return;
     const drawing = preview &&
       !['select', 'pan', 'dimension', 'diameter', 'radius', 'angular'].includes(this.tool);
     const modifying = this.sizedEdit || this.onePointTransform || (this.start && this.transformTool);
-    this.surface.drawInteraction({
+    viewport.drawSketchPreview({
       measurement: this.geometryMeasurement,
       selectionWindow: preview ? this.selectionWindow : null,
       trimPreview: preview ? this.trimPreview : undefined,
@@ -1876,27 +1884,9 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
     this.message = message;
     this.changeDetector.markForCheck();
   }
-  async save() {
-    if (this.integrated) {
-      if (!this.files.projectSaving() && this.validateSketch('saving') && this.publishSketch())
-        this.sketchSaved.emit();
-      return;
-    }
-    if (!this.transactions.edit(() => {}, this.transactions.version(), false)) return;
-    const drawing = { name: this.name, sketch: this.sketch };
-    const saving = this.files.saveStandalone(drawing);
-    const result = saving instanceof Promise ? await saving : saving;
-    if (!result || this.destroyRef.destroyed || this.transactions.version().scope !== this.scope)
-      return;
-    if (result.status === 'Storage unavailable') {
-      this.saveStatus = result.status;
-    } else if (result.status) {
-      this.savedSnapshot = JSON.stringify(drawing);
-      this.saveStatus = this.savedSnapshot === JSON.stringify({ name: this.name, sketch: this.sketch })
-        ? result.status : 'Unsaved changes';
-    }
-    this.message = result.message;
-    this.changeDetector.markForCheck();
+  save() {
+    if (this.editSession?.current() && !this.files.projectSaving() &&
+        this.validateSketch('saving') && this.publishSketch()) this.sketchSaved.emit();
   }
   restore() {
     if (this.busy) return;
@@ -1925,9 +1915,6 @@ export class DxfEditor implements AfterViewInit, OnDestroy {
       this.setTool('select');
       this.modelChanged();
       this.fit();
-      this.savedSnapshot = JSON.stringify({ name: this.name, sketch: this.sketch });
-      if (!this.integrated)
-        this.saveStatus = this.scope.accountId ? 'Restored from project' : 'Saved in this browser';
       this.message = 'Saved sketch restored.';
     } catch {
       this.message = 'Saved sketch could not be restored.';

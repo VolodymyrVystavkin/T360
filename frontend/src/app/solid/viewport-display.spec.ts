@@ -20,14 +20,14 @@ describe('Viewport display controls', () => {
     details.open = true;
     grid.open = true;
     const options = host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
-    expect([...options].map((option) => option.checked)).toEqual([true, true, true, true, true]);
+    expect([...options].map((option) => option.checked)).toEqual([true, true, true, true, true, true]);
 
     options[2].click();
     expect(state()).toEqual({ ...defaultViewportDisplay, showOrigin: false });
     options[0].click();
     options[1].click();
     options[3].click();
-    options[4].click();
+    options[5].click();
     expect(state()).toEqual({
       ...defaultViewportDisplay,
       showGrid: false,

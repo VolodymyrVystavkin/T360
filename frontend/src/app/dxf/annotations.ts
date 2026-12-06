@@ -279,7 +279,7 @@ export function rectangleGroups(entities: Entity[]): Entity[][] {
 }
 export function autoDimension(
   sketch: Sketch,
-  ids?: string[],
+  ids?: readonly string[],
   style = defaultStyle(),
   precision = 2,
 ): number {

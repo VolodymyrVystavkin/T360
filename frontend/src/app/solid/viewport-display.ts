@@ -14,7 +14,7 @@ import {
 } from './viewport-display-settings';
 
 type VisibilityOption =
-  'showGrid' | 'showAxes' | 'showOrigin' | 'showIndicator' | 'adaptiveSpacing';
+  'showGrid' | 'showAxes' | 'showOrigin' | 'showIndicator' | 'showSketches' | 'adaptiveSpacing';
 
 @Component({
   selector: 't360-viewport-display',
@@ -31,11 +31,17 @@ export class ViewportDisplay {
     { key: 'showAxes', label: 'Show Axes' },
     { key: 'showOrigin', label: 'Show Origin' },
     { key: 'showIndicator', label: 'Show Axis Indicator' },
+    { key: 'showSketches', label: 'Show Committed Sketches' },
   ] as const;
   protected readonly invalid = signal({ minor: false, major: false });
 
   protected setVisibility(option: VisibilityOption, checked: boolean) {
     this.settings.update((current) => ({ ...current, [option]: checked }));
+  }
+
+  protected setSketchBodies(value: string) {
+    if (value === 'muted' || value === 'solid' || value === 'hidden')
+      this.settings.update((current) => ({ ...current, sketchBodies: value }));
   }
 
   protected applySpacing(event: Event, minor: HTMLInputElement, major: HTMLInputElement) {

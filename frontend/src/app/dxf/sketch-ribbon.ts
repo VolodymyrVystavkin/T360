@@ -68,7 +68,6 @@ const dimensionTools: readonly ToolButton[] = [
 })
 export class SketchRibbon {
   readonly state = input.required<RibbonState>();
-  readonly integrated = input(false);
   readonly action = output<RibbonAction>();
   readonly toolChange = output<SketchTool>();
   readonly arcChange = output<ArcMethod>();
@@ -77,7 +76,6 @@ export class SketchRibbon {
   protected readonly arcMethods = arcMethods;
   protected readonly tabs = computed<readonly CadRibbonTab[]>(() => {
     const state = this.state();
-    const integrated = this.integrated();
     const idle = !state.busy;
     const selected = state.selectedCount > 0;
     const manage = 'Sketch · XY';
@@ -97,25 +95,15 @@ export class SketchRibbon {
       label: 'Sketch',
       commands: [
         {
-          ...action(manage, 'start', 'Start 2D Sketch', 'plus', idle, 'Start a new XY sketch.'),
-          visible: !integrated,
-        },
-        {
-          ...action(manage, 'finish', 'Finish Sketch', 'check', idle,
-            integrated ? 'Commit the sketch and return to Model.' : 'Validate and finish this XY sketch.'),
-          visible: integrated || !state.finished,
+          ...action(manage, 'finish', 'Finish Sketch', 'check', idle, 'Commit the sketch and return to Model.'),
           emphasis: 'primary',
         },
         {
           ...action(manage, 'cancel', 'Cancel Sketch', 'close', true, 'Discard this edit and return to Model.'),
-          visible: integrated,
           emphasis: 'secondary',
         },
-        {
-          ...action(manage, 'save', 'Save Sketch', 'save', idle && !state.saving,
-            'Save the sketch and return to Model.'),
-          visible: integrated,
-        },
+        action(manage, 'save', 'Save Sketch', 'save', idle && !state.saving,
+          'Save the sketch and return to Model.'),
         {
           ...action(manage, 'edit', 'Edit Sketch', 'cad', idle, 'Unlock the geometry for editing.'),
           visible: state.finished,

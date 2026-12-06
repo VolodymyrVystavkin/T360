@@ -1,5 +1,5 @@
 /* Scoped editor primitives; layout remains in the editor component. */
-dxf-editor {
+t360-sketch-editor {
   button,
   .button {
     display: inline-flex;
@@ -157,7 +157,7 @@ dxf-editor {
   }
 }
 
-dxf-editor {
+t360-sketch-editor {
   .arc-methods,
   .drawing-input {
     display: grid;

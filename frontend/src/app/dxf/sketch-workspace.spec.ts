@@ -1,22 +1,22 @@
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { DxfEditor } from './editor';
-import { seedSketch } from './editor-test-support';
+import { SketchEditor } from './sketch-editor';
+import { seedLegacySketch, seedSketch } from './editor-test-support';
 import { emptySketch, newEntity, normalizeSketch } from './model';
 import { finishIssues } from './sketch-workspace';
 
 describe('XY sketch workspace lifecycle', () => {
-  let editor: DxfEditor;
+  let editor: SketchEditor;
   beforeEach(() => {
     localStorage.clear();
     // These tests exercise the real Angular ribbon without a jsdom canvas renderer.
-    vi.spyOn(DxfEditor.prototype, 'ngAfterViewInit').mockImplementation(() => {});
+    vi.spyOn(SketchEditor.prototype, 'ngAfterViewInit').mockImplementation(() => {});
     TestBed.configureTestingModule({
-      imports: [DxfEditor],
+      imports: [SketchEditor],
       providers: [provideHttpClient(), provideHttpClientTesting()],
     });
-    editor = TestBed.createComponent(DxfEditor).componentInstance;
+    editor = TestBed.createComponent(SketchEditor).componentInstance;
   });
   afterEach(() => {
     TestBed.resetTestingModule();
@@ -103,14 +103,14 @@ describe('XY sketch workspace lifecycle', () => {
     expect(editor.finished).toBe(true);
     expect(editor.sketch.entities[0].points[1]).toEqual([100, 0]);
   });
-  it('restores finished state from both browser save and navigation capture', () => {
+  it('restores finished state when loading a legacy browser save', () => {
     line();
     editor.finishSketch();
-    editor.save();
+    seedLegacySketch(editor);
     editor.fresh();
     editor.restore();
     expect(editor.finished).toBe(true);
-    const another = TestBed.createComponent(DxfEditor).componentInstance;
+    const another = TestBed.createComponent(SketchEditor).componentInstance;
     another.resumeDrawing();
     expect(another.finished).toBe(true);
     expect(another.sketch.drawing_id).toBe(editor.sketch.drawing_id);
@@ -135,8 +135,7 @@ describe('XY sketch workspace lifecycle', () => {
     editor.finishSketch();
     expect(editor.finished).toBe(true);
     expect(editor.sketch.annotations.map((a) => a.id)).toEqual([valid.id]);
-    editor.save();
-    expect(JSON.parse(localStorage.getItem('t360-sketch')!).sketch.annotations).toHaveLength(1);
+    expect(editor.cad.drawing()?.sketch.annotations).toHaveLength(1);
   });
   it('keeps repainting and fit independent of geometry and annotation synchronization', () => {
     line();
@@ -160,7 +159,7 @@ describe('XY sketch workspace lifecycle', () => {
     expect(() => normalizeSketch({ ...legacy, edit_state: 'unknown' } as never)).toThrow();
   });
   it('exposes functional ribbon groups and disables creation until Edit Sketch is selected', async () => {
-    const fixture = TestBed.createComponent(DxfEditor);
+    const fixture = TestBed.createComponent(SketchEditor);
     const component = fixture.componentInstance;
     seedSketch(component, (draft) => { draft.entities = [newEntity('circle', [[0, 0]], 20)]; });
     await fixture.whenStable();

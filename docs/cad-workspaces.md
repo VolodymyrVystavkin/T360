@@ -1,16 +1,16 @@
 # T360 CAD workspaces
 
-Open **CAD Workspace** at `/cad` to work in Model. Choose **Start 2D Sketch** and select **XY Plane**, or choose **Edit Sketch** to open the current drawing. Both actions display the contextual **Sketch** ribbon in the same workspace.
+Open **CAD Workspace** at `/cad` to work in Model. For a new document, choose **Start 2D Sketch**, then select the XY reference plane in the viewport or use **XY Plane** in the plane picker. Choose **Edit Sketch** to revise a sketch already connected to solid features. Both actions display the contextual **Sketch** ribbon while the Model Browser, Properties panel and solid bodies remain in view.
 
 - **Finish Sketch** validates the geometry and dimension references, commits the sketch to the working CAD document and returns to Model.
 - **Save Sketch** validates and commits the sketch with its current editing state, including valid open geometry, then returns to Model. It also saves the active project. Without a project, the work stays available in the account's current tab.
 - **Cancel Sketch** discards the current edit, including imports, constraint solves and undo history from that edit. Leaving the workspace also discards uncommitted sketch changes.
 
-Release 1 works with one active sketch. Finishing or saving a new drawing replaces the active drawing and the features that belong to it. Use **Edit Sketch** to revise geometry that already feeds solid features. In a project, **Tools → Save Project** saves the working document after finishing.
+Release 1 saves one XY sketch per project. Create a new project for a separate drawing. Committing an imported drawing with a different drawing ID replaces the active sketch and its dependent feature recipes. In a project, **Tools → Save Project** saves the working document after finishing.
 
 The `/sketch` and `/dxf` bookmarks open the CAD workspace in Sketch. The `/3d` and `/3d-model` bookmarks open it in Model. From an active project, use **Open sketch** or **Open CAD Workspace** to choose the entry view. The source links in Engineering Reports and Dimensions & GD&T open Sketch with the referenced geometry highlighted.
 
-Model and Sketch share the same viewport. Sketch looks straight down on XY in orthographic projection. Scroll to zoom at the pointer, use **Pan** to move the view, and use **Fit** to frame the sketch. Returning to Model restores the previous model camera. The Sketch view also keeps its pan and zoom while the CAD workspace is open.
+Model and Sketch share one Three.js scene and renderer. **Top** selects a world XY orthographic view and leaves the current modeling mode active. Starting or editing a sketch aligns the camera to XY. Scroll to zoom at the pointer, use **Pan** or a middle-button drag to move the view, and use **Fit** to frame the sketch. Returning to Model restores the previous camera and displays the committed sketch alongside the solid. Front, Back, Left, Right and Bottom are camera views. The current sketch contract accepts the world XY plane.
 
 ## Sketch and native files
 
@@ -30,7 +30,7 @@ The solver supports the geometry combinations offered in the constraint panel. P
 
 Open **Features & measurements** and press **Recognize features**. Recognized boundaries include simple straight-edged closed polylines, isolated four-line rectangles with matching endpoints, and circles explicitly marked as boundaries. A circle inside one recognized profile is a candidate. Select **Confirmed hole** or **Reference geometry** to record engineering intent. Multiple containing profiles require an explicit boundary selection. Construction circles and reference geometry keep their own classifications.
 
-Select entities and choose a measurement. The backend evaluates projected distances, point and center distances, circle and segment gaps, radius/diameter, line angle and analytical bounding extents. Circles can be measured to a finite line or a closed profile. For an axis-aligned rectangle, choose a side for wall clearance. For rotated or irregular polygons, minimum clearance uses the actual finite edges and a point-in-polygon test. Circular boundaries use analytical containment. The result includes the drawing revision, source IDs, algorithm, witness coordinates and containment status. The dashed sketch overlay draws that witness.
+Select entities and choose a measurement. The backend evaluates projected distances, point and center distances, circle and segment gaps, radius/diameter, line angle and analytical bounding extents. Circles can be measured to a finite line or a closed profile. For an axis-aligned rectangle, choose a side for wall clearance. For rotated or irregular polygons, minimum clearance uses the actual finite edges and a point-in-polygon test. Circular boundaries use analytical containment. The result includes the drawing revision, source IDs, algorithm, witness coordinates and containment status. The viewport draws the witness as a dashed path. In Select, drag a dimension label or leader to reposition it.
 
 ## Tolerance studies
 
@@ -48,9 +48,9 @@ Use the **Model** ribbon to open the existing Sketch tools or choose a supported
 
 Click a face, edge or corner on the upper-right ViewCube to change orientation at the current pan and zoom. **Views** also provides all 26 orientations through a keyboard-accessible selector and lets you switch between World (Z-up) and Y-up navigation axes. Changing axes relevels the camera around its current line of sight. **Home** recenters and fits the model in the active frame’s isometric view. View transitions respect reduced-motion settings.
 
-The viewport opens with an XY reference grid, the world origin, and red X, green Y, and blue Z axes, including when it is empty. The lower-left XYZ indicator shows the camera’s orientation relative to the world. In World (Z-up), **Top** looks toward the XY plane from +Z. The optional Y-up setting changes ViewCube and orbit navigation. Model coordinates, the XY grid, and the XYZ indicator retain the same world reference frame.
+The viewport opens with an XY reference grid, the world origin, and red X, green Y, and blue Z axes, including when it is empty. The lower-left XYZ indicator shows the camera’s orientation relative to the world. **Top** looks toward the XY plane from +Z and uses World (Z-up). The optional Y-up setting changes ViewCube and orbit navigation for other views. Model coordinates, the XY grid, and the XYZ indicator retain the world reference frame.
 
-Use **Display** to toggle the grid, axes, origin, and XYZ indicator independently. **Grid Settings** sets the minor and major spacings in millimeters, with defaults of 10 and 50 mm. Adaptive spacing changes the visible intervals as you zoom and keeps the grid anchored at world zero. These references are viewport overlays and stay outside selection, kernel measurements, model extents, tolerance studies, and STEP geometry.
+Use **Display** to toggle the grid, axes, origin, XYZ indicator, and committed sketches. While editing, select transparent, solid, or hidden display for existing solid bodies. **Grid Settings** sets the minor and major spacings in millimeters, with defaults of 10 and 50 mm. Adaptive spacing adjusts the intervals as you zoom and keeps the grid anchored at world zero. Origin references stay outside solid selection, kernel measurements, model extents, tolerance studies and STEP geometry.
 
 STEP export regenerates the exact selected solid. STEP import opens supported solids up to 5 MB for inspection and kernel measurements. Imported STEP carries geometry, with feature history, material annotations and semantic PMI outside this workflow.
 
