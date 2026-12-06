@@ -7,6 +7,7 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
+import { UiIcon } from '../ui/icon';
 import {
   defaultViewportDisplay,
   isGridSpacing,
@@ -18,6 +19,7 @@ type VisibilityOption =
 
 @Component({
   selector: 't360-viewport-display',
+  imports: [UiIcon],
   templateUrl: './viewport-display.html',
   styleUrl: './viewport-display.scss',
 })

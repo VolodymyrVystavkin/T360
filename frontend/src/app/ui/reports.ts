@@ -3,10 +3,11 @@ import { CadDraftService } from '../cad-draft.service';
 import { downloadText } from '../core/download';
 import { measurementLabels } from '../dxf/geometry-api';
 import { GeometryStudyArchive, GeometryStudyReport } from '../dxf/geometry-study';
+import { UiState } from './state';
 
 @Component({
   selector: 'engineering-reports',
-  imports: [GeometryStudyReport],
+  imports: [GeometryStudyReport, UiState],
   template: `
     <main>
       <h1>Reports</h1>
@@ -18,7 +19,7 @@ import { GeometryStudyArchive, GeometryStudyReport } from '../dxf/geometry-study
             {{ report.measurement.drawing_revision }}
           </p>
           @if (matchesDrawing()) {
-            <button type="button" (click)="showSource()">Show measurement in Sketch</button>
+            <button class="ui-button" type="button" (click)="showSource()">Show measurement in Sketch</button>
           } @else {
             <p>The report references an earlier or different drawing.</p>
           }
@@ -32,33 +33,53 @@ import { GeometryStudyArchive, GeometryStudyReport } from '../dxf/geometry-study
             {{ calculation.relationship }} · revision {{ calculation.revision }} ·
             {{ calculation.units }}
           </p>
-          <button type="button" (click)="openAnalysis.emit()">Open analysis</button>
-          <button type="button" (click)="downloadCad()">Export JSON</button>
+          <div class="actions">
+            <button class="ui-button" type="button" (click)="openAnalysis.emit()">Open analysis</button>
+            <button class="ui-button" type="button" (click)="downloadCad()">Export JSON</button>
+          </div>
         </section>
       }
       @if (!geometry.latest() && !cad.draft()?.calculation) {
-        <p>Completed geometry studies and CAD dimension stack results appear here.</p>
+        <ui-state
+          icon="analysis"
+          title="No reports yet"
+          text="Run a geometry study in Sketch or calculate a CAD dimension stack to generate a report."
+        >
+          <div class="actions">
+            <button class="ui-button" type="button" (click)="openSketch.emit()">Open Sketch</button>
+            <button class="ui-button" type="button" (click)="openAnalysis.emit()">Open tolerance analysis</button>
+          </div>
+        </ui-state>
       }
     </main>
   `,
   styles: `
     main {
-      padding: clamp(12px, 2vw, 26px);
+      padding: var(--space-6);
+    }
+    h1 {
+      margin: 0 0 var(--space-4);
     }
     section {
       max-width: 56rem;
-      margin-block: 1rem;
-      padding: 1rem;
+      margin-block: var(--space-4);
+      padding: var(--space-4);
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 12px;
+      border-radius: var(--radius);
     }
     h2 {
       font-size: 1.05rem;
       margin-top: 0;
     }
-    button {
-      margin: 0.3rem 0.3rem 0 0;
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--space-2);
+      margin-block-start: var(--space-3);
+    }
+    @media (max-width: 740px) {
+      main { padding: var(--space-4); }
     }
   `,
 })

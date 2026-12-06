@@ -8,6 +8,7 @@ import { StudyDraft, StudyDrafts } from '../core/workspace-storage';
 import { GeometryStudyReport, GeometryStudyResult } from '../dxf/geometry-study';
 import { LoadingOverlay } from '../loading/loading-overlay';
 import { LoadingHandle, LoadingService } from '../loading/loading.service';
+import { UiState } from '../ui/state';
 import { Project, ProjectSource, ProjectSummary, ProjectWorkspace, projectsPath } from './projects';
 import { AccountSession, errorMessage } from './session';
 
@@ -36,7 +37,7 @@ const projectMessages = {
 
 @Component({
   selector: 'personal-projects',
-  imports: [DatePipe, DecimalPipe, FormsModule, GeometryStudyReport, RouterLink, LoadingOverlay],
+  imports: [DatePipe, DecimalPipe, FormsModule, GeometryStudyReport, RouterLink, LoadingOverlay, UiState],
   templateUrl: './projects.html',
   styleUrl: './account.scss',
 })

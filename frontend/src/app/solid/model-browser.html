@@ -1,4 +1,3 @@
-<h2 class="panel-heading">Model Browser</h2>
 <details open>
   <summary><ui-icon name="cad" /> Sketches</summary>
   @if (drawingName(); as name) {
@@ -8,10 +7,6 @@
     </button>
   } @else {
     <p class="empty">No active sketch.</p>
-    <button type="button" class="tree-row" [disabled]="busy()" (click)="openSketch.emit()">
-      <ui-icon name="cad" />
-      <span>Open Sketch</span>
-    </button>
   }
 </details>
 <details open>
@@ -24,7 +19,7 @@
             type="button"
             class="tree-row"
             [attr.aria-current]="feature.id === displayedFeature() ? 'true' : null"
-            [title]="feature.id"
+            [title]="featureNames[feature.kind] + ' ' + (index + 1)"
             [disabled]="busy()"
             (click)="featureSelected.emit(feature.id)"
           >

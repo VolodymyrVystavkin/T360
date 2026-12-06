@@ -3,23 +3,14 @@
   min-inline-size: 0;
 }
 
-.panel-heading {
-  margin: 0;
-  padding: 0.65rem 0.75rem;
-  border-block-end: 1px solid var(--border);
-  background: var(--surface-muted);
-  color: var(--text);
-  font-size: 0.84rem;
-}
-
 .panel-section {
-  padding: 0.65rem 0.75rem;
+  padding: var(--space-2) var(--space-3);
   border-block-end: 1px solid var(--border);
 }
 
 h3,
 summary {
-  margin: 0 0 0.45rem;
+  margin: 0 0 var(--space-2);
   color: var(--text);
   font-size: 0.79rem;
   font-weight: 600;
@@ -51,7 +42,7 @@ dt {
 .values {
   display: grid;
   grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
-  gap: 0.45rem;
+  gap: var(--space-2);
 }
 
 .values dd {
@@ -60,12 +51,12 @@ dt {
 }
 
 .lineage dd + dt {
-  margin-block-start: 0.5rem;
+  margin-block-start: var(--space-2);
 }
 
 .lineage ul {
   display: grid;
-  gap: 0.2rem;
+  gap: var(--space-1);
   padding: 0;
   list-style: none;
 }
@@ -75,5 +66,5 @@ dt {
 }
 
 .empty {
-  padding: 0.65rem 0.75rem;
+  padding: var(--space-2) var(--space-3);
 }

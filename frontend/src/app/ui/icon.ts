@@ -26,6 +26,7 @@ const paths: Record<string, string> = {
   hidden: 'M3 3L21 21 M9 5A12 12 0 0 1 22 12L18 17 M6 6L2 12S6 19 12 19L16 18',
   left: 'M15 5L8 12L15 19',
   right: 'M9 5L16 12L9 19',
+  down: 'M6 9L12 15L18 9',
   undo: 'M8 5L3 10L8 15 M3 10H15A6 6 0 0 1 15 22',
   redo: 'M16 5L21 10L16 15 M21 10H9A6 6 0 0 0 9 22',
   fit: 'M3 8V3H8 M16 3H21V8 M21 16V21H16 M8 21H3V16 M8 8H16V16H8Z',

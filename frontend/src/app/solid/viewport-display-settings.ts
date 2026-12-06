@@ -17,7 +17,7 @@ export const defaultViewportDisplay: ViewportDisplayOptions = {
   showOrigin: true,
   showIndicator: true,
   showSketches: true,
-  sketchBodies: 'muted',
+  sketchBodies: 'solid',
   minorSpacing: 10,
   majorSpacing: 50,
   adaptiveSpacing: true,

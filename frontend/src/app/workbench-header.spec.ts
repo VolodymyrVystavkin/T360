@@ -52,4 +52,17 @@ describe('Workbench header navigation', () => {
     await fixture.whenStable();
     expect(element.querySelector('#workbench-help')).toBeNull();
   });
+
+  it('keeps the project identity and status in the CAD header and omits the CAD launch shortcut', async () => {
+    const fixture = TestBed.createComponent(WorkbenchHeader);
+    fixture.componentRef.setInput('workspace', 'cad');
+    fixture.componentRef.setInput('context', 'Motor mount');
+    fixture.componentRef.setInput('saveStatus', 'Unsaved changes');
+    await fixture.whenStable();
+    const header: HTMLElement = fixture.nativeElement;
+    expect(header.querySelector('.project-name')?.textContent).toBe('Motor mount');
+    expect(header.querySelector('[aria-label="Project save status"]')?.textContent).toBe('Unsaved changes');
+    expect(header.querySelector('.open-editor')).toBeNull();
+    expect(header.querySelector('.document-bar')).toBeNull();
+  });
 });

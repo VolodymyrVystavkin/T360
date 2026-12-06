@@ -1,12 +1,5 @@
-<main class="solid-workspace" [attr.data-mode]="workspaceState.mode()">
-  <header class="workspace-heading">
-    <h1>CAD Workspace</h1>
-    @if (modelVisible() && sketch()) {
-      <small>{{ cadLabel }}</small>
-    } @else if (!modelVisible()) {
-      <t360-viewport-display [settings]="displayOptions()" (settingsChange)="displayOptions.set($event)" />
-    }
-  </header>
+<main class="solid-workspace" aria-labelledby="cad-workspace-title" [attr.data-mode]="workspaceState.mode()">
+  <h1 class="sr-only" id="cad-workspace-title">CAD Workspace</h1>
 
   <section class="sketch-pane" aria-label="Sketch" [hidden]="modelVisible()">
     @defer (when !modelVisible()) {
@@ -29,14 +22,7 @@
   </section>
 
   <div class="model-pane" [hidden]="!modelVisible()">
-    <t360-cad-ribbon [tabs]="ribbonTabs()" (activeTabChange)="switchModelTab($event)">
-      <ng-template cadRibbonControls="view" cadRibbonGroup="Display">
-        <t360-viewport-display
-          [settings]="displayOptions()"
-          (settingsChange)="displayOptions.set($event)"
-        />
-      </ng-template>
-    </t360-cad-ribbon>
+    <t360-cad-ribbon [tabs]="ribbonTabs()" [actions]="ribbonActions()" (activeTabChange)="switchModelTab($event)" />
 
     <input #stepInput type="file" accept=".step,.stp" (change)="importStep($event)" hidden />
     <div class="workspace-notices">
@@ -53,11 +39,6 @@
       }
       @if (error()) {
         <p class="error" role="alert">{{ error() }}</p>
-      }
-      @if (saving() || exporting(); as task) {
-        <p class="status" role="status"><t360-inline-loader /> {{ task.message }}</p>
-      } @else if (message()) {
-        <p class="status" role="status">{{ message() }}</p>
       }
       @if (workspaceState.mode() === 'select-sketch-plane') {
         <section
@@ -103,10 +84,16 @@
             <ng-container [ngTemplateOutlet]="sketchEditor()?.viewportHud()" />
           </div>
         </solid-viewport>
+        <t360-viewport-display
+          class="viewport-display"
+          [settings]="displayOptions()"
+          (settingsChange)="displayOptions.set($event)"
+        />
         <t360-loading-overlay [operation]="modelVisible() ? visibleLoading() : null" />
       </div>
     </section>
-    <aside class="browser-pane" aria-label="Model browser">
+    <aside class="browser-pane" aria-labelledby="model-browser-title" tabindex="0">
+      <h2 class="pane-heading" id="model-browser-title">Model Browser</h2>
       <t360-model-browser
         [drawingName]="sketch() ? cadLabel : null"
         [features]="features()"
@@ -120,7 +107,8 @@
         <ng-container [ngTemplateOutlet]="sketchEditor()?.browserPanel()" />
       }
     </aside>
-    <aside class="properties-pane" aria-label="Properties">
+    <aside class="properties-pane" aria-labelledby="properties-title" tabindex="0">
+      <h2 class="pane-heading" id="properties-title">Properties</h2>
       @if (!modelVisible() && sketchEditor()?.rightPanelOpen) {
         <ng-container [ngTemplateOutlet]="sketchEditor()?.inspectorPanel()" />
       }
@@ -160,7 +148,7 @@
                 >Closed profile<select [(ngModel)]="profileId" name="profile">
                   @for (profile of profiles(); track profile.id) {
                     <option [value]="profile.id">
-                      {{ profile.layer }} · {{ profile.id.slice(0, 14) }}
+                      Profile {{ $index + 1 }} · {{ profile.layer }}
                     </option>
                   } @empty {
                     <option value="">No eligible profile</option>
@@ -231,7 +219,7 @@
                   >Cutting circle<select [(ngModel)]="circleId" name="circle">
                     @for (circle of circles(); track circle.id) {
                       <option [value]="circle.id">
-                        {{ circle.layer }} · {{ circle.id.slice(0, 10) }}
+                        Circle {{ $index + 1 }} · {{ circle.layer }}
                       </option>
                     }
                   </select></label
@@ -277,21 +265,27 @@
     </aside>
   </div>
 
-  <footer class="view-status" aria-label="Viewport status" [hidden]="!modelVisible()">
-    <p>
-      {{ viewport.currentView()?.label ?? 'Free orbit' }} ·
-      {{ viewport.orthographic() ? 'Orthographic' : 'Perspective' }}
-    </p>
-    <p>Drag to orbit · Right drag to pan · Scroll to zoom</p>
-    <p>
-      World XY · Z-up · mm
-      @if (
-        displayOptions().showGrid && !viewport.unavailable() && viewport.gridSpacing();
-        as spacing
-      ) {
-        · Grid {{ formatGridSpacing(spacing.minor) }} minor /
-        {{ formatGridSpacing(spacing.major) }} major
+  <footer class="view-status" aria-label="Viewport status">
+    @if (!modelVisible()) {
+      <ng-container [ngTemplateOutlet]="sketchEditor()?.statusBar()" />
+    } @else {
+      <p>
+        {{ viewport.currentView()?.label ?? 'Free orbit' }} ·
+        {{ viewport.orthographic() ? 'Orthographic' : 'Perspective' }}
+      </p>
+      @if (saving() || exporting(); as task) {
+        <p role="status"><t360-inline-loader /> {{ task.message }}</p>
+      } @else if (message()) {
+        <p role="status">{{ message() }}</p>
+      } @else {
+        <p class="view-navigation-hint">Drag to orbit · Right drag to pan · Scroll to zoom</p>
       }
-    </p>
+      <p>
+        World XY · Z-up · mm
+        @if (displayOptions().showGrid && !viewport.unavailable() && viewport.gridSpacing(); as spacing) {
+          · Grid {{ formatGridSpacing(spacing.minor) }} minor / {{ formatGridSpacing(spacing.major) }} major
+        }
+      </p>
+    }
   </footer>
 </main>

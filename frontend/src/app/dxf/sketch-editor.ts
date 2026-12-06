@@ -3,6 +3,7 @@ import {
   ChangeDetectorRef,
   DestroyRef,
   Component,
+  ElementRef,
   HostListener,
   OnDestroy,
   TemplateRef,
@@ -114,6 +115,8 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
   readonly browserPanel = viewChild.required<TemplateRef<unknown>>('drawingPanel');
   readonly inspectorPanel = viewChild.required<TemplateRef<unknown>>('propertiesPanel');
   readonly viewportHud = viewChild.required<TemplateRef<unknown>>('viewportHud');
+  readonly statusBar = viewChild.required<TemplateRef<unknown>>('statusBar');
+  private readonly dxfInput = viewChild.required<ElementRef<HTMLInputElement>>('dxfInput');
   analyze = output<void>();
   readonly sketchFinished = output<void>();
   readonly sketchCanceled = output<void>();
@@ -159,12 +162,8 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
   }
   settingsOpen = false;
   explorerLimit = 100;
-  @HostListener('window:resize') adaptPanels() {
-    if (window.innerWidth < 1200) this.rightPanelOpen = false;
-    if (window.innerWidth < 900) this.leftPanelOpen = false;
-  }
-  private readonly leftPanel = signal(typeof window === 'undefined' || window.innerWidth >= 900);
-  private readonly rightPanel = signal(typeof window === 'undefined' || window.innerWidth >= 1200);
+  private readonly leftPanel = signal(true);
+  private readonly rightPanel = signal(true);
   get leftPanelOpen() { return this.leftPanel(); }
   set leftPanelOpen(open: boolean) { this.leftPanel.set(open); }
   get rightPanelOpen() { return this.rightPanel(); }
@@ -306,11 +305,15 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
       finished: this.finished,
       selectedCount: this.selectedCount,
       selectedGeometry: this.selectionIds.length,
-      arcMethod: this.arcMethod,
       construction: this.construction,
       grid: this.grid(),
       dimensionsVisible: !this.hidden.has(ANNOTATION_LAYER),
       annotationSettings: this.settingsOpen,
+      browserOpen: this.leftPanelOpen,
+      propertiesOpen: this.rightPanelOpen,
+      canUndo: this.canUndo,
+      canRedo: this.canRedo,
+      hasUnits: !!this.sketch.units,
     };
   }
   ribbonAction(action: RibbonAction) {
@@ -353,6 +356,38 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
         break;
       case 'annotationSettings':
         this.settingsOpen = !this.settingsOpen;
+        if (this.settingsOpen) this.rightPanelOpen = true;
+        break;
+      case 'construction':
+        this.construction = !this.construction;
+        break;
+      case 'grid':
+        this.grid.update((visible) => !visible);
+        this.render();
+        break;
+      case 'browser':
+        this.leftPanelOpen = !this.leftPanelOpen;
+        break;
+      case 'inspector':
+        this.rightPanelOpen = !this.rightPanelOpen;
+        break;
+      case 'undo':
+        this.undo();
+        break;
+      case 'redo':
+        this.redo();
+        break;
+      case 'restore':
+        this.restore();
+        break;
+      case 'importDxf':
+        this.dxfInput().nativeElement.click();
+        break;
+      case 'exportDxf':
+        this.exportDxf();
+        break;
+      case 'analyze':
+        this.analyzeTolerances();
         break;
     }
   }
@@ -1921,7 +1956,10 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
     }
   }
   @HostListener('window:keydown', ['$event']) key(event: KeyboardEvent) {
-    if (!this.active()) return;
+    if (
+      !this.active() || event.defaultPrevented ||
+      (event.target as HTMLElement)?.closest?.('[role="menu"], [aria-haspopup="menu"], summary')
+    ) return;
     if (event.key === 'Escape' && this.selectionWindow) {
       this.selectionWindow = null;
       this.renderInteraction();

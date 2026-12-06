@@ -211,9 +211,12 @@ describe('solid viewport references', () => {
     expect(render.mock.lastCall![0]).toBe(scene);
     expect(viewport.host.nativeElement.querySelector('canvas')).toBe(canvas);
     expect(scene.getObjectByName('Solid bodies')!.children[0]).toBe(solid);
-    expect((solid.material as { opacity: number }).opacity).toBeLessThan(1);
+    expect(solid.material).toMatchObject({ transparent: false, opacity: 1 });
     expect(committed.children).toHaveLength(0);
     expect(scene.getObjectByName('Construction geometry')!.children).toHaveLength(1);
+    fixture.componentRef.setInput('display', { ...defaultViewportDisplay, sketchBodies: 'muted' });
+    fixture.detectChanges();
+    expect(solid.material).toMatchObject({ transparent: true, opacity: 0.34 });
     const selected = scene.getObjectByName('Sketch selections')!.children[0] as Mesh;
     const cleanup = vi.spyOn(selected.geometry, 'dispose');
     fixture.componentRef.setInput('interaction', 'model');

@@ -1,4 +1,4 @@
-<main class="account-shell">
+<main class="account-shell project-shell">
   <header class="account-heading">
     <div>
       <h1>Your projects</h1>
@@ -14,28 +14,32 @@
   <div class="account-grid" [attr.aria-busy]="!!loading()">
     <section class="account-card" aria-labelledby="project-list-heading">
       <h2 id="project-list-heading">Saved projects</h2>
-      <ul class="account-rows">
-        @for (project of projects(); track project.id) {
-          <li>
-            <span
-              ><strong>{{ project.name }}</strong
-              ><small>Updated {{ project.updated_at | date: 'medium' }}</small></span
-            >
-            <button
-              class="ui-button"
-              type="button"
-              [disabled]="!!loading() || project.id === workspace.active()?.id"
-              (click)="open(project)"
-            >
-              {{ project.id === workspace.active()?.id ? 'Open now' : 'Open' }}
-            </button>
-          </li>
-        } @empty {
-          @if (!loading()) {
-            <li>No saved projects on this page.</li>
+      @if (projects().length) {
+        <ul class="account-rows">
+          @for (project of projects(); track project.id) {
+            <li>
+              <span
+                ><strong>{{ project.name }}</strong
+                ><small>Updated {{ project.updated_at | date: 'medium' }}</small></span
+              >
+              <button
+                class="ui-button"
+                type="button"
+                [disabled]="!!loading() || project.id === workspace.active()?.id"
+                (click)="open(project)"
+              >
+                {{ project.id === workspace.active()?.id ? 'Open now' : 'Open' }}
+              </button>
+            </li>
           }
-        }
-      </ul>
+        </ul>
+      } @else if (!loading() && !error()) {
+        <ui-state
+          icon="folder"
+          [title]="projectPage() ? 'No projects on this page' : 'No saved projects yet'"
+          [text]="projectPage() ? 'Go to the previous page to see saved projects.' : 'Create an empty project or save a copy of your current CAD draft.'"
+        />
+      }
       @if (projectPage() || projects().length === pageSize) {
         <div class="account-actions" aria-label="Project pages">
           <button
@@ -194,34 +198,36 @@
               Save study
             </button>
           </form>
-        } @else {
-          <p>Run an analysis in this project to save a new study.</p>
         }
-        <ul class="account-rows">
-          @for (study of studies(); track study.id) {
-            <li>
-              <span
-                ><strong>{{ study.name }}</strong
-                ><small
-                  >Revision {{ study.project_revision }} ·
-                  {{ study.created_at | date: 'medium' }}</small
-                ></span
-              >
-              <button
-                class="ui-button"
-                type="button"
-                [disabled]="!!loading()"
-                (click)="viewStudy(project, study)"
-              >
-                View study
-              </button>
-            </li>
-          } @empty {
-            @if (!loading()) {
-              <li>No saved studies on this page.</li>
+        @if (studies().length) {
+          <ul class="account-rows">
+            @for (study of studies(); track study.id) {
+              <li>
+                <span
+                  ><strong>{{ study.name }}</strong
+                  ><small
+                    >Revision {{ study.project_revision }} ·
+                    {{ study.created_at | date: 'medium' }}</small
+                  ></span
+                >
+                <button
+                  class="ui-button"
+                  type="button"
+                  [disabled]="!!loading()"
+                  (click)="viewStudy(project, study)"
+                >
+                  View study
+                </button>
+              </li>
             }
-          }
-        </ul>
+          </ul>
+        } @else if (!loading() && !error()) {
+          <ui-state
+            icon="analysis"
+            [title]="studyPage() ? 'No studies on this page' : 'No saved studies yet'"
+            [text]="studyPage() ? 'Go to the previous page to see saved studies.' : drafts.items().length ? 'Choose a completed study above to attach it to this project.' : 'Run an analysis in this project to save a study here.'"
+          />
+        }
         @if (studyPage() || studies().length === pageSize) {
           <div class="account-actions" aria-label="Study pages">
             <button

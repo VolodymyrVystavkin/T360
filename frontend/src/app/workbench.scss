@@ -1,19 +1,28 @@
 :host {
   display: block;
 }
-.global-account-error { color: var(--error-text); background: var(--error-bg); margin: 0; padding: .65rem 1rem; }
+.global-account-error { color: var(--error-text); background: var(--error-bg); margin: 0; padding: var(--space-2) var(--space-4); }
+.workspace-shell:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 100dvh;
+}
 .app-layout {
+  flex: 1;
   display: grid;
-  grid-template-columns: 88px minmax(0, 1fr);
-  min-height: calc(100dvh - 117px);
+  grid-template-columns: 72px minmax(0, 1fr);
 }
 .workspace-content {
   min-width: 0;
 }
-@media (min-width: 960px) and (min-height: 560px) {
+@media (max-width: 639px) {
+  .app-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+}
+@media (min-width: 960px) and (min-height: 480px) {
   .workspace-shell-cad:not([hidden]) {
-    display: flex;
-    flex-direction: column;
     block-size: 100dvh;
     overflow: hidden;
   }
@@ -273,9 +282,6 @@ footer {
   }
 }
 @media (max-width: 760px) {
-  .app-layout {
-    grid-template-columns: 68px minmax(0, 1fr);
-  }
   main {
     padding: 24px 16px;
   }

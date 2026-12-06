@@ -1,5 +1,6 @@
 @if (verified()) {
   <div
+    class="workspace-shell"
     [class.workspace-shell-cad]="workspace === 'cad'"
     [hidden]="session.checking()"
     [attr.inert]="session.checking() ? '' : null"
@@ -10,8 +11,8 @@
   [account]="session.account()"
   [analysisTab]="activeAnalysisTab"
   [context]="
-    project.active()?.name || (accountPage ? 'Your account'
-      : workspace === 'cad' || workspace === 'dimensions' || workspace === 'reports'
+    project.active()?.name || (workspace === 'cad' ? 'Scratch workspace' : accountPage ? 'Your account'
+      : workspace === 'dimensions' || workspace === 'reports'
         ? cad.drawing()?.name || 'No sketch open'
         : workspace === 'dashboard'
           ? 'Your workspace'

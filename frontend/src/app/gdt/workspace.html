@@ -1,11 +1,15 @@
 <main>
   <header>
     <h1>Dimensions &amp; GD&amp;T</h1>
-    <button type="button" (click)="openSketch.emit()">Open Sketch</button>
+    @if (sketch()?.entities?.length) {
+      <button class="ui-button" type="button" (click)="openSketch.emit()">Open Sketch</button>
+    }
   </header>
   <t360-loading-overlay [operation]="annotationLoading()" [compact]="true" />
   @if (!sketch()?.entities?.length) {
-    <p>Create or import a sketch to link engineering annotations to geometry.</p>
+    <ui-state icon="dimension" title="No sketch geometry yet" text="Create or import a sketch to attach datums and tolerances to its geometry.">
+      <button class="ui-button primary state-action" type="button" (click)="openSketch.emit()">Open Sketch</button>
+    </ui-state>
   } @else {
     <div class="layout" [attr.aria-busy]="busy() ? 'true' : null">
       <section>

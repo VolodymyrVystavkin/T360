@@ -1,26 +1,24 @@
 import { NgTemplateOutlet } from '@angular/common';
 import {
   Component,
-  Directive,
   ElementRef,
-  TemplateRef,
   computed,
-  contentChildren,
   inject,
   input,
   model,
 } from '@angular/core';
+import { MatMenuModule } from '@angular/material/menu';
 import { UiIcon } from './icon';
 
 export interface CadRibbonCommand {
   readonly id: string;
   readonly label: string;
   readonly icon: string;
-  readonly group: string;
+  readonly group?: string;
+  readonly menu?: string;
   readonly tooltip: string;
   readonly shortcut?: string;
   readonly visible?: boolean;
-  readonly planned?: boolean;
   readonly enabled?: boolean;
   readonly active?: boolean;
   readonly emphasis?: 'primary' | 'secondary';
@@ -33,32 +31,25 @@ export interface CadRibbonTab {
   readonly commands: readonly CadRibbonCommand[];
 }
 
-@Directive({ selector: 'ng-template[cadRibbonControls]' })
-export class CadRibbonControls {
-  readonly tab = input.required<string>({ alias: 'cadRibbonControls' });
-  readonly group = input.required<string>({ alias: 'cadRibbonGroup' });
-  readonly template = inject(TemplateRef<unknown>);
-}
-
 interface RibbonGroup {
   readonly label: string;
   readonly commands: CadRibbonCommand[];
-  readonly controls: CadRibbonControls[];
+  readonly menus: Map<string, CadRibbonCommand[]>;
 }
 
 let nextRibbonId = 0;
 
 @Component({
   selector: 't360-cad-ribbon',
-  imports: [NgTemplateOutlet, UiIcon],
+  imports: [NgTemplateOutlet, MatMenuModule, UiIcon],
   templateUrl: './cad-ribbon.html',
   styleUrl: './cad-ribbon.scss',
 })
 export class CadRibbon {
   readonly tabs = input.required<readonly CadRibbonTab[]>();
+  readonly actions = input<readonly CadRibbonCommand[]>([]);
   readonly activeTab = model('model');
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
-  private readonly controls = contentChildren(CadRibbonControls);
   protected readonly id = `cad-ribbon-${++nextRibbonId}`;
   protected readonly selected = computed(() => {
     const tabs = this.tabs();
@@ -67,20 +58,21 @@ export class CadRibbon {
   protected readonly panels = computed(() =>
     this.tabs().map((tab) => {
       const groups = new Map<string, RibbonGroup>();
-      const groupFor = (label: string) => {
+      for (const command of tab.commands) {
+        if (command.visible === false) continue;
+        const label = command.group ?? tab.label;
         let group = groups.get(label);
         if (!group) {
-          group = { label, commands: [], controls: [] };
+          group = { label, commands: [], menus: new Map() };
           groups.set(label, group);
         }
-        return group;
-      };
-
-      for (const command of tab.commands) {
-        if (command.visible !== false) groupFor(command.group).commands.push(command);
-      }
-      for (const control of this.controls()) {
-        if (control.tab() === tab.id) groupFor(control.group()).controls.push(control);
+        if (command.menu) {
+          const items = group.menus.get(command.menu) ?? [];
+          items.push(command);
+          group.menus.set(command.menu, items);
+        } else {
+          group.commands.push(command);
+        }
       }
       return { id: tab.id, groups: [...groups.values()] };
     }),
@@ -118,7 +110,7 @@ export class CadRibbon {
   }
 
   protected enabled(command: CadRibbonCommand): boolean {
-    return !!command.action && command.enabled !== false && !command.planned;
+    return !!command.action && command.enabled !== false;
   }
 
   protected execute(command: CadRibbonCommand) {
@@ -126,7 +118,6 @@ export class CadRibbon {
   }
 
   protected description(command: CadRibbonCommand): string {
-    if (command.planned) return `${command.tooltip} · Planned`;
     return command.shortcut ? `${command.tooltip} (${command.shortcut})` : command.tooltip;
   }
 }

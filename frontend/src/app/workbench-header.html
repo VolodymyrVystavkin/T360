@@ -20,7 +20,9 @@
       <details name="workbench-menu">
         <summary>Workspace</summary>
         <div class="dropdown">
-          <button type="button" (click)="goWorkspace('cad')">CAD Workspace</button>
+          @if (workspace() !== 'cad') {
+            <button type="button" (click)="goWorkspace('cad')">CAD Workspace</button>
+          }
           <button type="button" (click)="goWorkspace('dimensions')">Dimensions &amp; GD&amp;T</button>
           <button type="button" (click)="chooseTab('cad')">Imported CAD Features</button>
           <button type="button" (click)="chooseTab('manual')">Manual stack</button>
@@ -37,11 +39,14 @@
       </button>
     </nav>
     <div class="project-context">
-      <span>{{ context() }}</span>
+      <span class="project-name" [title]="context()">{{ context() }}</span>
+      <small class="project-status" role="status" aria-label="Project save status">{{ saveStatus() }}</small>
     </div>
-    <button type="button" class="ui-button primary open-editor" (click)="goWorkspace('cad')">
-      <ui-icon name="cad" />Open CAD Workspace
-    </button>
+    @if (workspace() !== 'cad' && workspace() !== 'dashboard') {
+      <button type="button" class="ui-button open-editor" (click)="goWorkspace('cad')">
+        <ui-icon name="cad" />Open CAD Workspace
+      </button>
+    }
     @if (account(); as user) {
       <details class="account-menu" name="workbench-menu">
         <summary class="ui-button" [attr.aria-label]="'Account for ' + user.first_name"><ui-icon name="account" /> <span>{{ user.first_name }}</span></summary>
@@ -62,8 +67,8 @@
       <button type="button" class="ui-button account-entry" (click)="goWorkspace('login')">Sign in</button>
     }
   </div>
-  <div class="document-bar">
-    @if (workspace() === 'tolerance') {
+  @if (workspace() === 'tolerance') {
+    <div class="document-bar">
       <div class="analysis-tabs" role="tablist" aria-label="Analysis source">
         <button
           id="cad-tab"
@@ -92,21 +97,8 @@
           <ui-icon name="analysis" />Manual stack
         </button>
       </div>
-    } @else if (workspace() === 'cad') {
-      <span class="drawing-tab"
-        ><span class="document-icon" aria-hidden="true">◇</span>{{ context() }}</span
-      >
-    }
-    @if (workspace() === 'dashboard' || workspace() === 'settings') {
-      <span class="workspace-title">{{
-        workspace() === 'dashboard' ? 'Workspace overview' : 'Display preferences'
-      }}</span>
-    }
-    <span class="document-hint">{{
-      workspace() === 'tolerance' ? 'Signed 1D analysis' : 'T360 engineering workspace'
-    }}</span>
-    <small class="project-status" role="status" aria-label="Project save status">{{ saveStatus() }}</small>
-  </div>
+    </div>
+  }
   @if (helpOpen()) {
     <aside id="workbench-help" aria-label="Workflow help">
       <button

@@ -350,7 +350,7 @@ describe('T360 application routing', () => {
     expect(workspace.querySelector('solid-viewport')).toBe(viewport);
     expect(viewport.querySelector('.canvas')?.getAttribute('data-sketch-tool')).toBe('select');
     expect(root.querySelector('t360-sketch-editor canvas')).toBeNull();
-    expect(root.querySelector('aside[aria-label="Model browser"]')?.hasAttribute('hidden')).toBe(false);
+    expect(root.querySelector('aside[aria-labelledby="model-browser-title"]')?.hasAttribute('hidden')).toBe(false);
     expect(documents.drawing()).toBeNull();
     expect(workspace.querySelector<HTMLElement>('.model-pane')?.hidden).toBe(true);
     const sketchRibbon = workspace.querySelector('.sketch-pane t360-cad-ribbon')!;
@@ -488,7 +488,9 @@ describe('T360 application routing', () => {
 
     openSketch();
     await fixture.whenStable();
-    button(root.querySelector('.sketch-pane')!, 'Analyze Tolerances').click();
+    button(root.querySelector('.sketch-pane')!, 'Drawing').click();
+    await fixture.whenStable();
+    button(document.body, 'Analyze Tolerances').click();
     const extraction = await nextRequest('/api/v1/analysis/import-drawing');
     expect(extraction.request.body).toEqual(documents.drawing()?.sketch);
     button(ribbon, 'Cancel Sketch').click();
@@ -558,7 +560,7 @@ describe('T360 application routing', () => {
     await verifiedNavigation();
     expect(router.url).toBe('/cad');
     expect(root.querySelector('solid-workspace main')?.getAttribute('data-mode')).toBe('sketch');
-    expect(root.querySelector<HTMLInputElement>('t360-sketch-editor .drawing-name input')?.value)
+    expect(root.querySelector<HTMLInputElement>('#drawing-panel .drawing-name input')?.value)
       .toBe('Plate sketch');
 
     await verifiedNavigation(router.navigateByUrl('/projects'));

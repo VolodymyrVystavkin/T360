@@ -107,6 +107,32 @@ async function run() {
     }, selector);
     const text = (value) => cdp('Input.insertText', { text: value });
 
+    async function desktopLayout(pane) {
+      const layout = await check('desktop CAD layout', (pane) => {
+        const header = document.querySelector('workbench-header header');
+        const ribbon = document.querySelector(pane + ' t360-cad-ribbon');
+        const viewport = document.querySelector('.viewport-area');
+        const browser = document.querySelector('.browser-pane');
+        const properties = document.querySelector('.properties-pane');
+        if (!ribbon?.offsetHeight || !viewport?.offsetHeight) return false;
+        return {
+          chromeHeight: header.offsetHeight + ribbon.offsetHeight,
+          viewportHeight: viewport.offsetHeight,
+          windowHeight: innerHeight,
+          viewportLeft: viewport.getBoundingClientRect().left,
+          browserLeft: browser.getBoundingClientRect().left,
+          propertiesLeft: properties.getBoundingClientRect().left,
+          redundantLauncher: !!header.querySelector('.open-editor'),
+        };
+      }, pane);
+      assert.ok(layout.chromeHeight >= 130 && layout.chromeHeight <= 160,
+        `Expected 130–160px of CAD chrome for ${pane}, measured ${layout.chromeHeight}px`);
+      assert.ok(layout.viewportHeight / layout.windowHeight > 0.7, 'The desktop viewport should fill the available height');
+      assert.ok(layout.browserLeft < layout.viewportLeft && layout.viewportLeft < layout.propertiesLeft);
+      assert.equal(layout.redundantLauncher, false);
+      return layout;
+    }
+
     async function createProject(name, action) {
       await click('workspace-nav', 'Projects');
       await focus('#project-name');
@@ -121,7 +147,8 @@ async function run() {
 
     async function press(key, code, virtualKey, modifiers = 0) {
       const params = { key, code, windowsVirtualKeyCode: virtualKey, modifiers };
-      await cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...params });
+      const down = key === 'Enter' ? { type: 'keyDown', text: '\r', unmodifiedText: '\r' } : { type: 'rawKeyDown' };
+      await cdp('Input.dispatchKeyEvent', { ...down, ...params });
       await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...params });
     }
 
@@ -176,8 +203,41 @@ async function run() {
     await go('/cad');
     await mode('model');
     await projectStatus('No project open');
+    for (const [destination, selector, title] of [
+      ['Dashboard', 'workspace-pages', 'No drawing open'],
+      ['Projects', 'personal-projects', 'No saved projects yet'],
+      ['Dimensions & GD&T', 'annotation-workspace', 'No sketch geometry yet'],
+      ['Reports', 'engineering-reports', 'No reports yet'],
+    ]) {
+      await click('workspace-nav', destination);
+      await check(destination + ' empty state', (selector, title) =>
+        [...document.querySelectorAll(selector + ' ui-state h3')].some((heading) => heading.textContent.trim() === title),
+      selector, title);
+    }
+    await click('workspace-nav', 'CAD Workspace');
+    await mode('model');
+    const modelLayout = await desktopLayout(modelPane);
     await click(modelPane, 'Start 2D Sketch');
     await click('.sketch-plane-picker', 'XY Plane');
+    const sketchLayout = await desktopLayout(sketchPane);
+    assert.equal(sketchLayout.browserLeft, modelLayout.browserLeft);
+    assert.equal(sketchLayout.propertiesLeft, modelLayout.propertiesLeft);
+    await click(sketchPane, 'Line');
+    await focus('.sketch-pane [data-menu="More shapes"]');
+    await press('Enter', 'Enter', 13);
+    await check('keyboard focus enters the shapes menu', () => {
+      const active = document.activeElement;
+      const menu = active?.closest('[role="menu"]');
+      return menu && active.getAttribute('data-command') === 'polyline' &&
+        menu.getAnimations().every((animation) => animation.playState !== 'running');
+    });
+    await press('ArrowDown', 'ArrowDown', 40);
+    await check('arrow keys move between shapes', () =>
+      document.activeElement?.getAttribute('data-command') === 'centerRectangle');
+    await press('Escape', 'Escape', 27);
+    await check('Escape restores focus to the shapes menu trigger', () =>
+      document.activeElement?.getAttribute('data-menu') === 'More shapes' &&
+      document.querySelector('.canvas')?.getAttribute('data-sketch-tool') === 'line');
     await click(sketchPane, 'Rectangle');
     for (const coordinates of ['0,0', '40,30']) {
       await focus('#drawing-panel input[placeholder^="x,y"]');
@@ -205,6 +265,8 @@ async function run() {
     await click(sketchPane, 'Finish Sketch');
     await mode('model');
     await click(modelPane, 'Extrude');
+    await check('friendly extrusion profile name', () =>
+      document.querySelector('select[name="profile"] option:checked')?.textContent.trim() === 'Profile 1 · Geometry');
     await focus('input[name="depth"]');
     await text('10');
     await click('.feature-editor', 'Build feature');
@@ -238,11 +300,35 @@ async function run() {
     await volume(12_000);
     await click(modelPane, 'Edit Sketch');
     await mode('sketch');
+    await check('display control is available over the sketch', () => {
+      const trigger = document.querySelector('t360-viewport-display summary');
+      if (!trigger) return false;
+      trigger.click();
+      return true;
+    });
+    await check('opaque display default and transparency controls', () => {
+      const option = document.querySelector('t360-viewport-display select');
+      return option?.value === 'solid' && [...option.options].some((item) => item.value === 'muted');
+    });
+    await focus('t360-viewport-display summary');
+    await press('Escape', 'Escape', 27);
     await openConstraints();
     await dimension('Width', 40);
     await click('sketch-constraint-panel', 'Width');
     await check('constraint button selects its geometry', () =>
-      document.querySelector('t360-sketch-editor .status-values')?.textContent.includes('1 selected'));
+      document.querySelector('.view-status .status-values')?.textContent.includes('1 selected'));
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 640, deviceScaleFactor: 1, mobile: false });
+    await check('the properties pane scrolls independently at a shorter desktop height', () => {
+      const pane = document.querySelector('.properties-pane');
+      const viewport = document.querySelector('.viewport-area');
+      if (innerHeight !== 640 || pane.scrollHeight <= pane.clientHeight) return false;
+      const viewportTop = viewport.getBoundingClientRect().top;
+      pane.scrollTop = pane.scrollHeight;
+      const moved = pane.scrollTop > 0;
+      pane.scrollTop = 0;
+      return moved && viewport.getBoundingClientRect().top === viewportTop;
+    });
+    await cdp('Emulation.clearDeviceMetricsOverride');
 
     async function driveWidth(expected) {
       await page((selector) => {
@@ -271,7 +357,7 @@ async function run() {
       return label?.nextElementSibling?.textContent.replace(/\s+/g, ' ').trim() === '50 × 30 × 10 mm';
     });
 
-    await click(modelPane, 'Tools');
+    await click(modelPane, 'View');
     await click(modelPane, 'Save Project');
     await projectStatus('Saved');
     await go('/projects');
@@ -331,7 +417,6 @@ async function run() {
       return response.status;
     }, projectName);
     assert.equal(newerRevision, 200);
-    await click(modelPane, 'Tools');
     await click(modelPane, 'Save Project');
     await projectStatus('Revision conflict');
     await check('conflict explains how to keep the draft', () =>
@@ -340,7 +425,23 @@ async function run() {
     await createProject('Conflict copy', 'Create project from current draft');
     await volume(16_500);
 
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+    await click(modelPane, 'Edit Sketch');
+    await mode('sketch');
+    await check('small screens keep the viewport and sketch actions in bounds', () => {
+      const pageWidth = document.documentElement.clientWidth;
+      if (innerWidth !== 390 || document.documentElement.scrollWidth > pageWidth + 1) return false;
+      const viewport = document.querySelector('.viewport-area').getBoundingClientRect();
+      const actions = ['finish', 'cancel'].map((id) =>
+        document.querySelector(`.ribbon-actions [data-command="${id}"]`)?.getBoundingClientRect());
+      return viewport.width >= pageWidth - 2 && actions.every((rect) =>
+        rect?.width > 0 && rect.left >= 0 && rect.right <= pageWidth);
+    });
+    await click(sketchPane, 'Cancel Sketch');
+    await mode('model');
+
     assert.deepEqual([...errors], [], 'The CAD and project workflow must be free of browser errors');
+    console.log(`Desktop header and ribbon measured ${modelLayout.chromeHeight}px in Model and ${sketchLayout.chromeHeight}px in Sketch.`);
     console.log('Browser regression passed for email, scratch project creation, driven geometry, save/reopen, Cancel and revision conflicts.');
   } finally {
     socket?.close();

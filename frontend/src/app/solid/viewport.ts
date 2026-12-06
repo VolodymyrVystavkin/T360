@@ -336,7 +336,7 @@ export class SolidViewport implements AfterViewInit, OnChanges, OnDestroy, Sketc
     new Vector3(-1, -1, 0), new Vector3(1, -1, 0), new Vector3(1, 1, 0), new Vector3(-1, 1, 0),
   ]), new LineBasicMaterial({ color: 0x80cbd7, depthTest: false, depthWrite: false }));
   private faceMaterial = new MeshStandardMaterial({
-    color: 0x65b6c1,
+    color: 0xaeb2b7,
     roughness: 0.48,
     side: DoubleSide,
     polygonOffset: true,
@@ -351,7 +351,7 @@ export class SolidViewport implements AfterViewInit, OnChanges, OnDestroy, Sketc
     polygonOffsetFactor: 1,
     polygonOffsetUnits: 1,
   });
-  private edgeMaterial = new LineBasicMaterial({ color: 0x283c4b });
+  private edgeMaterial = new LineBasicMaterial({ color: 0x373c43 });
   private selectedEdge = new LineBasicMaterial({ color: 0xffd48a, depthTest: false });
   private readonly sketchFace = this.faceMaterial.clone();
   private readonly sketchEdge = this.edgeMaterial.clone();

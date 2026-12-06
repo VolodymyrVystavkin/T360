@@ -1,236 +1,278 @@
 :host {
   display: block;
+  --ui-button-height: var(--control-compact);
 }
+
 .workbench-header {
   background: var(--surface);
-  border-bottom: 1px solid var(--border);
+  border-block-end: 1px solid var(--border);
   color: var(--text);
 }
-.menu-bar,
-.document-bar {
+
+.menu-bar {
   display: flex;
   align-items: center;
-  gap: 20px;
-  padding: 0 24px;
+  gap: var(--space-3);
+  min-block-size: 56px;
+  padding: var(--space-2) var(--space-4);
 }
-.menu-bar {
-  min-height: 68px;
-  border-bottom: 1px solid var(--border);
-}
+
 .brand {
+  --logo-size: 28px;
+  --brand-wordmark-size: 1rem;
   display: flex;
   align-items: center;
   border: 0;
+  border-radius: var(--radius-sm);
   background: none;
   padding: 0;
-  white-space: nowrap;
 }
+
 .app-menu {
   display: flex;
-  gap: 4px;
+  align-items: center;
+  gap: var(--space-1);
 }
-.account-menu { position: relative; }
-.account-menu summary { cursor: pointer; list-style: none; }
-.account-menu summary::-webkit-details-marker { display: none; }
-.account-menu summary span { max-width: 12ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.account-menu .dropdown { right: 0; left: auto; }
-.account-entry { white-space: nowrap; }
-.app-menu details {
+
+.app-menu details,
+.account-menu {
   position: relative;
 }
+
 .app-menu > button,
 .app-menu summary {
-  background: none;
-  border: 0;
-  padding: 8px 10px;
+  min-block-size: var(--ui-button-height);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
+  background: none;
   color: var(--text-secondary);
-  font-size: 0.8125rem;
-  min-height: 40px;
-  list-style: none;
-  cursor: pointer;
+  font-size: 13px;
 }
-.app-menu summary::-webkit-details-marker {
+
+summary {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  list-style: none;
+}
+
+summary::-webkit-details-marker {
   display: none;
 }
+
 .app-menu > button:hover,
 .app-menu summary:hover,
-.app-menu details[open] > summary {
+.app-menu details[open] > summary,
+.account-menu[open] > summary {
   background: var(--brand-subtle);
   color: var(--brand-hover);
 }
-.project-context {
-  margin-left: auto;
-  min-width: 0;
-  font-size: 13px;
-}
-.project-context > span {
-  display: block;
+
+.account-menu summary span {
+  max-inline-size: 12ch;
   overflow: hidden;
-  white-space: nowrap;
   text-overflow: ellipsis;
-  max-width: 260px;
+  white-space: nowrap;
 }
+
+.project-context {
+  flex: 1 1 120px;
+  display: flex;
+  align-items: baseline;
+  justify-content: end;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.project-name {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 650;
+}
+
 .project-status {
-  margin-inline-start: auto;
-  font-size: 11px;
+  flex: none;
   color: var(--text-secondary);
+  font-size: 11px;
+  white-space: nowrap;
 }
+
+.account-entry,
+.open-editor {
+  flex: none;
+  white-space: nowrap;
+}
+
 .document-bar {
-  min-height: 48px;
+  padding: var(--space-1) var(--space-4);
+  border-block-start: 1px solid var(--border);
   background: var(--surface-muted);
-  justify-content: space-between;
-  padding-left: 104px;
 }
+
 .analysis-tabs {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: var(--space-1);
 }
-.analysis-tabs button,
-.drawing-tab {
+
+.analysis-tabs button {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 9px 14px;
+  gap: var(--space-2);
+  min-block-size: var(--ui-button-height);
+  padding: var(--space-1) var(--space-2);
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: none;
   color: var(--text-secondary);
   font-size: 12px;
 }
-.analysis-tabs button[aria-selected='true'],
-.drawing-tab {
-  color: var(--brand-hover);
-  background: var(--surface);
-  border-color: var(--border);
-  box-shadow: var(--shadow);
-}
-.analysis-tabs button[aria-selected='true'] {
-  font-weight: 600;
-}
+
 .analysis-tabs button:hover {
   background: var(--brand-subtle);
 }
+
+.analysis-tabs button[aria-selected='true'] {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--brand-hover);
+  font-weight: 600;
+}
+
 .analysis-tabs ui-icon {
-  width: 16px;
-  height: 16px;
+  inline-size: var(--control-icon);
+  block-size: var(--control-icon);
 }
-.drawing-tab small,
-.document-hint {
-  font-size: 11px;
-  color: var(--text-secondary);
-}
-.workspace-title {
-  font-size: 12px;
-  color: var(--text-secondary);
-}
+
 .dropdown {
   position: absolute;
   z-index: 50;
-  left: 0;
-  top: calc(100% + 8px);
-  width: max-content;
-  min-width: 240px;
-  max-width: min(320px, calc(100vw - 24px));
-  padding: 6px;
-  background: var(--surface);
+  inset-inline-start: 0;
+  inset-block-start: calc(100% + var(--space-1));
+  inline-size: max-content;
+  min-inline-size: min(200px, calc(100vw - 24px));
+  max-inline-size: min(280px, calc(100vw - 24px));
+  padding: var(--space-1);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  background: var(--surface);
   box-shadow: var(--shadow-menu);
 }
+
+.account-menu .dropdown {
+  inset-inline: auto 0;
+}
+
 .dropdown button {
   display: block;
-  width: 100%;
-  text-align: left;
-  padding: 10px 12px;
-  background: none;
+  inline-size: 100%;
+  min-block-size: 36px;
+  padding: var(--space-1) var(--space-2);
   border: 0;
-  color: var(--text);
   border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text);
+  text-align: start;
   font-size: 13px;
-  white-space: normal;
 }
-.dropdown button:hover {
+
+.dropdown button:hover:enabled {
   background: var(--brand-subtle);
   color: var(--brand-hover);
 }
-.account-menu t360-inline-loader {
-  margin-inline-end: 0.45rem;
+
+.dropdown button:focus-visible {
+  outline-offset: -2px;
 }
+
+.account-menu t360-inline-loader {
+  margin-inline-end: var(--space-2);
+}
+
 aside {
   position: relative;
-  padding: 20px 48px 20px 24px;
+  padding: var(--space-3) 48px var(--space-3) var(--space-4);
   background: var(--brand-subtle);
-  line-height: 1.7;
   font-size: 13px;
 }
+
 aside p {
-  margin: 6px 0 0;
-  max-width: 900px;
+  margin: var(--space-1) 0 0;
+  max-inline-size: 900px;
 }
+
 .close-help {
   position: absolute;
-  right: 16px;
-  top: 12px;
+  inset: var(--space-1) var(--space-2) auto auto;
+  inline-size: 32px;
+  block-size: 32px;
+  padding: 0;
   border: 0;
+  border-radius: var(--radius-sm);
   background: none;
   color: var(--text);
   font-size: 22px;
 }
-@media (max-width: 1050px) {
-  .project-context {
-    display: none;
-  }
-  .open-editor {
-    margin-left: auto;
-  }
+
+.close-help:hover {
+  background: var(--surface);
 }
-@media (max-width: 700px) {
+
+@media (max-width: 760px) {
   .menu-bar {
-    padding: 12px;
-    gap: 12px;
+    position: relative;
     flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+    padding-inline: var(--space-2);
   }
-  .app-menu {
-    margin-left: auto;
-  }
-  .app-menu details:nth-child(2) .dropdown {
-    left: auto;
-    right: 0;
-  }
-  .app-menu .dropdown {
-    width: min(280px, calc(100vw - 24px));
-  }
-  .account-menu {
-    margin-left: auto;
-  }
-  .account-menu .dropdown {
-    width: min(280px, calc(100vw - 24px));
-  }
-  .open-editor {
-    display: none;
-  }
+
   .brand {
     --brand-wordmark-size: 0.875rem;
   }
-  .document-bar {
-    padding: 8px 12px;
-    min-width: 0;
+
+  .account-menu, .account-entry {
+    margin-inline-start: auto;
   }
-  .drawing-tab {
-    min-width: 0;
-  }
-  .document-hint {
+
+  .account-menu summary span,
+  .open-editor {
     display: none;
   }
-  .analysis-tabs button {
-    padding: 8px;
-    font-size: 11px;
+
+  .project-context {
+    order: 1;
+    flex-basis: 100%;
+    justify-content: space-between;
+    padding-block-start: var(--space-1);
+    border-block-start: 1px solid var(--border);
   }
-  .analysis-tabs {
-    flex-wrap: wrap;
+
+  .app-menu details {
+    position: static;
   }
-  .drawing-tab {
-    overflow-wrap: anywhere;
+
+  .app-menu .dropdown {
+    inset-inline: var(--space-2) auto;
+  }
+
+  .document-bar {
+    padding-inline: var(--space-2);
+  }
+}
+
+@media (max-width: 420px) {
+  .app-menu > button,
+  .app-menu summary {
+    padding-inline: var(--space-1);
+  }
+}
+
+@media (pointer: coarse) {
+  :host {
+    --ui-button-height: 44px;
   }
 }

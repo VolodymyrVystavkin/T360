@@ -66,6 +66,18 @@ describe('Viewport display controls', () => {
     expect(major.hasAttribute('aria-invalid')).toBe(false);
   });
 
+  it('defaults existing sketch bodies to opaque and retains the transparent and hidden settings', () => {
+    const { fixture, host, state } = setup();
+    const bodies = host.querySelector('select')!;
+    expect(bodies.value).toBe('solid');
+    for (const setting of ['muted', 'hidden', 'solid'] as const) {
+      bodies.value = setting;
+      bodies.dispatchEvent(new Event('change'));
+      fixture.detectChanges();
+      expect(state().sketchBodies).toBe(setting);
+    }
+  });
+
   it('dismisses the nested panels with Escape and restores their disclosure focus', () => {
     const { details, grid, host } = setup();
     const trigger = details.querySelector('summary')!;

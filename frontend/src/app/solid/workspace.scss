@@ -1,4 +1,5 @@
 :host {
+  --ui-button-height: var(--control-compact);
   display: block;
   min-inline-size: 0;
   min-block-size: 0;
@@ -6,11 +7,7 @@
 
 .solid-workspace {
   display: grid;
-  grid-template:
-    'heading' auto
-    'tools' auto
-    'content' minmax(0, 1fr)
-    'status' auto / minmax(0, 1fr);
+  grid-template: 'tools' auto 'content' minmax(0, 1fr) 'status' auto / minmax(0, 1fr);
   min-inline-size: 0;
   min-block-size: 0;
   background: var(--surface);
@@ -20,78 +17,28 @@
 .sketch-pane {
   grid-area: tools;
   min-inline-size: 0;
-  min-block-size: 0;
 }
 
 .sketch-plane-picker {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0.5rem;
-  padding: 0.5rem 0.75rem;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
   border-block-end: 1px solid var(--border);
 }
 
 .sketch-plane-picker h2 {
   margin: 0;
-  font-size: 0.875rem;
-}
-
-.workspace-heading {
-  grid-area: heading;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.25rem 0.75rem;
-  min-inline-size: 0;
-  padding: 0.5rem 0.75rem;
-  border-block-end: 1px solid var(--border);
-}
-
-.workspace-heading:has(t360-viewport-display) {
-  position: relative;
-  z-index: 3;
-}
-
-.sketch-model-properties > summary {
-  padding: 0.65rem 0.75rem;
-  cursor: pointer;
-  font-size: 0.85rem;
-}
-
-.workspace-heading h1 {
-  margin: 0;
-  font-size: 1.125rem;
-  line-height: 1.35;
-}
-
-.workspace-heading small,
-.view-status,
-.workspace-notices .status {
-  color: var(--text-secondary);
-}
-
-.workspace-heading small {
-  overflow-wrap: anywhere;
-}
-
-t360-cad-ribbon {
-  position: relative;
-  z-index: 2;
-  min-inline-size: 0;
+  font-size: 13px;
 }
 
 .workspace-notices p {
   margin: 0;
-  padding: 0.35rem 0.75rem;
+  padding: var(--space-1) var(--space-3);
   overflow-wrap: anywhere;
   border-block-end: 1px solid var(--border);
-  font-size: 0.8125rem;
-}
-
-.workspace-notices .status {
-  background: var(--surface-muted);
+  font-size: 12px;
 }
 
 .workspace-notices .error {
@@ -99,17 +46,16 @@ t360-cad-ribbon {
   color: var(--error-text);
 }
 
+.workspace-notices > button {
+  margin: var(--space-1) var(--space-3);
+}
+
 .work-area {
-  --browser-width: clamp(10rem, 14vw, 13rem);
-  --properties-width: clamp(11rem, 15vw, 14rem);
+  --browser-width: clamp(160px, 13vw, 200px);
+  --properties-width: clamp(208px, 16vw, 256px);
   grid-area: content;
-  position: relative;
-  z-index: 0;
   display: grid;
-  grid-template:
-    'viewport' auto
-    'browser' auto
-    'properties' auto / minmax(0, 1fr);
+  grid-template: 'viewport' auto 'browser' auto 'properties' auto / minmax(0, 1fr);
   min-inline-size: 0;
   min-block-size: 0;
 }
@@ -126,33 +72,53 @@ t360-cad-ribbon {
 .properties-pane {
   min-inline-size: 0;
   min-block-size: 0;
+  max-block-size: min(44dvh, 384px);
   border-block-start: 1px solid var(--border);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 40px var(--space-2);
+  scrollbar-width: thin;
 }
 
-@media (max-width: 959px) {
-  .browser-pane,
-  .properties-pane {
-    max-block-size: min(40dvh, 20rem);
-    overflow: auto;
-    overscroll-behavior: contain;
-  }
+.browser-pane:focus-visible,
+.properties-pane:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+
+.pane-heading {
+  position: sticky;
+  z-index: 1;
+  inset-block-start: 0;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-block-end: 1px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--text);
+  font-size: 13px;
 }
 
 .view {
   grid-area: viewport;
   display: flex;
-  flex-direction: column;
   min-inline-size: 0;
   min-block-size: 0;
   background: var(--cad-bg);
 }
 
 .viewport-area {
-  --solid-viewport-height: clamp(320px, 56dvh, 640px);
+  --solid-viewport-height: clamp(288px, 56dvh, 640px);
+  isolation: isolate;
   position: relative;
   min-inline-size: 0;
   min-block-size: 0;
   flex: 1;
+}
+
+.viewport-display {
+  position: absolute;
+  z-index: 2;
+  inset: var(--space-3) auto auto var(--space-3);
 }
 
 .view-status {
@@ -161,34 +127,49 @@ t360-cad-ribbon {
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0.2rem 0.75rem;
-  min-block-size: 1.875rem;
-  padding: 0.25rem 0.5rem;
-  background: var(--surface-muted);
+  gap: var(--space-1) var(--space-3);
+  min-block-size: 28px;
+  padding: var(--space-1) var(--space-3);
   border-block-start: 1px solid var(--border);
-  font-size: 0.75rem;
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  font-size: 11px;
 }
 
 .view-status p {
   margin: 0;
 }
 
-.feature-editor {
-  padding: 0.6rem 0.75rem;
+.feature-editor,
+.sketch-model-properties {
+  padding: var(--space-3);
   border-block-end: 1px solid var(--border);
-  background: var(--surface-muted);
+}
+
+.sketch-model-properties[open] {
+  padding-inline: 0;
+}
+
+.sketch-model-properties summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sketch-model-properties[open] summary {
+  padding-inline: var(--space-3);
 }
 
 .feature-editor-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: var(--space-2);
 }
 
 .feature-editor-heading h2 {
   margin: 0;
-  font-size: 0.875rem;
+  font-size: 13px;
 }
 
 .feature-editor fieldset {
@@ -198,16 +179,11 @@ t360-cad-ribbon {
   border: 0;
 }
 
-.feature-editor legend {
-  padding: 0;
-  font-weight: 600;
-}
-
 .feature-editor label {
   display: block;
-  margin-block: 0.45rem;
+  margin-block: var(--space-2);
   color: var(--text-secondary);
-  font-size: 0.8125rem;
+  font-size: 12px;
 }
 
 .feature-editor input,
@@ -215,25 +191,30 @@ t360-cad-ribbon {
   display: block;
   inline-size: 100%;
   min-inline-size: 0;
-  margin-block-start: 0.2rem;
-  padding: 0.25rem 0.375rem;
-  color: var(--text);
-  background: var(--surface);
+  min-block-size: var(--control-compact);
+  margin-block-start: var(--space-1);
+  padding: var(--space-1) var(--space-2);
   border: 1px solid var(--control-border);
   border-radius: var(--radius-sm);
+  color: var(--text);
+  background: var(--surface);
 }
 
 .coordinates {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.25rem;
+  gap: var(--space-1);
+}
+
+@media (max-width: 959px) {
+  .view-navigation-hint {
+    display: none;
+  }
 }
 
 @media (min-width: 640px) {
   .work-area {
-    grid-template:
-      'viewport viewport' auto
-      'browser properties' auto / repeat(2, minmax(0, 1fr));
+    grid-template: 'viewport viewport' auto 'browser properties' auto / repeat(2, minmax(0, 1fr));
   }
 
   .properties-pane {
@@ -241,32 +222,31 @@ t360-cad-ribbon {
   }
 }
 
-@media (min-width: 960px) and (min-height: 560px) {
-  :host,
-  .solid-workspace {
-    block-size: 100%;
-  }
-
+@media (min-width: 960px) {
   .work-area {
-    grid-template:
-      'browser viewport properties' minmax(0, 1fr) /
+    grid-template: 'browser viewport properties' minmax(0, 1fr) /
       var(--browser-width) minmax(0, 1fr) var(--properties-width);
-  }
-
-  .sketch-pane {
-    max-block-size: min(42dvh, 23rem);
-    overflow: auto;
   }
 
   .browser-pane,
   .properties-pane {
-    overflow: auto;
-    overscroll-behavior: contain;
     border-block-start: 0;
   }
 
   .browser-pane {
     border-inline-end: 1px solid var(--border);
+  }
+}
+
+@media (min-width: 960px) and (min-height: 480px) {
+  :host,
+  .solid-workspace {
+    block-size: 100%;
+  }
+
+  .browser-pane,
+  .properties-pane {
+    max-block-size: none;
   }
 
   .viewport-area {

@@ -1,5 +1,5 @@
-:host {
-  flex: none;
+:host > details {
+  position: relative;
 }
 
 summary {
@@ -7,25 +7,30 @@ summary {
 }
 
 .trigger {
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 0.35rem 0.55rem;
-  background: var(--surface);
+  --ui-button-padding: var(--space-2);
+  list-style: none;
+  box-shadow: var(--shadow);
 }
 
-.trigger:hover,
+.trigger::-webkit-details-marker {
+  display: none;
+}
+
 details[open] > .trigger {
-  background: var(--surface-muted);
+  border-color: var(--brand);
+  background: var(--brand-subtle);
+  color: var(--brand-hover);
 }
 
 .display-panel {
   position: absolute;
-  inset-inline-end: 0.5rem;
-  inset-block-start: 100%;
-  inline-size: min(14rem, calc(100% - 1rem));
-  max-block-size: 55dvh;
+  inset-inline-start: 0;
+  inset-block-start: calc(100% + var(--space-1));
+  inline-size: min(224px, calc(100vw - 32px));
+  max-block-size: min(55dvh, 432px);
   overflow: auto;
-  padding: 0.75rem;
+  overscroll-behavior: contain;
+  padding: var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface);
@@ -33,27 +38,11 @@ details[open] > .trigger {
   box-shadow: var(--shadow-menu);
 }
 
-@media (min-width: 960px) {
-  :host > details {
-    position: relative;
-  }
-
-  .display-panel {
-    inset-inline: 0 auto;
-    inset-block-start: calc(100% + 0.25rem);
-    inline-size: 14rem;
-  }
-}
-
-:host-context([inert]) .display-panel {
-  display: none;
-}
-
 .toggle {
   display: flex;
   align-items: center;
-  gap: 0.45rem;
-  min-block-size: 1.85rem;
+  gap: var(--space-2);
+  min-block-size: var(--control-compact);
 }
 
 .toggle input {
@@ -61,8 +50,8 @@ details[open] > .trigger {
 }
 
 .grid-settings {
-  margin-block-start: 0.45rem;
-  padding-block-start: 0.55rem;
+  margin-block-start: var(--space-2);
+  padding-block-start: var(--space-2);
   border-block-start: 1px solid var(--border);
 }
 
@@ -72,15 +61,17 @@ details[open] > .trigger {
 
 form {
   display: grid;
-  gap: 0.5rem;
-  padding-block-start: 0.5rem;
+  gap: var(--space-2);
+  padding-block-start: var(--space-2);
 }
 
-input[type='number'] {
+input[type='number'],
+select {
   display: block;
   inline-size: 100%;
-  margin-block-start: 0.2rem;
-  padding: 0.3rem;
+  min-block-size: var(--control-compact);
+  margin-block-start: var(--space-1);
+  padding: var(--space-1) var(--space-2);
   border: 1px solid var(--control-border);
   border-radius: var(--radius-sm);
   background: var(--surface);

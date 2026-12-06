@@ -204,6 +204,19 @@ dt {
 .project-save {
   margin-top: 1rem;
 }
+.project-shell .account-heading {
+  margin-block: 0 var(--space-4);
+}
+.project-shell ui-state + .account-actions {
+  margin-block: var(--space-2) 0;
+}
+.project-shell .account-grid,
+.project-shell .account-form {
+  gap: var(--space-3);
+}
+.project-shell .account-rows {
+  margin: var(--space-2) 0;
+}
 .account-rows strong,
 .account-card h2,
 .account-card h3 {

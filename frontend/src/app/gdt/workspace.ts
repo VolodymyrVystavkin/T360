@@ -11,6 +11,7 @@ import { annotationText } from '../dxf/annotations';
 import { cadError } from '../dxf/geometry-api';
 import { LoadingOverlay } from '../loading/loading-overlay';
 import { LoadingService } from '../loading/loading.service';
+import { UiState } from '../ui/state';
 import {
   AnnotationReport,
   Characteristic,
@@ -21,7 +22,7 @@ import {
 
 @Component({
   selector: 'annotation-workspace',
-  imports: [FormsModule, LoadingOverlay],
+  imports: [FormsModule, LoadingOverlay, UiState],
   templateUrl: './workspace.html',
   styleUrl: './workspace.scss',
 })

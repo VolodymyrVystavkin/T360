@@ -1,21 +1,22 @@
-/* Scoped editor primitives; layout remains in the editor component. */
-t360-sketch-editor {
+/* These templates mount in the workspace panes and viewport. */
+:where(.sketch-panel, .sketch-hud, .polyline-context) {
   button,
   .button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 7px;
+    gap: var(--space-2);
+    min-block-size: var(--control-compact);
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     color: var(--text);
-    padding: 8px 10px;
+    padding: var(--space-1) var(--space-2);
     font-size: 12px;
-    white-space: nowrap;
+    line-height: 1.3;
   }
-  button:hover,
-  .button:hover {
+  button:hover:enabled,
+  .button:hover:not(:has(input:disabled)) {
     background: var(--brand-subtle);
     border-color: var(--brand);
   }
@@ -29,7 +30,7 @@ t360-sketch-editor {
     color: var(--on-brand);
     border-color: var(--brand);
   }
-  .primary:hover {
+  .primary:hover:enabled {
     background: var(--brand-hover);
   }
   .button {
@@ -45,20 +46,24 @@ t360-sketch-editor {
   .button:focus-within {
     outline: 2px solid var(--brand);
   }
+  .button:has(input:disabled) {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
   .panel-title {
     font-size: 13px;
     font-weight: 600;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 16px;
+    margin-block-end: var(--space-2);
   }
   .panel-title > span {
     color: var(--text-secondary);
     font: 11px var(--mono);
   }
   .icon-button {
-    padding: 4px;
+    padding: var(--space-1);
     border: 0;
     background: none;
   }
@@ -70,17 +75,18 @@ t360-sketch-editor {
     font-size: 12px;
     display: block;
     color: var(--text-secondary);
-    margin-bottom: 12px;
+    margin-block-end: var(--space-2);
   }
   select,
-  input {
+  input:not([type='checkbox'], [type='file']) {
     width: 100%;
+    min-block-size: var(--control-compact);
     border: 1px solid var(--control-border);
     border-radius: var(--radius-sm);
-    padding: 8px;
+    padding: var(--space-1) var(--space-2);
     color: var(--text);
     background: var(--surface-muted);
-    margin-top: 5px;
+    margin-block-start: var(--space-1);
     font-size: 12px;
   }
   input[type='number'] {
@@ -89,7 +95,7 @@ t360-sketch-editor {
   .check {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--space-2);
     color: var(--text);
   }
   .check input {
@@ -102,8 +108,8 @@ t360-sketch-editor {
   }
   .note {
     border-top: 1px solid var(--border);
-    margin-top: 20px;
-    padding-top: 14px;
+    margin-block-start: var(--space-4);
+    padding-block-start: var(--space-3);
     font-size: 11px;
     line-height: 1.7;
     color: var(--text-secondary);
@@ -123,7 +129,7 @@ t360-sketch-editor {
   }
   .point-title {
     font-size: 12px;
-    margin: 14px 0 2px;
+    margin: var(--space-3) 0 var(--space-1);
   }
   .delete {
     color: var(--error-text);
@@ -135,17 +141,17 @@ t360-sketch-editor {
     color: var(--warning-text);
     border: 1px solid var(--warning);
     border-radius: var(--radius-sm);
-    padding: 12px;
+    padding: var(--space-2);
     font-size: 12px;
     line-height: 1.7;
-    margin-top: 12px;
+    margin-block-start: var(--space-2);
   }
   .dimension-value {
     color: var(--warning-text);
     font: 16px var(--mono);
   }
   .properties label {
-    margin-top: 12px;
+    margin-block-start: var(--space-2);
   }
   .property-measurement span,
   .property-measurement strong {
@@ -157,31 +163,21 @@ t360-sketch-editor {
   }
 }
 
-t360-sketch-editor {
-  .arc-methods,
-  .drawing-input {
-    display: grid;
-    gap: 8px;
-    margin: 10px 0;
-  }
-  .polyline-context {
-    position: fixed;
-    z-index: 100;
-    display: grid;
-    width: 185px;
-    padding: 8px;
-    gap: 4px;
-    background: var(--surface, white);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    box-shadow: 0 8px 24px #0003;
-  }
+.sketch-panel .drawing-input {
+  display: grid;
+  gap: var(--space-1);
+  margin-block: var(--space-2);
+}
 
-  .arc-split {
-    display: flex;
-    gap: 2px;
-  }
-  .arc-split button:first-child {
-    flex: 1;
-  }
+.polyline-context {
+  position: fixed;
+  z-index: 100;
+  display: grid;
+  inline-size: 184px;
+  padding: var(--space-2);
+  gap: var(--space-1);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-menu);
 }

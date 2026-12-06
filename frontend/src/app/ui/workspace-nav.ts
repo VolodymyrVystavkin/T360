@@ -1,5 +1,6 @@
 import { Component, input, output } from '@angular/core';
 import { UiIcon } from './icon';
+
 @Component({
   selector: 'workspace-nav',
   imports: [UiIcon],
@@ -7,16 +8,10 @@ import { UiIcon } from './icon';
     @for (item of items; track item.id) {
       <button
         type="button"
-        [class.active]="workspace() === item.id"
         [attr.aria-current]="workspace() === item.id ? 'page' : null"
-        [disabled]="item.future"
-        [title]="item.future ? item.label + ' — not implemented' : item.label"
         (click)="navigate.emit(item.id)"
       >
         <ui-icon [name]="item.icon" /><span>{{ item.label }}</span>
-        @if (item.future) {
-          <small>Coming later</small>
-        }
       </button>
     }
   </nav>`,
@@ -24,60 +19,69 @@ import { UiIcon } from './icon';
     :host {
       display: block;
       background: var(--surface);
-      border-right: 1px solid var(--border);
-      height: 100%;
-      min-height: calc(100dvh - 112px);
+      border-inline-end: 1px solid var(--border);
     }
     nav {
       position: sticky;
-      top: 16px;
+      inset-block-start: 0;
       display: flex;
       flex-direction: column;
-      gap: 8px;
-      padding: 16px 8px;
+      gap: var(--space-1);
+      padding: var(--space-2) var(--space-1);
     }
     button {
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 7px;
-      width: 100%;
-      border: 0;
+      justify-content: center;
+      gap: var(--space-1);
+      min-block-size: 56px;
+      padding: var(--space-1);
+      border: 1px solid transparent;
+      border-radius: var(--radius-sm);
       background: none;
       color: var(--text-secondary);
-      border-radius: var(--radius);
-      padding: 12px 4px;
-      font-size: 11px;
-      line-height: 1.3;
+      font: 500 11px/1.2 var(--font);
     }
     button:hover {
       background: var(--surface-muted);
       color: var(--text);
     }
-    button.active {
+    button[aria-current='page'] {
       background: var(--brand-subtle);
+      border-color: var(--border);
       color: var(--brand-hover);
-      font-weight: 600;
+      font-weight: 650;
     }
-    button:disabled {
-      opacity: 0.6;
-    }
-    small {
-      font-size: 9px;
+    button:focus-visible {
+      outline-offset: -2px;
     }
     ui-icon {
-      width: 22px;
-      height: 22px;
+      inline-size: 20px;
+      block-size: 20px;
     }
-    @media (max-width: 760px) {
+    @media (max-width: 639px) {
+      :host {
+        border-inline-end: 0;
+        border-block-end: 1px solid var(--border);
+      }
       nav {
-        padding: 12px 4px;
+        position: static;
+        flex-direction: row;
+        padding: var(--space-1) var(--space-2);
+        overflow-x: auto;
+        scrollbar-width: thin;
       }
       button {
-        font-size: 10px;
+        flex: 1 0 max-content;
+        min-block-size: 44px;
+        flex-direction: row;
+        padding-inline: var(--space-2);
+        white-space: nowrap;
       }
-      small {
-        display: none;
+      ui-icon {
+        inline-size: var(--control-icon);
+        block-size: var(--control-icon);
       }
     }
   `,
@@ -85,14 +89,13 @@ import { UiIcon } from './icon';
 export class WorkspaceNav {
   workspace = input('tolerance');
   navigate = output<string>();
-  items = [
-    { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', future: false },
-    { id: 'projects', label: 'Projects', icon: 'folder', future: false },
-    { id: 'cad', label: 'CAD Workspace', icon: 'cad', future: false },
-    { id: 'dimensions', label: 'Dimensions & GD&T', icon: 'dimension', future: false },
-    { id: 'tolerance', label: 'Tolerance Analysis', icon: 'analysis', future: false },
-    { id: 'reports', label: 'Reports', icon: 'export', future: false },
-    { id: 'assistant', label: 'AI Assistant', icon: 'assistant', future: true },
-    { id: 'settings', label: 'Settings', icon: 'settings', future: false },
+  protected readonly items = [
+    { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
+    { id: 'projects', label: 'Projects', icon: 'folder' },
+    { id: 'cad', label: 'CAD Workspace', icon: 'cad' },
+    { id: 'dimensions', label: 'Dimensions & GD&T', icon: 'dimension' },
+    { id: 'tolerance', label: 'Tolerance Analysis', icon: 'analysis' },
+    { id: 'reports', label: 'Reports', icon: 'export' },
+    { id: 'settings', label: 'Settings', icon: 'settings' },
   ];
 }

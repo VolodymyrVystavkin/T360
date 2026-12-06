@@ -1,17 +1,26 @@
-<div class="tab-list" role="tablist" aria-label="CAD ribbon">
-  @for (tab of tabs(); track tab.id; let index = $index) {
-    <button
-      type="button"
-      role="tab"
-      [id]="id + '-tab-' + tab.id"
-      [attr.aria-controls]="id + '-panel-' + tab.id"
-      [attr.aria-selected]="selected() === tab.id"
-      [tabindex]="selected() === tab.id ? 0 : -1"
-      (click)="activeTab.set(tab.id)"
-      (keydown)="moveTab($event, index)"
-    >
-      {{ tab.label }}
-    </button>
+<div class="ribbon-top">
+  <div class="tab-list" role="tablist" aria-label="CAD ribbon">
+    @for (tab of tabs(); track tab.id; let index = $index) {
+      <button
+        type="button"
+        role="tab"
+        [id]="id + '-tab-' + tab.id"
+        [attr.aria-controls]="id + '-panel-' + tab.id"
+        [attr.aria-selected]="selected() === tab.id"
+        [tabindex]="selected() === tab.id ? 0 : -1"
+        (click)="activeTab.set(tab.id)"
+        (keydown)="moveTab($event, index)"
+      >{{ tab.label }}</button>
+    }
+  </div>
+  @if (actions().length) {
+    <div class="ribbon-actions" role="group" aria-label="Workspace actions">
+      @for (command of actions(); track command.id) {
+        @if (command.visible !== false) {
+          <ng-container [ngTemplateOutlet]="commandButton" [ngTemplateOutletContext]="{ $implicit: command }" />
+        }
+      }
+    </div>
   }
 </div>
 @for (panel of panels(); track panel.id) {
@@ -23,35 +32,40 @@
     [hidden]="selected() !== panel.id"
   >
     @for (group of panel.groups; track group.label; let index = $index) {
-      <div
-        class="ribbon-group"
-        role="group"
-        [attr.aria-labelledby]="id + '-' + panel.id + '-group-' + index"
-      >
+      <div class="ribbon-group" role="group" [attr.aria-labelledby]="id + '-' + panel.id + '-group-' + index">
         <div class="commands">
           @for (command of group.commands; track command.id) {
-            <span class="command" [title]="description(command)">
-              <button
-                type="button"
-                [attr.data-command]="command.id"
-                [attr.aria-keyshortcuts]="command.planned ? null : command.shortcut"
-                [attr.aria-pressed]="command.active ?? null"
-                [class.planned]="command.planned"
-                [class.primary]="command.emphasis === 'primary'"
-                [class.secondary]="command.emphasis === 'secondary'"
-                [disabled]="!enabled(command)"
-                (click)="execute(command)"
-              >
-                <ui-icon [name]="command.icon" />
-                <span>{{ command.label }}</span>
-                @if (command.planned) {
-                  <small>Planned</small>
-                }
-              </button>
-            </span>
+            <ng-container [ngTemplateOutlet]="commandButton" [ngTemplateOutletContext]="{ $implicit: command }" />
           }
-          @for (control of group.controls; track control) {
-            <ng-container [ngTemplateOutlet]="control.template" />
+          @for (menu of group.menus; track menu[0]) {
+            <button
+              type="button"
+              class="ui-button ribbon-button menu-trigger"
+              [attr.data-menu]="menu[0]"
+              [matMenuTriggerFor]="commandMenu"
+              [disabled]="!menu[1].some(enabled)"
+            >{{ menu[0] }} <ui-icon name="down" /></button>
+            <mat-menu #commandMenu class="cad-command-menu">
+              <ng-template matMenuContent>
+                @for (command of menu[1]; track command.id) {
+                  <button
+                    mat-menu-item
+                    type="button"
+                    class="menu-entry"
+                    [attr.data-command]="command.id"
+                    [attr.aria-current]="command.active ? 'true' : null"
+                    [attr.aria-keyshortcuts]="command.shortcut"
+                    [title]="description(command)"
+                    [disabled]="!enabled(command)"
+                    (click)="execute(command)"
+                  >
+                    <ui-icon [name]="command.icon" />
+                    <span>{{ command.label }}</span>
+                    @if (command.active) { <ui-icon class="menu-current" name="check" /> }
+                  </button>
+                }
+              </ng-template>
+            </mat-menu>
           }
         </div>
         <p class="group-name" [id]="id + '-' + panel.id + '-group-' + index">{{ group.label }}</p>
@@ -59,4 +73,18 @@
     }
   </div>
 }
-<ng-content />
+<ng-template #commandButton let-command>
+  <span class="command" [title]="description(command)">
+    <button
+      type="button"
+      class="ui-button ribbon-button"
+      [attr.data-command]="command.id"
+      [attr.aria-keyshortcuts]="command.shortcut"
+      [attr.aria-pressed]="command.active ?? null"
+      [class.primary]="command.emphasis === 'primary'"
+      [class.secondary]="command.emphasis === 'secondary'"
+      [disabled]="!enabled(command)"
+      (click)="execute(command)"
+    ><ui-icon [name]="command.icon" /> {{ command.label }}</button>
+  </span>
+</ng-template>

@@ -1,9 +1,7 @@
 :host {
   display: block;
 }
-main {
-  padding: clamp(12px, 2vw, 26px);
-}
+main { padding: var(--space-6); }
 header {
   display: flex;
   justify-content: space-between;
@@ -52,13 +50,16 @@ input {
   color: var(--text);
   border-radius: 6px;
 }
-button {
-  padding: 0.35rem 0.6rem;
+button:not(.ui-button) {
+  min-block-size: var(--control-compact);
+  padding: var(--space-1) var(--space-2);
   color: var(--text);
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
+
+.state-action { margin-block-start: var(--space-3); }
 button:disabled {
   opacity: 0.55;
 }
@@ -81,6 +82,7 @@ small {
   color: var(--danger, #9f1239);
 }
 @media (max-width: 740px) {
+  main { padding: var(--space-4); }
   .layout {
     grid-template-columns: 1fr;
   }

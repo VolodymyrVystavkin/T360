@@ -1,5 +1,5 @@
 <details #menu (keydown.escape)="dismiss($event, menu, trigger)">
-  <summary #trigger class="trigger">Display</summary>
+  <summary #trigger class="ui-button trigger">Display <ui-icon name="down" /></summary>
   <div class="display-panel" aria-label="Viewport display options" role="group">
     @for (option of visibilityOptions; track option.key) {
       <label class="toggle">

@@ -25,17 +25,14 @@ describe('Workspace display preferences and navigation', () => {
     expect(localStorage.getItem('t360-sketch')).toBe('drawing sentinel');
     localStorage.removeItem('t360-sketch');
   });
-  it('renders unavailable workspaces disabled and emits only implemented navigation', async () => {
+  it('shows implemented workspaces and omits future placeholders', async () => {
     const fixture = TestBed.createComponent(WorkspaceNav);
     fixture.componentRef.setInput('workspace', 'cad');
     await fixture.whenStable();
     const destinations: string[] = [];
     fixture.componentInstance.navigate.subscribe((value) => destinations.push(value));
     const buttons = [...fixture.nativeElement.querySelectorAll('button')] as HTMLButtonElement[];
-    const future = buttons.find((b) => b.textContent?.includes('AI Assistant'))!;
-    expect(future.disabled).toBe(true);
-    future.click();
-    expect(destinations).toEqual([]);
+    expect(buttons.some((b) => b.textContent?.includes('AI Assistant'))).toBe(false);
     buttons.find((b) => b.textContent?.trim() === 'Dashboard')!.click();
     const cad = buttons.filter((b) => b.textContent?.trim() === 'CAD Workspace');
     expect(cad).toHaveLength(1);

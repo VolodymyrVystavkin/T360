@@ -1,154 +1,41 @@
-<div class="editor">
-  <sketch-ribbon
-    [state]="ribbonState"
-    (toolChange)="setTool($event)"
-    (arcChange)="chooseArcMethod($event)"
-    (constructionChange)="construction = $event"
-    (gridChange)="grid.set($event); render()"
-    (action)="ribbonAction($event)"
-  />
-  <div class="titlebar">
-    <label class="drawing-name">
-      Drawing name
-      <input [ngModel]="name" (ngModelChange)="renameDrawing($event)" maxlength="100" />
-    </label>
-    <div class="actions">
-      <button class="primary" (click)="analyzeTolerances()" [disabled]="busy">
-        <ui-icon name="analysis" />Analyze Tolerances
-      </button>
-      <label class="button"
-        >Import DXF<input
-          type="file"
-          accept=".dxf"
-          (change)="importFile($event)"
-          [disabled]="busy" /></label
-      ><button (click)="exportDxf()" [disabled]="busy || !sketch.units">
-        @if (exporting(); as task) {
-          <t360-inline-loader /> {{ task.message }}
-        } @else {
-          Export DXF ↗
-        }
-      </button>
-    </div>
+<sketch-ribbon
+  [state]="ribbonState"
+  (toolChange)="setTool($event)"
+  (action)="ribbonAction($event)"
+/>
+<input #dxfInput type="file" accept=".dxf" (change)="importFile($event)" [disabled]="busy" hidden />
+@if (cad.storageError()) {
+  <ui-state kind="error" title="Browser storage unavailable" [text]="cad.storageError()" />
+}
+@if (finishErrors.length) {
+  <div class="warnings finish-errors" role="alert">
+    <strong>Review sketch geometry and dimensions</strong>
+    <ul>
+      @for (error of finishErrors; track $index) {
+        <li>{{ error }}</li>
+      }
+    </ul>
   </div>
-  @if (cad.storageError()) {
-    <ui-state kind="error" title="Browser storage unavailable" [text]="cad.storageError()" />
-  }
-  <div class="toolbar">
-    <div class="tools panel-toggles">
-      <button
-        type="button"
-        (click)="leftPanelOpen = !leftPanelOpen"
-        [attr.aria-expanded]="leftPanelOpen"
-        aria-controls="drawing-panel"
-        title="Show or hide drawing tools and layers"
-      >
-        <ui-icon name="layers" />Tools & layers
-      </button>
-      <button
-        type="button"
-        (click)="rightPanelOpen = !rightPanelOpen"
-        [attr.aria-expanded]="rightPanelOpen"
-        aria-controls="properties-panel"
-        title="Show or hide entity properties"
-      >
-        <ui-icon name="settings" />Properties
-      </button>
-    </div>
-    <div class="tools">
-      <button title="Undo (Ctrl/Cmd+Z)" (click)="undo()" [disabled]="!canUndo">↶ Undo</button
-      ><button title="Redo (Ctrl/Cmd+Y or Ctrl/Cmd+Shift+Z)" (click)="redo()" [disabled]="!canRedo">
-        ↷ Redo</button
-      >
-      <button (click)="restore()" [disabled]="busy">Restore</button>
-    </div>
-  </div>
-  @if (finishErrors.length) {
-    <div class="warnings" role="alert">
-      <strong>Review sketch geometry and dimensions</strong>
-      <ul>
-        @for (error of finishErrors; track $index) {
-          <li>{{ error }}</li>
-        }
-      </ul>
-    </div>
-  }
-  @if (finished) {
-    <p class="hint sketch-state" role="status">
-      Finished on XY. Inspect, measure, export or analyze this sketch. Choose Edit Sketch to change
-      geometry.
-    </p>
-  }
-  @if (settingsOpen) {
-    <div class="annotation-settings">
-      <strong>Defaults for new annotations</strong>
-      <label
-        >Precision<input type="number" min="0" max="8" step="1" [(ngModel)]="annotationPrecision"
-      /></label>
-      <label
-        >Text height (model units)<input
-          type="number"
-          min="0.001"
-          max="1000000"
-          [(ngModel)]="annotationStyle.text_height"
-      /></label>
-      <label
-        >Arrow size<input
-          type="number"
-          min="0.001"
-          max="1000000"
-          [(ngModel)]="annotationStyle.arrow_size"
-      /></label>
-      <label
-        >Offset<input type="number" min="0.001" max="1000000" [(ngModel)]="annotationStyle.offset"
-      /></label>
-      <label>Color<input type="color" [(ngModel)]="annotationStyle.color" /></label>
-      <label class="check"
-        ><input type="checkbox" [(ngModel)]="annotationStyle.show_units" /> Show units</label
-      >
-      <p class="hint">
-        ASME Y14.5 is a layer name. This drafting subset is not certified standards compliance. No
-        GD&amp;T or tolerances are inferred.
-      </p>
-    </div>
-  }
+}
 
+<ng-template #statusBar>
   <div class="status" role="status">
-    <div class="status-message">
-      <span class="status-dot" [class.processing]="busy"></span>{{ message }}
-    </div>
+    <span class="status-message">
+      @if (exporting(); as task) {
+        <t360-inline-loader /> {{ task.message }}
+      } @else {
+        {{ message }}
+      }
+    </span>
     <div class="status-values">
-      <span>X {{ cursor[0].toFixed(2) }} · Y {{ cursor[1].toFixed(2) }}</span
-      ><span>{{ sketch.units || 'Units required' }}</span
-      ><span>{{ zoom.toFixed(2) }} px/unit</span><span>{{ tool }}</span
-      ><span>{{ finished ? 'Finished' : 'Editing' }}</span>
+      <span>XY · {{ finished ? 'Finished' : 'Editing' }}</span>
       @if (constraintResult; as solved) {
         <span>{{ constraintStatusLabels[solved.status] }}</span>
       }
       <span>{{ selectedCount }} selected</span><span>{{ saveStatus }}</span>
     </div>
   </div>
-  @if (sketch.warnings.length) {
-    <div class="warnings">
-      <strong>Interchange report</strong>
-      @if (sketch.import_report; as report) {
-        <p>
-          DXF {{ report.version }} · {{ report.editable_entity_count }} editable entities ·
-          {{ report.flattened_insert_count }} expanded inserts
-        </p>
-      }
-      @for (warning of sketch.warnings; track $index) {
-        <p>{{ warning }}</p>
-      }
-    </div>
-  }
-  @if (annotationIssues) {
-    <p class="warnings" role="alert">
-      {{ annotationIssues }} dimensions have invalid or missing references. Open Properties to
-      resolve them before export.
-    </p>
-  }
-</div>
+</ng-template>
 
 @if (contextMenu; as menu) {
   <div
@@ -166,9 +53,9 @@
 }
 
 <ng-template #drawingPanel>
-  <aside id="drawing-panel" [hidden]="!leftPanelOpen">
+  <section class="sketch-panel" id="drawing-panel" [hidden]="!leftPanelOpen">
     <div class="panel-title">
-      Tool input & sketch browser
+      Tools &amp; layers
       <button
         class="icon-button"
         aria-label="Collapse tools and layers"
@@ -177,12 +64,25 @@
         <ui-icon name="left" />
       </button>
     </div>
-    <section class="sketch-summary" aria-label="Current sketch">
-      <strong>{{ name }}</strong>
-      <span
-        >XY · {{ finished ? 'Finished' : 'Editing' }} · {{ sketch.entities.length }} entities</span
-      >
-    </section>
+    <label class="drawing-name">
+      Drawing name
+      <input [ngModel]="name" (ngModelChange)="renameDrawing($event)" maxlength="100" />
+    </label>
+    <p class="sketch-summary">{{ sketch.entities.length }} entities</p>
+    @if (sketch.warnings.length) {
+      <details class="warnings">
+        <summary>DXF interchange report</summary>
+        @if (sketch.import_report; as report) {
+          <p>
+            DXF {{ report.version }} · {{ report.editable_entity_count }} editable entities ·
+            {{ report.flattened_insert_count }} expanded inserts
+          </p>
+        }
+        @for (warning of sketch.warnings; track $index) {
+          <p>{{ warning }}</p>
+        }
+      </details>
+    }
     @if (sizedEdit) {
       <div class="drawing-input">
         <label
@@ -277,7 +177,14 @@
           <button (click)="finishCircle()" [disabled]="!start">Create circle</button>
         }
         @if (tool === 'arc') {
-          <strong>Arc · {{ arcMethod }}</strong>
+          <label>
+            Arc method
+            <select [ngModel]="arcMethod" (ngModelChange)="chooseArcMethod($event)" [disabled]="!canEdit">
+              @for (method of arcMethods; track method) {
+                <option [value]="method">{{ method }}</option>
+              }
+            </select>
+          </label>
           @if (scalarArc) {
             <label
               >{{ arcScalarLabel
@@ -341,16 +248,24 @@
         <button (click)="setTool('select')">Cancel</button>
       </div>
     }
+    <sketch-constraint-panel
+      [sketch]="sketch"
+      [ids]="selectionIds"
+      [version]="geometryVersion"
+      [constraints]="constraints"
+      [units]="sketch.units"
+      [editable]="canEdit"
+      [busy]="busy"
+      [result]="constraintResult"
+      (solve)="solveConstraints($event)"
+      (constraintGeometrySelected)="highlightGeometry($event)"
+    />
     <div class="panel-title section">Drawing setup</div>
-    <p class="hint">Sketch plane: XY · 2D only</p>
     <label class="check">
       <input type="checkbox" [(ngModel)]="construction" [disabled]="!canEdit" />
-      Create construction geometry
+      Construction geometry
     </label>
     <p class="hint">Construction geometry is dashed and excluded from tolerance analysis.</p>
-    <p class="hint">
-      DXF includes construction geometry. Other CAD tools may ignore its T360 construction metadata.
-    </p>
 
     <label
       >Reassign drawing units<select
@@ -449,18 +364,6 @@
       (study)="geometryStudyOpen = true; rightPanelOpen = true"
       (clear)="clearMeasurement()"
     />
-    <sketch-constraint-panel
-      [sketch]="sketch"
-      [ids]="selectionIds"
-      [version]="geometryVersion"
-      [constraints]="constraints"
-      [units]="sketch.units"
-      [editable]="canEdit"
-      [busy]="busy"
-      [result]="constraintResult"
-      (solve)="solveConstraints($event)"
-      (constraintGeometrySelected)="highlightGeometry($event)"
-    />
     <details class="entity-explorer">
       <summary>Entity explorer · {{ sketch.entities.length }}</summary>
       @for (item of sketch.entities.slice(0, explorerLimit); track item.id) {
@@ -494,17 +397,55 @@
       <p>Scroll to zoom · Pan tool to move · Esc to select</p>
       <p>Drag left to right for a window. Drag right to left to include crossing geometry.</p>
     </div>
-  </aside>
+  </section>
 </ng-template>
 
 <ng-template #propertiesPanel>
-  <aside class="properties" id="properties-panel" [hidden]="!rightPanelOpen">
+  <section class="sketch-panel properties" id="properties-panel" [hidden]="!rightPanelOpen">
     <div class="panel-title">
-      Properties
+      Selection
       <button class="icon-button" aria-label="Collapse properties" (click)="rightPanelOpen = false">
         <ui-icon name="right" />
       </button>
     </div>
+    @if (settingsOpen) {
+      <div class="annotation-settings">
+        <strong>Defaults for new annotations</strong>
+        <label
+          >Precision<input type="number" min="0" max="8" step="1" [(ngModel)]="annotationPrecision"
+        /></label>
+        <label
+          >Text height (model units)<input
+            type="number"
+            min="0.001"
+            max="1000000"
+            [(ngModel)]="annotationStyle.text_height"
+        /></label>
+        <label
+          >Arrow size<input
+            type="number"
+            min="0.001"
+            max="1000000"
+            [(ngModel)]="annotationStyle.arrow_size"
+        /></label>
+        <label
+          >Offset<input type="number" min="0.001" max="1000000" [(ngModel)]="annotationStyle.offset"
+        /></label>
+        <label>Color<input type="color" [(ngModel)]="annotationStyle.color" /></label>
+        <label class="check"
+          ><input type="checkbox" [(ngModel)]="annotationStyle.show_units" /> Show units</label
+        >
+        <p class="hint">
+          ASME Y14.5 is a layer name. This drafting subset is not certified standards compliance. No
+          GD&amp;T or tolerances are inferred.
+        </p>
+      </div>
+    }
+    @if (annotationIssues) {
+      <p class="warnings" role="alert">
+        {{ annotationIssues }} dimensions have invalid or missing references. Resolve them before export.
+      </p>
+    }
     @if (geometryStudyOpen && geometryMeasurement) {
       <geometry-study
         [measurement]="geometryMeasurement"
@@ -693,22 +634,11 @@
           text="Click geometry with the Select tool to inspect exact coordinates, dimensions and tolerances."
         />
       }
-      <div class="note">
-        <strong>Local workspace</strong>
-        <p>
-          Save keeps one sketch in this browser. DXF export includes supported geometry, layers and
-          dimensions. Revision history stays in memory.
-        </p>
-      </div>
     </fieldset>
-  </aside>
+  </section>
 </ng-template>
 
 <ng-template #viewportHud>
-  <div class="canvas-label">
-    <span>XY · {{ finished ? 'FINISHED' : 'EDITING' }}</span
-    ><span>{{ sketch.entities.length }} ENTITIES</span>
-  </div>
   <div class="viewport-controls" aria-label="Canvas navigation" [inert]="drawingPending()">
     <button aria-label="Zoom out" title="Zoom out" (click)="zoomBy(1 / 1.15)">
       <ui-icon name="minus" /></button

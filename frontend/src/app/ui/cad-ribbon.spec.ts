@@ -1,19 +1,18 @@
 import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { CadRibbon, CadRibbonControls, CadRibbonTab } from './cad-ribbon';
+import { TestbedHarnessEnvironment } from '@angular/cdk/testing/testbed';
+import { MatMenuHarness } from '@angular/material/menu/testing';
+import { CadRibbon, CadRibbonCommand, CadRibbonTab } from './cad-ribbon';
 
 @Component({
-  imports: [CadRibbon, CadRibbonControls],
-  template: `
-    <t360-cad-ribbon [tabs]="tabs">
-      <ng-template cadRibbonControls="view" cadRibbonGroup="Display">
-        <button type="button" data-display>Show Grid</button>
-      </ng-template>
-    </t360-cad-ribbon>
-  `,
+  imports: [CadRibbon],
+  template: '<t360-cad-ribbon [tabs]="tabs" [actions]="actions" />',
 })
 class RibbonHost {
   readonly execute = vi.fn();
+  readonly actions: CadRibbonCommand[] = [
+    { id: 'save', label: 'Save Project', tooltip: 'Save the project', icon: 'save', action: this.execute },
+  ];
   readonly tabs: CadRibbonTab[] = [
     {
       id: 'model',
@@ -36,15 +35,16 @@ class RibbonHost {
           tooltip: 'Revolve a profile',
           action: this.execute,
           enabled: false,
+          menu: 'More features',
         },
         {
-          id: 'sweep',
-          label: 'Sweep',
+          id: 'hole',
+          label: 'Hole',
           icon: 'polyline',
           group: 'Create',
-          tooltip: 'Sweep a profile',
+          tooltip: 'Cut a hole',
           action: this.execute,
-          planned: true,
+          menu: 'More features',
         },
         {
           id: 'loft',
@@ -63,24 +63,28 @@ class RibbonHost {
 }
 
 describe('CAD ribbon', () => {
-  it('runs the enabled command and marks disabled and planned commands without running either', () => {
+  it('keeps secondary commands in a menu and runs only enabled commands', async () => {
     const fixture = TestBed.createComponent(RibbonHost);
     fixture.detectChanges();
     const element: HTMLElement = fixture.nativeElement;
     const command = (id: string) =>
       element.querySelector<HTMLButtonElement>(`[data-command="${id}"]`)!;
     expect(command('extrude').getAttribute('aria-pressed')).toBe('true');
-    expect(command('revolve').disabled).toBe(true);
-    expect(command('sweep').disabled).toBe(true);
-    expect(command('sweep').textContent).toContain('Planned');
-    expect(command('loft')).toBeNull();
+    expect(command('revolve')).toBeNull();
     command('extrude').click();
-    command('revolve').click();
-    command('sweep').click();
     expect(fixture.componentInstance.execute).toHaveBeenCalledOnce();
+
+    const menu = await TestbedHarnessEnvironment.loader(fixture).getHarness(MatMenuHarness.with({ triggerText: 'More features' }));
+    await menu.open();
+    const [revolve, hole] = await menu.getItems();
+    expect(await revolve.isDisabled()).toBe(true);
+    expect(await hole.isDisabled()).toBe(false);
+    await hole.click();
+    expect(fixture.componentInstance.execute).toHaveBeenCalledTimes(2);
+    expect(command('loft')).toBeNull();
   });
 
-  it('uses roving focus, loops tabs, and presents projected controls in their own group', () => {
+  it('uses roving focus, loops tabs and keeps the Save action available on other tabs', () => {
     const fixture = TestBed.createComponent(RibbonHost);
     fixture.detectChanges();
     const element: HTMLElement = fixture.nativeElement;
@@ -106,8 +110,10 @@ describe('CAD ribbon', () => {
     expect(view.getAttribute('aria-selected')).toBe('true');
     expect(model.tabIndex).toBe(-1);
     expect(panel(view).hidden).toBe(false);
-    expect(panel(view).querySelector('[data-display]')).not.toBeNull();
-    expect(panel(view).querySelector('[role="group"] p')?.textContent).toBe('Display');
+    const save = element.querySelector<HTMLButtonElement>('.ribbon-actions [data-command="save"]')!;
+    expect(save.closest('[hidden]')).toBeNull();
+    save.click();
+    expect(fixture.componentInstance.execute).toHaveBeenCalledOnce();
     press(view, 'End');
     expect(document.activeElement).toBe(tools);
   });

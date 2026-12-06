@@ -33,7 +33,7 @@ import { InlineLoader } from '../loading/inline-loader';
 import { trackLoading } from '../loading/loading-operation';
 import { LoadingOverlay } from '../loading/loading-overlay';
 import { LoadingService } from '../loading/loading.service';
-import { CadRibbon, CadRibbonControls, CadRibbonTab, CadRibbonCommand } from '../ui/cad-ribbon';
+import { CadRibbon, CadRibbonTab, CadRibbonCommand } from '../ui/cad-ribbon';
 import { SolidModelBrowser } from './model-browser';
 import { ModelResult, Operation, Pick, PickMode, SolidFeature, operations } from './model';
 import { SolidProperties } from './solid-properties';
@@ -44,33 +44,6 @@ import { CadWorkspaceState, type CadWorkspaceEntry } from './workspace-state';
 
 const projectOperations: Operation[] = ['extrude', 'revolve'];
 const booleanOperations: Operation[] = ['union', 'subtract', 'intersect'];
-
-const plannedModelCommands: readonly CadRibbonCommand[] = [
-  ['Create', 'sweep', 'Sweep'],
-  ['Create', 'loft', 'Loft'],
-  ['Create', 'box', 'Box'],
-  ['Create', 'cylinder', 'Cylinder'],
-  ['Create', 'sphere', 'Sphere'],
-  ['Create', 'cone', 'Cone'],
-  ['Modify', 'move', 'Move'],
-  ['Modify', 'rotate', 'Rotate'],
-  ['Modify', 'scale', 'Scale'],
-  ['Modify', 'shell', 'Shell'],
-  ['Pattern', 'rectangular-pattern', 'Rectangular Pattern'],
-  ['Pattern', 'circular-pattern', 'Circular Pattern'],
-  ['Pattern', 'mirror', 'Mirror'],
-  ['Work Features', 'work-plane', 'Work Plane'],
-  ['Work Features', 'work-axis', 'Work Axis'],
-  ['Work Features', 'work-point', 'Work Point'],
-].map(([group, id, label]) => ({
-  group,
-  id,
-  label,
-  icon: 'cube',
-  tooltip: `${label} is planned.`,
-  planned: true,
-  visible: false,
-}));
 
 const modelMessages: Record<Operation, string> = {
   extrude: 'Extruding the sketch and tessellating the solid…',
@@ -88,7 +61,6 @@ const modelMessages: Record<Operation, string> = {
   imports: [
     FormsModule,
     CadRibbon,
-    CadRibbonControls,
     DeferredLoader,
     SketchEditor,
     InlineLoader,
@@ -223,11 +195,24 @@ export class SolidWorkspace {
       : null,
   );
 
+  private readonly idle = computed(() => !this.busy() && this.workspaceState.mode() !== 'select-sketch-plane');
+  protected readonly ribbonActions = computed<readonly CadRibbonCommand[]>(() =>
+    this.project.active() ? [{
+      id: 'save-project',
+      label: 'Save Project',
+      icon: 'save',
+      tooltip: 'Save the working drawing and feature history to your account.',
+      emphasis: 'secondary',
+      enabled: this.idle() && !this.project.saving() && !this.projectSaving(),
+      action: () => void this.saveProject(),
+    }] : [],
+  );
+
   protected readonly ribbonTabs = computed<readonly CadRibbonTab[]>(() => {
     const sketch = this.sketch();
     const features = this.features();
     const model = this.model();
-    const idle = !this.busy() && this.workspaceState.mode() !== 'select-sketch-plane';
+    const idle = this.idle();
     const canBuild = idle && !!sketch?.units && features.length < 30;
     const canProject = canBuild && !!this.profiles().length;
     const canModify = canBuild && !!features.length;
@@ -268,6 +253,7 @@ export class SolidWorkspace {
             icon: 'plus',
             group: 'Sketch',
             tooltip: sketch ? 'Use Edit Sketch for the existing XY sketch.' : 'Select a sketch plane to start a new sketch.',
+            visible: !sketch,
             enabled: idle && !sketch,
             action: () => this.selectSketchPlane(),
           },
@@ -277,19 +263,20 @@ export class SolidWorkspace {
             icon: 'cad',
             group: 'Sketch',
             tooltip: 'Open the current sketch for editing.',
+            visible: !!sketch,
             enabled: idle && !!sketch,
             action: () => this.editSketch(),
           },
           featureCommand(
             'extrude',
-            'Create',
+            'Features',
             'cube',
             'Extrude a closed sketch profile.',
             canProject,
           ),
           featureCommand(
             'revolve',
-            'Create',
+            'Features',
             'arc',
             'Revolve a closed sketch profile around an XY axis.',
             canProject,
@@ -297,40 +284,35 @@ export class SolidWorkspace {
           {
             ...featureCommand(
               'hole',
-              'Create',
+              'Features',
               'circle',
               'Cut a through hole using a sketch circle.',
               canModify && !!this.circles().length,
             ),
             label: 'Hole',
+            menu: 'Modify',
           },
-          featureCommand(
-            'fillet',
-            'Modify',
-            'arc',
-            'Round an edge on the displayed T360 feature.',
-            canFinishEdge,
-          ),
-          featureCommand(
-            'chamfer',
-            'Modify',
-            'angular',
-            'Bevel an edge on the displayed T360 feature.',
-            canFinishEdge,
-          ),
+          {
+            ...featureCommand('fillet', 'Features', 'arc', 'Round an edge on the displayed T360 feature.', canFinishEdge),
+            menu: 'Modify',
+          },
+          {
+            ...featureCommand('chamfer', 'Features', 'angular', 'Bevel an edge on the displayed T360 feature.', canFinishEdge),
+            menu: 'Modify',
+          },
           {
             ...featureCommand(
               'union',
-              'Modify',
+              'Features',
               'layers',
               'Choose Union, Subtract, or Intersect for two model features.',
               canBuild && features.length > 1,
             ),
             id: 'combine',
             label: 'Combine',
+            menu: 'Modify',
             active: activeOperation !== null && booleanOperations.includes(activeOperation),
           },
-          ...plannedModelCommands,
         ],
       },
       {
@@ -367,6 +349,7 @@ export class SolidWorkspace {
             label: view.label,
             icon: view.id === 'iso' ? 'cube' : 'rectangle',
             group: 'Orientation',
+            menu: 'Standard views',
             tooltip: `Set the camera to ${view.label}.`,
             enabled: canNavigate,
             active:
@@ -403,6 +386,7 @@ export class SolidWorkspace {
             label: 'Import STEP',
             icon: 'import',
             group: 'Interchange',
+            menu: 'STEP files',
             tooltip: 'Open a STEP solid for inspection.',
             enabled: idle,
             action: () => this.fileInput()?.nativeElement.click(),
@@ -412,19 +396,10 @@ export class SolidWorkspace {
             label: 'Export STEP',
             icon: 'export',
             group: 'Interchange',
+            menu: 'STEP files',
             tooltip: 'Export the displayed T360 feature as STEP.',
             enabled: idle && this.modelCurrent(),
             action: () => this.exportStep(),
-          },
-          {
-            id: 'save-project',
-            label: 'Save Project',
-            icon: 'save',
-            group: 'Project',
-            tooltip: 'Save the working drawing and feature history to your account.',
-            visible: !!this.project.active(),
-            enabled: idle && !this.project.saving() && !this.projectSaving(),
-            action: () => void this.saveProject(),
           },
         ],
       },

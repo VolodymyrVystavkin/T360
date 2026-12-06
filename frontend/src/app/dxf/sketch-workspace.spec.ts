@@ -169,7 +169,9 @@ describe('XY sketch workspace lifecycle', () => {
       .toBe('Sketch');
     const groups = [...ribbon.querySelectorAll('[role="group"] > .group-name')]
       .map((name) => name.textContent?.trim());
-    expect(groups).toEqual(['Sketch · XY', 'Create', 'Modify', 'Dimension', 'Inspect', 'Format']);
+    expect(groups).toEqual(['Create', 'Edit', 'Annotate', 'Utilities']);
+    expect(ribbon.querySelector('.ribbon-actions [data-command="finish"]')).not.toBeNull();
+    expect(ribbon.querySelector('.ribbon-actions [data-command="cancel"]')).not.toBeNull();
     const finish = Array.from(root.querySelectorAll('button')).find(
       (b) => b.textContent?.trim() === 'Finish Sketch',
     )!;
