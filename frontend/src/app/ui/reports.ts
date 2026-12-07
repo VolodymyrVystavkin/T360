@@ -15,7 +15,7 @@ import { UiState } from './state';
         <section>
           <h2>2D tolerance study</h2>
           <p>
-            {{ labels[report.measurement.recipe.kind] }} · drawing revision
+            {{ labels[report.measurement.recipe.kind] }} · {{ geometrySource()?.name || 'Source sketch' }} · revision
             {{ report.measurement.drawing_revision }}
           </p>
           @if (matchesDrawing()) {
@@ -46,7 +46,7 @@ import { UiState } from './state';
           text="Run a geometry study in Sketch or calculate a CAD dimension stack to generate a report."
         >
           <div class="actions">
-            <button class="ui-button" type="button" (click)="openSketch.emit()">Open Sketch</button>
+            <button class="ui-button" type="button" (click)="openSketch.emit(undefined)">Open Sketch</button>
             <button class="ui-button" type="button" (click)="openAnalysis.emit()">Open tolerance analysis</button>
           </div>
         </ui-state>
@@ -87,11 +87,15 @@ export class EngineeringReports {
   geometry = inject(GeometryStudyArchive);
   cad = inject(CadDraftService);
   labels = measurementLabels;
-  openSketch = output<void>();
+  openSketch = output<string | undefined>();
   openAnalysis = output<void>();
+  geometrySource = computed(() => {
+    const measurement = this.geometry.latest()?.measurement;
+    return measurement ? this.cad.getSketch(measurement.drawing_id) : undefined;
+  });
   matchesDrawing = computed(() => {
     const measurement = this.geometry.latest()?.measurement,
-      current = this.cad.drawing()?.sketch;
+      current = this.geometrySource()?.sketch;
     return (
       !!measurement &&
       !!current &&
@@ -102,8 +106,9 @@ export class EngineeringReports {
   showSource() {
     const measurement = this.geometry.latest()?.measurement;
     if (!measurement || !this.matchesDrawing()) return;
-    this.cad.highlight.set({ ids: measurement.entity_ids, annotation: null, measurement });
-    this.openSketch.emit();
+    this.cad.highlight.set({ sketchId: measurement.drawing_id, revision: measurement.drawing_revision,
+      ids: measurement.entity_ids, annotation: null, measurement });
+    this.openSketch.emit(measurement.drawing_id);
   }
   downloadCad() {
     const report = this.cad.draft()?.calculation;

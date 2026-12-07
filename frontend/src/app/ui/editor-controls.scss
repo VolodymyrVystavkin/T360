@@ -181,3 +181,15 @@
   border-radius: var(--radius-sm);
   box-shadow: var(--shadow-menu);
 }
+
+@media (pointer: coarse) {
+  .sketch-panel :is(button, .button, select, input:not([type='checkbox'], [type='file']), .check),
+  .polyline-context button {
+    min-block-size: var(--touch-target);
+  }
+
+  .sketch-panel button,
+  .polyline-context button {
+    min-inline-size: var(--touch-target);
+  }
+}

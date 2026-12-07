@@ -1,4 +1,5 @@
 import { TestBed } from '@angular/core/testing';
+import { emptySketch } from '../dxf/model';
 import { SolidModelBrowser } from './model-browser';
 import { ModelResult, SolidFeature } from './model';
 import { SolidProperties } from './solid-properties';
@@ -40,14 +41,19 @@ describe('3D workspace panels', () => {
     const remove = vi.fn();
     browser.featureSelected.subscribe(select);
     browser.removeLastFeature.subscribe(remove);
-    fixture.componentRef.setInput('drawingName', 'Plate');
-    fixture.componentRef.setInput('features', features);
-    fixture.componentRef.setInput('model', result);
+    const sketches = ['Plate', 'Tool'].map((name) => ({ name, visible: true, sketch: emptySketch() }));
+    const owned = features.map((recipe, index) => ({ recipe, sketch_id: sketches[index].sketch.drawing_id }));
+    fixture.componentRef.setInput('sketches', sketches);
+    fixture.componentRef.setInput('activeSketchId', owned[0].sketch_id);
+    fixture.componentRef.setInput('features', owned);
+    fixture.componentRef.setInput('model', { ...result, schema_version: 2, document_id: 'part', drawing_id: null });
     fixture.detectChanges();
 
     const root: HTMLElement = fixture.nativeElement;
     const rows = Array.from(root.querySelectorAll<HTMLButtonElement>('ol button'));
-    expect(rows.map((row) => row.textContent?.trim())).toEqual(['Extrude 1', 'Through hole 2']);
+    expect(rows.map((row) => row.textContent?.trim())).toEqual(['Extrude 1 Plate', 'Through hole 2 Tool']);
+    expect(root.textContent).toContain('Used by Extrude 1');
+    expect(root.querySelector<HTMLButtonElement>('button:disabled')?.textContent?.trim()).toBe('Delete');
     expect(rows[1].getAttribute('aria-current')).toBe('true');
     rows[0].click();
     root.querySelector<HTMLButtonElement>('.remove')!.click();

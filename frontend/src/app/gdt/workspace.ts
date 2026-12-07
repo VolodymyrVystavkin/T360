@@ -32,8 +32,12 @@ export class AnnotationWorkspace {
   private destroy = inject(DestroyRef);
   private readonly documents = inject(CadDocumentStore);
   readonly annotationLoading = inject(LoadingService).visible('annotations');
-  openSketch = output<void>();
-  sketch = computed(() => this.documents.drawing()?.sketch);
+  openSketch = output<string | undefined>();
+  readonly sketches = this.documents.sketches;
+  private readonly selection = signal<string | null>(null);
+  readonly sketchId = computed(() => this.selection() ?? this.documents.document()?.active_sketch_id ?? '');
+  readonly source = computed(() => this.documents.getSketch(this.sketchId()));
+  sketch = computed(() => this.source()?.sketch);
   records = computed(() => this.sketch()?.gdt ?? []);
   entities = computed(
     () =>
@@ -42,7 +46,7 @@ export class AnnotationWorkspace {
   );
   datums = computed(() => this.records().filter((item) => item.kind === 'datum'));
   frames = computed(() => this.records().filter((item) => item.kind === 'datum_frame'));
-  canEdit = computed(() => !!this.sketch() && !this.documents.sketchFinished());
+  canEdit = computed(() => this.sketch()?.edit_state === 'editing');
   types = characteristics;
   kinds = Object.keys(characteristics) as Characteristic[];
   annotationText = annotationText;
@@ -77,6 +81,16 @@ export class AnnotationWorkspace {
   error = signal('');
   report = signal<AnnotationReport | null>(null);
   editing = signal('');
+
+  chooseSketch(id: string) {
+    if (this.busy() || !this.documents.getSketch(id) || id === this.sketchId()) return;
+    this.selection.set(id);
+    this.editing.set('');
+    this.error.set('');
+    this.report.set(null);
+    this.entity = this.annotationId = this.frameId = this.datumLabel = this.frameName = '';
+    this.precedence = ['', '', ''];
+  }
 
   describe(record: EngineeringAnnotation) {
     if (record.kind === 'datum') return 'Datum ' + record.label;
@@ -189,9 +203,9 @@ export class AnnotationWorkspace {
       .pipe(takeUntilDestroyed(this.destroy), finalize(() => this.busy.set(false)))
       .subscribe({
         next: (report) => {
-          if (this.documents.snapshot() !== version) return;
+          if (!this.documents.hasCurrentContent(version) || sketch.drawing_id !== this.sketchId()) return;
           if (persist) {
-            this.documents.editSketch((draft) => { draft.gdt = report.annotations; }, version);
+            if (!this.documents.editSketchById(sketch.drawing_id, (draft) => { draft.gdt = report.annotations; }, version)) return;
             this.editing.set('');
             this.report.set({ ...report, revision: this.sketch()!.revision });
           } else this.report.set(report);
@@ -202,6 +216,8 @@ export class AnnotationWorkspace {
       });
   }
   showSource(record: EngineeringAnnotation) {
+    const sketch = this.sketch();
+    if (!sketch || !this.records().includes(record)) return;
     const annotation =
       record.kind === 'dimension_designation'
         ? this.sketch()?.annotations.find((a) => a.id === record.annotation_id)
@@ -214,8 +230,8 @@ export class AnnotationWorkspace {
               .filter((d) => record.datum_ids.includes(d.id))
               .map((d) => d.entity_id)
           : (annotation?.refs ?? []);
-    this.cad.highlight.set({ ids, annotation: annotation?.id ?? null });
-    this.openSketch.emit();
+    this.cad.highlight.set({ sketchId: sketch.drawing_id, revision: sketch.revision, ids, annotation: annotation?.id ?? null });
+    this.openSketch.emit(sketch.drawing_id);
   }
   export() {
     const report = this.report();

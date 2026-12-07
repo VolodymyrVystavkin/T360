@@ -1,5 +1,4 @@
 import type { Vector3 } from 'three';
-import type { DocumentSketch } from '../cad-document/model';
 import { annotationText } from '../dxf/annotations';
 import { constraintLabels } from '../dxf/constraint-types';
 import { dimensionPaths } from '../dxf/dimension-paths';
@@ -44,7 +43,7 @@ const clamp = (value: number, min: number, max: number) => Math.min(max, Math.ma
 export class SketchAnnotations {
   private marks: SketchMark[] = [];
   private hits = new Map<string, Point[][]>();
-  private committed?: readonly DocumentSketch[];
+  private committed?: readonly Sketch[];
   private active?: SketchDrawing;
   private showCommitted = true;
   private scale = 0;
@@ -55,7 +54,7 @@ export class SketchAnnotations {
   }
 
   update(
-    committed: readonly DocumentSketch[], active: SketchDrawing | undefined,
+    committed: readonly Sketch[], active: SketchDrawing | undefined,
     showCommitted: boolean, origin: Vector3, pixelsPerMillimeter: number,
   ): readonly SketchMark[] {
     if (this.committed === committed && this.active === active && this.showCommitted === showCommitted &&

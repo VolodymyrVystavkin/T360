@@ -1,19 +1,28 @@
 <main>
   <header>
     <h1>Dimensions &amp; GD&amp;T</h1>
+    @if (sketches().length > 1) {
+      <label>Source sketch
+        <select [ngModel]="sketchId()" (ngModelChange)="chooseSketch($event)" [disabled]="busy()">
+          @for (entry of sketches(); track entry.sketch.drawing_id) {
+            <option [value]="entry.sketch.drawing_id">{{ entry.name }}</option>
+          }
+        </select>
+      </label>
+    }
     @if (sketch()?.entities?.length) {
-      <button class="ui-button" type="button" (click)="openSketch.emit()">Open Sketch</button>
+      <button class="ui-button" type="button" (click)="openSketch.emit(sketchId())">Open Sketch</button>
     }
   </header>
   <t360-loading-overlay [operation]="annotationLoading()" [compact]="true" />
   @if (!sketch()?.entities?.length) {
     <ui-state icon="dimension" title="No sketch geometry yet" text="Create or import a sketch to attach datums and tolerances to its geometry.">
-      <button class="ui-button primary state-action" type="button" (click)="openSketch.emit()">Open Sketch</button>
+      <button class="ui-button primary state-action" type="button" (click)="openSketch.emit(sketchId() || undefined)">Open Sketch</button>
     </ui-state>
   } @else {
     <div class="layout" [attr.aria-busy]="busy() ? 'true' : null">
       <section>
-        <h2>{{ cad.drawing()?.name }}</h2>
+        <h2>{{ source()?.name }}</h2>
         <h3>Associative dimensions</h3>
         <ul>
           @for (dimension of sketch()?.annotations; track dimension.id) {

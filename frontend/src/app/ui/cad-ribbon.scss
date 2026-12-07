@@ -135,13 +135,28 @@
     padding-inline: var(--space-2);
   }
 
+  .tab-list button {
+    padding-inline: var(--space-2);
+  }
+
   .ribbon-actions .ribbon-button {
     padding-inline: var(--space-1);
+  }
+
+  .ribbon-actions ui-icon {
+    display: none;
   }
 }
 
 @media (pointer: coarse) {
   :host {
-    --ui-button-height: 44px;
+    --ui-button-height: var(--touch-target);
+  }
+
+  .tab-list button,
+  .ribbon-button,
+  .menu-entry {
+    min-inline-size: var(--touch-target);
+    min-block-size: var(--touch-target);
   }
 }

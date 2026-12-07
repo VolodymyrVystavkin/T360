@@ -241,6 +241,12 @@ class Problem:
             fit = least_squares(self.residuals, state, bounds=self.bounds, jac='3-point',
                                 ftol=1e-12, xtol=1e-12, gtol=1e-12, max_nfev=120)
             state, residual = fit.x, fit.fun
+            if all(c.kind in ('radius', 'diameter', 'equal_radius') for c in self.constraints):
+                # Radial equations leave centers and arc angles free. Preserve their exact input values.
+                state = self.initial.copy()
+                for indices in self.indices.values():
+                    radius = indices.start + 2
+                    state[radius] = fit.x[radius]
         error = float(np.max(np.abs(residual)))
         if error > SOLVE_TOLERANCE:
             return error, len(state), [], []

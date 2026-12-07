@@ -1,0 +1,174 @@
+.results-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  margin: 32px 0 20px;
+}
+.results-heading h2 {
+  font-size: 22px;
+  margin-top: 6px;
+}
+.cad-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 16px;
+  margin: 20px 0;
+}
+.cad-metrics article {
+  padding: var(--panel-space);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.cad-metrics article > span {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.cad-metrics strong {
+  display: block;
+  font: 500 28px var(--mono);
+  letter-spacing: -1px;
+  margin: 18px 0 12px;
+  overflow-wrap: anywhere;
+}
+small {
+  font-size: 11px;
+  color: var(--text-secondary);
+  line-height: 1.7;
+}
+.cad-metrics .yield {
+  background: var(--brand);
+  color: var(--on-brand);
+}
+.yield strong,
+.yield small,
+.cad-metrics .yield > span {
+  color: var(--on-brand);
+}
+.cad-chart {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--panel-space);
+  margin-bottom: 20px;
+  box-shadow: var(--shadow);
+}
+.cad-chart h4 {
+  margin: 0 0 12px;
+}
+.cad-chart p,
+.chart-note {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.7;
+}
+.interval-row {
+  display: grid;
+  grid-template-columns: 130px minmax(100px, 1fr) 190px;
+  align-items: center;
+  gap: 14px;
+  margin: 18px 0;
+  font-size: 12px;
+}
+.interval-row > span:last-child {
+  font-family: var(--mono);
+}
+.interval-track {
+  position: relative;
+  height: 30px;
+  background: var(--surface-muted);
+  border-bottom: 1px solid var(--border-strong);
+}
+.interval-band {
+  position: absolute;
+  top: 10px;
+  height: 10px;
+  min-width: 2px;
+  border-radius: 3px;
+}
+.interval-band.specification {
+  top: 0;
+  height: 30px;
+  background: var(--border);
+}
+.interval-band.worst {
+  background: var(--brand);
+}
+.interval-band.rss {
+  background: var(--chart-rss);
+}
+.interval-band.simulation {
+  background: var(--accent-hover);
+}
+.nominal-marker {
+  position: absolute;
+  top: 2px;
+  height: 26px;
+  width: 2px;
+  background: var(--text);
+}
+.cad-histogram {
+  height: 180px;
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  border-bottom: 1px solid var(--border-strong);
+  padding-top: 15px;
+  margin-top: 25px;
+}
+.cad-histogram div {
+  flex: 1;
+  background: var(--brand);
+  border-radius: 3px 3px 0 0;
+}
+.cad-histogram div:hover {
+  background: var(--brand-hover);
+}
+.histogram-axis {
+  display: flex;
+  justify-content: space-between;
+  margin: 10px 0 24px;
+  font: 11px var(--mono);
+  color: var(--text-secondary);
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.insight {
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.report {
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+@media (max-width: 600px) {
+  .results-heading {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .interval-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+  }
+
+  .cad-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+  }
+
+  .cad-metrics article {
+    padding: var(--space-4);
+  }
+
+  .cad-metrics strong {
+    font-size: 23px;
+  }
+}

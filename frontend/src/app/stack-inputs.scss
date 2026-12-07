@@ -1,0 +1,154 @@
+.table-scroll {
+  min-width: 0;
+  overflow-x: auto;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  min-width: 650px;
+  text-align: left;
+  table-layout: fixed;
+}
+th {
+  color: var(--text-secondary);
+  font-size: 11px;
+  padding: 0 12px 14px;
+  font-weight: 500;
+}
+th:first-child {
+  width: 36%;
+}
+th:last-child {
+  width: 60px;
+}
+td {
+  border-top: 1px solid var(--border);
+  padding: 12px;
+}
+td:first-child {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+td input {
+  padding: 10px;
+  background: var(--surface-muted);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-sm);
+  width: 100%;
+  min-width: 0;
+  color: var(--text);
+}
+input.ng-invalid.ng-touched {
+  border-color: var(--error);
+}
+.row-number {
+  color: var(--text-secondary);
+  font: 11px var(--mono);
+}
+.add {
+  margin-top: 12px;
+}
+
+.stack-variation {
+  min-width: 116px;
+}
+.stack-variation[open] {
+  min-width: 195px;
+}
+.stack-variation summary {
+  cursor: pointer;
+}
+.stack-variation label {
+  display: block;
+  margin-block: 7px;
+}
+.stack-variation input[type='number'],
+.stack-variation select {
+  display: block;
+  width: 100%;
+}
+.stack-mobile-label {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .table-scroll {
+    overflow: visible;
+  }
+
+  .stack-table {
+    display: block;
+    min-width: 0;
+  }
+
+  .stack-table thead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .stack-table tbody {
+    display: grid;
+    gap: var(--space-3);
+  }
+
+  .stack-table tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: end;
+    gap: var(--space-2);
+    padding: var(--space-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+  }
+
+  .stack-table td {
+    display: grid;
+    align-items: center;
+    min-inline-size: 0;
+    gap: var(--space-1);
+    padding: 0;
+    border: 0;
+  }
+
+  .stack-table .stack-name {
+    grid-area: 1 / 1 / auto / -1;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--space-2);
+    padding-inline-end: 56px;
+  }
+
+  .stack-remove {
+    grid-area: 1 / 2;
+    justify-self: end;
+  }
+
+  .stack-parameters {
+    grid-column: 1 / -1;
+  }
+
+  .stack-table .stack-variation {
+    min-inline-size: 0;
+  }
+
+  .stack-mobile-label {
+    display: inline;
+    color: var(--text-secondary);
+    font-size: 12px;
+  }
+}
+
+@media (pointer: coarse) {
+  .stack-table input:not([type='checkbox']),
+  .stack-variation select {
+    min-block-size: var(--touch-target);
+  }
+
+  .stack-variation summary {
+    align-content: center;
+    min-block-size: var(--touch-target);
+  }
+}

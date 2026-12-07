@@ -1,4 +1,4 @@
-import { computed, inject, Injectable } from '@angular/core';
+import { inject, Injectable } from '@angular/core';
 import { ProjectWorkspace } from '../accounts/projects';
 import type { SingleSketchDrawing } from '../cad-document/release-one';
 import { WorkspaceStorage } from '../core/workspace-storage';
@@ -7,7 +7,7 @@ import { WorkspaceStorage } from '../core/workspace-storage';
 export class SketchFileStorage {
   private readonly storage = inject(WorkspaceStorage);
   private readonly projects = inject(ProjectWorkspace);
-  readonly projectData = computed(() => this.projects.active()?.project_data);
+  readonly savedDocument = this.projects.savedDocument;
   readonly projectSaving = this.projects.saving;
 
   readLegacy() {

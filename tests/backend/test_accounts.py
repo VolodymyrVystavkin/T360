@@ -18,6 +18,7 @@ import pytest
 from sqlalchemy import create_engine, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.accounts import api, oidc
 from app.accounts.database import engine_for
@@ -360,6 +361,14 @@ def test_projects_and_studies_are_private_and_revision_checked(accounts):
         assert recorded.status_code == 201 and recorded.json()['result']['revision'] == 1, recorded.text
         sketch['entities'][0]['radius'] = 6
         assert change(owner, 'POST', path + '/studies', geometry).json()['detail']['code'] == 'drawing_changed'
+        historical = owner.get(study_path).json()
+        legacy = owner.get(path).json()
+        upgrade = change(owner, 'PUT', path, {
+            'name': legacy['name'], 'revision': legacy['revision'],
+            'project_data': part_payload(legacy['id'], [legacy['project_data']['sketch']]),
+        })
+        assert upgrade.status_code == 200, upgrade.text
+        assert owner.get(study_path).json() == historical
         assert change(owner, 'DELETE', USER, {'confirmation': 'DELETE', 'current_password': PASSWORD}).status_code == 204
         assert owner.get(path).status_code == 401
         with db_session() as db:
@@ -515,3 +524,143 @@ def test_oidc_requires_signature_issuer_audience_and_nonce(provider, monkeypatch
     if provider == 'microsoft':
         with pytest.raises(ValueError):
             exchange({**valid, 'tid': 'unrelated-tenant'}, key)
+
+
+def part_payload(document_id, sketches, features=()):
+    units = sketches[0]['units'] if sketches else 'mm'
+    return {'schema_version': 2, 'document': {
+        'schema_version': 2, 'document_id': document_id, 'revision': 4, 'name': 'Native part', 'units': units,
+        'sketches': [{'name': f'Sketch {index + 1}', 'visible': index == 0, 'sketch': sketch}
+                     for index, sketch in enumerate(sketches)],
+        'active_sketch_id': sketches[-1]['drawing_id'] if sketches else None,
+        'features': [{'sketch_id': sketch_id, 'recipe': recipe} for sketch_id, recipe in features],
+        'parameters': {'stock': {'name': 'Stock', 'value': 10, 'unit': 'mm', 'description': 'Thickness'}},
+    }}
+
+
+def test_part_projects_upgrade_on_save_without_downgrading_or_rewriting_on_read(accounts):
+    db_session, mailbox = accounts
+    with browser() as owner, browser() as other:
+        verified_user(owner, mailbox)
+        verified_user(other, mailbox, 'other@example.com')
+        empty = change(owner, 'POST', PROJECTS, {'name': 'Empty'}).json()
+        empty_path = f'{PROJECTS}/{empty["id"]}'
+        assert owner.get(empty_path + '?payload_version=2').json()['project_data']['sketch'] is None
+        native = {'drawing_id': 'first', 'revision': 7, 'edit_state': 'finished', 'units': 'mm',
+                  'entities': [{'id': 'circle', 'type': 'circle', 'points': [[20, 30]], 'radius': 5}]}
+        boss = {'id': 'boss', 'kind': 'extrude', 'boundary_id': 'circle', 'depth': 10, 'hole_ids': []}
+        trim = {'id': 'trim', 'kind': 'fillet', 'base_id': 'boss', 'edge_id': 'edge-1', 'size': 1}
+        old = change(owner, 'POST', PROJECTS, {'name': 'Legacy', 'project_data': {
+            'drawing_name': 'Legacy sketch', 'sketch': native, 'features': [boss, trim],
+        }}).json()
+        path = f'{PROJECTS}/{old["id"]}'
+        with db_session() as db:
+            project = db.scalar(select(Project).where(Project.id == old['id']))
+            del project.project_data['sketch']['drawing_id']
+            flag_modified(project, 'project_data')
+            db.commit()
+
+        opened = owner.get(path + '?payload_version=2')
+        assert opened.status_code == 200, opened.text
+        legacy = opened.json()['project_data']
+        assert legacy['sketch']['revision'] == 7 and legacy['sketch']['edit_state'] == 'finished'
+        assert owner.get(path).json() == opened.json()
+        assert legacy['features'] == [boss, trim]
+        with db_session() as db:
+            project = db.scalar(select(Project).where(Project.id == old['id']))
+            assert 'drawing_id' not in project.project_data['sketch'] and project.revision == old['revision']
+
+        first = legacy['sketch']
+        second = {**native, 'drawing_id': 'second', 'revision': 3}
+        third = {**native, 'drawing_id': 'third', 'revision': 9, 'entities': []}
+        second['annotations'] = [{'id': 'diameter', 'type': 'diameter', 'refs': ['circle'],
+                                  'measured_value': 10, 'units': 'mm'}]
+        second['gdt'] = [
+            {'id': 'datum', 'kind': 'datum', 'entity_id': 'circle', 'label': 'A'},
+            {'id': 'designated', 'kind': 'dimension_designation', 'annotation_id': 'diameter', 'designation': 'basic'},
+        ]
+        other_recipe = {**boss, 'id': 'tool'}
+        data = part_payload(old['id'], [first, second, third],
+                            [(first['drawing_id'], boss), ('second', other_recipe), (first['drawing_id'], trim)])
+        write = {'name': 'Upgraded', 'revision': old['revision'], 'project_data': data}
+        assert other.get(path + '?payload_version=2').status_code == 404
+        assert change(other, 'PUT', path, write).status_code == 404
+        saved = change(owner, 'PUT', path, write)
+        assert saved.status_code == 200, saved.text
+        versioned = saved.json()
+        assert owner.get(path + '?payload_version=2').json() == versioned
+        assert versioned['project_data']['document']['features'] == data['document']['features']
+        assert versioned['project_data']['document']['active_sketch_id'] == 'third'
+        assert versioned['project_data']['document']['parameters'] == data['document']['parameters']
+        assert [entry['sketch']['revision'] for entry in versioned['project_data']['document']['sketches']] == [7, 3, 9]
+        restored = versioned['project_data']['document']['sketches'][1]['sketch']
+        assert restored['annotations'][0]['refs'] == ['circle'] and restored['gdt'] == second['gdt']
+        assert owner.get(path).json()['detail']['code'] == 'project_payload_version_conflict'
+        assert change(owner, 'PUT', path, write).json()['detail']['code'] == 'project_revision_conflict'
+        legacy_write = {**write, 'revision': versioned['revision'], 'project_data': legacy}
+        assert change(owner, 'PUT', path, legacy_write).json()['detail']['code'] == 'project_payload_version_conflict'
+        assert owner.get(path + '?payload_version=2').json() == versioned
+
+
+@pytest.mark.parametrize('invalid', ['schema', 'active', 'units', 'owner', 'mixed', 'plane', 'nonfinite', 'size'])
+def test_part_project_payload_validation(accounts, invalid):
+    _, mailbox = accounts
+    with browser() as owner:
+        verified_user(owner, mailbox)
+        sketch = {'drawing_id': 'a', 'units': 'mm', 'entities': []}
+        data = part_payload('part', [sketch])
+        document = data['document']
+        if invalid == 'schema':
+            document['schema_version'] = 9
+        elif invalid == 'active':
+            document['active_sketch_id'] = 'missing'
+        elif invalid == 'units':
+            document['units'] = 'in'
+        elif invalid == 'owner':
+            document['features'] = [{'sketch_id': 'missing', 'recipe': {
+                'id': 'pad', 'kind': 'extrude', 'boundary_id': 'outline', 'depth': 10,
+            }}]
+        elif invalid == 'mixed':
+            data['sketch'] = sketch
+        elif invalid == 'plane':
+            sketch['plane'] = 'YZ'
+        elif invalid == 'nonfinite':
+            document['parameters']['stock']['value'] = 'NaN'
+        else:
+            sketch['warnings'] = ['x' * (5 * 1024 * 1024)]
+        response = change(owner, 'POST', PROJECTS, {'name': 'Invalid part', 'project_data': data})
+        assert response.status_code == (413 if invalid == 'size' else 422), response.text[:500]
+        assert owner.get(PROJECTS).json() == []
+
+
+def test_part_studies_require_the_exact_saved_sketch_even_when_it_is_not_active(accounts):
+    _, mailbox = accounts
+    with browser() as owner:
+        verified_user(owner, mailbox)
+        sketch = {'drawing_id': 'ring-drawing', 'revision': 2, 'units': 'mm', 'entities': [
+            {'id': 'ring', 'type': 'circle', 'points': [[0, 0]], 'radius': 5},
+        ]}
+        other = {**sketch, 'drawing_id': 'other-sketch'}
+        data = part_payload('study-part', [sketch, other])
+        created = change(owner, 'POST', PROJECTS, {'name': 'Studied part', 'project_data': data})
+        assert created.status_code == 201, created.text
+        project_path = f'{PROJECTS}/{created.json()["id"]}'
+        path = project_path + '/studies'
+        request = {'name': 'Ring diameter', 'project_revision': 1, 'kind': 'geometry', 'input': {
+            'sketch': sketch, 'recipe': {'kind': 'diameter', 'entity_ids': ['ring']},
+            'variations': [{'entity_id': 'ring', 'parameter': 'diameter',
+                            'distribution': {'kind': 'uniform', 'minimum': -.1, 'maximum': .1}}],
+        }}
+        assert change(owner, 'POST', path, request).json()['detail']['code'] == 'drawing_changed'
+        ref = {'document_id': 'study-part', 'sketch_id': 'ring-drawing', 'sketch_revision': 2}
+        for key, value in [('document_id', 'other-part'), ('sketch_id', 'other-sketch'), ('sketch_revision', 3)]:
+            rejected = change(owner, 'POST', path, {**request, 'source': {**ref, key: value}})
+            assert rejected.status_code == 409 and rejected.json()['detail']['code'] == 'drawing_changed'
+        saved = change(owner, 'POST', path, {**request, 'source': ref})
+        assert saved.status_code == 201, saved.text
+        study = saved.json()
+        assert study['input']['source'] == ref and study['result']['measurement']['value'] == 10
+        sketch['entities'][0]['radius'] = 6
+        updated = change(owner, 'PUT', project_path, {'name': 'Later part', 'revision': 1, 'project_data': data})
+        assert updated.status_code == 200, updated.text
+        assert owner.get(f'{path}/{study["id"]}').json() == study

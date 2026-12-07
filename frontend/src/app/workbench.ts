@@ -59,7 +59,7 @@ const accountPages = ['projects', 'profile', 'settings/account'];
     DeferredLoader,
   ],
   templateUrl: './workbench.html',
-  styleUrl: './workbench.scss',
+  styleUrls: ['./workbench.scss', './stack-inputs.scss'],
 })
 export class Workbench {
   private readonly document = inject(DOCUMENT);
@@ -87,16 +87,15 @@ export class Workbench {
   private readonly params = toSignal(this.route.paramMap, { requireSync: true });
   private readonly query = toSignal(this.route.queryParamMap, { requireSync: true });
   private readonly cadPath = computed(() => this.params().get('cadPath'));
-  private readonly sketchRequested = computed(
-    () => this.router.lastSuccessfulNavigation()?.extras.state?.['cadEntry'] === 'sketch',
-  );
   readonly cadEntry = linkedSignal((): CadWorkspaceEntry => {
     this.storage.scope();
     const path = this.cadPath();
+    const state = this.router.lastSuccessfulNavigation()?.extras.state;
     return {
-      mode: path === 'sketch' || path === 'dxf' || (path === 'cad' && this.sketchRequested())
+      mode: path === 'sketch' || path === 'dxf' || (path === 'cad' && state?.['cadEntry'] === 'sketch')
         ? 'sketch'
         : 'model',
+      sketchId: typeof state?.['sketchId'] === 'string' ? state['sketchId'] : undefined,
     };
   });
   readonly verified = computed(() => hasVerifiedAccess(this.session));
@@ -118,11 +117,11 @@ export class Workbench {
     void this.router.navigateByUrl('/' + value);
   }
 
-  openCadSketch() {
+  openCadSketch(sketchId?: string) {
     if (this.cadPath() === 'cad') {
-      this.cadEntry.set({ mode: 'sketch' });
+      this.cadEntry.set({ mode: 'sketch', sketchId });
     } else {
-      void this.router.navigateByUrl('/cad', { state: { cadEntry: 'sketch' } });
+      void this.router.navigateByUrl('/cad', { state: { cadEntry: 'sketch', sketchId } });
     }
   }
 

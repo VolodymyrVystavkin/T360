@@ -24,7 +24,7 @@ details[open] > .trigger {
 
 .display-panel {
   position: absolute;
-  inset-inline-start: 0;
+  inset-inline: var(--display-menu-inline-start, 0) var(--display-menu-inline-end, auto);
   inset-block-start: calc(100% + var(--space-1));
   inline-size: min(224px, calc(100vw - 32px));
   max-block-size: min(55dvh, 432px);
@@ -84,4 +84,17 @@ select {
 
 [aria-invalid='true'] {
   border-color: var(--error);
+}
+
+@media (pointer: coarse) {
+  .toggle,
+  .grid-settings summary,
+  input[type='number'],
+  select {
+    min-block-size: var(--touch-target);
+  }
+
+  .grid-settings summary {
+    align-content: center;
+  }
 }

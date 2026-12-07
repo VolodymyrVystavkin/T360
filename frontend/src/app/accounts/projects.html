@@ -96,13 +96,18 @@
           </button>
         </div>
       </form>
+      <div class="account-actions" aria-label="Part files">
+        <input #partInput type="file" accept=".json,application/json" (change)="importPart($event)" hidden />
+        <button type="button" class="ui-button" [disabled]="!!loading()" (click)="partInput.click()">Import part JSON as project</button>
+        <button type="button" class="ui-button" [disabled]="!!loading() || !part()" (click)="exportPart()">Export working part JSON</button>
+      </div>
     </section>
     @if (workspace.active(); as project) {
       <section class="account-card" aria-labelledby="active-project-heading">
         <h2 id="active-project-heading">{{ project.name }}</h2>
         <p>
           Saved revision {{ project.revision }} ·
-          {{ project.project_data.sketch ? project.project_data.drawing_name : 'No drawing saved' }}
+          {{ workspace.savedDocument()?.sketches?.length ?? 0 }} sketches saved
         </p>
         <div class="account-actions">
           <button class="ui-button" type="button" (click)="openSketch.emit()">
@@ -276,3 +281,14 @@
     }
   </div>
 </main>
+
+<ng-template #confirmation let-data>
+  <h2 mat-dialog-title id="project-confirm-title">{{ data.title }}</h2>
+  <mat-dialog-content id="project-confirm-message">
+    <p>{{ data.message }}</p>
+  </mat-dialog-content>
+  <mat-dialog-actions align="end">
+    <button class="ui-button" type="button" mat-dialog-close cdkFocusInitial>Cancel</button>
+    <button class="ui-button primary" type="button" [mat-dialog-close]="true">{{ data.action }}</button>
+  </mat-dialog-actions>
+</ng-template>

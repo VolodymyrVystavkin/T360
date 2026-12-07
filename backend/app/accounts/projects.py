@@ -2,17 +2,20 @@
 from datetime import datetime
 import json
 from typing import Annotated, Literal
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 from sqlalchemy import select
 
 from app.cad_analysis import Calculation, calculate
-from app.dxf.models import Sketch, StrictModel
+from app.dxf.models import Sketch, StrictModel, UNITS
 from app.geometry_api import study
 from app.geometry_study import GeometryStudyRequest
-from app.solid_models import ModelRequest, SolidFeature
+from app.solid_models import (
+    Identifier, MAX_PART_BYTES, MAX_PART_FEATURES, MAX_PART_SKETCHES, ModelRequest, OwnedFeature,
+    PartSketch, SolidFeature, validate_owned_features, validate_part_sketches,
+)
 from app.tolerance import AnalysisRequest, analyze
 from .database import Database
 from .models import Project, ProjectStudy
@@ -26,10 +29,10 @@ PageOffset = Annotated[int, Query(ge=0)]
 Kind = Literal['geometry', 'cad_stack', 'stack']
 
 
-class ProjectData(StrictModel):
+class LegacyProjectData(StrictModel):
     drawing_name: Title = 'Untitled drawing'
     sketch: Sketch | None = None
-    features: list[SolidFeature] = Field(default_factory=list, max_length=30)
+    features: list[SolidFeature] = Field(default_factory=list, max_length=MAX_PART_FEATURES)
 
     @model_validator(mode='after')
     def feature_history(self):
@@ -38,10 +41,53 @@ class ProjectData(StrictModel):
         return self
 
 
+class DocumentSketch(StrictModel):
+    name: Title
+    visible: bool = Field(strict=True)
+    sketch: PartSketch
+
+
+class ParameterMetadata(StrictModel):
+    name: str
+    value: float
+    unit: str | None
+    description: str | None = None
+
+
+class CadDocument(StrictModel):
+    schema_version: Literal[2]
+    document_id: Identifier
+    name: Title
+    revision: int = Field(ge=1, strict=True)
+    units: UNITS | None
+    sketches: list[DocumentSketch] = Field(max_length=MAX_PART_SKETCHES)
+    active_sketch_id: Identifier | None
+    features: list[OwnedFeature] = Field(max_length=MAX_PART_FEATURES)
+    parameters: dict[str, ParameterMetadata]
+
+    @model_validator(mode='after')
+    def references(self):
+        ids = validate_part_sketches([entry.sketch for entry in self.sketches], self.units)
+        if self.units is None and len(self.sketches) > 1:
+            raise ValueError('Assign part units before adding another sketch')
+        if (ids and self.active_sketch_id not in ids) or (not ids and self.active_sketch_id is not None):
+            raise ValueError('The active sketch must belong to the part')
+        validate_owned_features(self.features, ids)
+        return self
+
+
+class PartProjectData(StrictModel):
+    schema_version: Literal[2]
+    document: CadDocument
+
+
+ProjectData = LegacyProjectData | PartProjectData
+
+
 class CreateProject(StrictModel):
     name: Title
     description: str = Field(default='', max_length=2000)
-    project_data: ProjectData = Field(default_factory=ProjectData)
+    project_data: ProjectData = Field(default_factory=LegacyProjectData)
 
 
 class SaveProject(CreateProject):
@@ -68,12 +114,22 @@ class StartStudy(StrictModel):
     project_revision: int = Field(ge=1, strict=True)
 
 
-class GeometryStudy(StartStudy):
+class DrawingSource(StrictModel):
+    document_id: Identifier
+    sketch_id: Identifier
+    sketch_revision: int = Field(ge=1, strict=True)
+
+
+class DrawingStudy(StartStudy):
+    source: DrawingSource | None = None
+
+
+class GeometryStudy(DrawingStudy):
     kind: Literal['geometry']
     input: GeometryStudyRequest
 
 
-class CadStackStudy(StartStudy):
+class CadStackStudy(DrawingStudy):
     kind: Literal['cad_stack']
     input: Calculation
 
@@ -120,9 +176,28 @@ def bounded_document(data):
         encoded = json.dumps(data, allow_nan=False, separators=(',', ':'), ensure_ascii=False).encode()
     except (ValueError, UnicodeError):
         raise error(422, 'invalid_document', 'The project contains invalid values.') from None
-    if len(encoded) > 5 * 1024 * 1024:
+    if len(encoded) > MAX_PART_BYTES:
         raise error(413, 'project_too_large', 'Project documents must be under 5 MiB.')
     return data
+
+
+def project_payload_conflict():
+    return error(409, 'project_payload_version_conflict',
+                 'Open this multi-sketch project in a T360 version that supports part documents.')
+
+
+def stored_project_data(project):
+    data = project.project_data
+    if isinstance(data, dict) and 'schema_version' not in data:
+        sketch = data.get('sketch')
+        if isinstance(sketch, dict) and 'drawing_id' not in sketch:
+            drawing_id = str(uuid5(NAMESPACE_URL, f't360:project:{project.id}:sketch'))
+            data = {**data, 'sketch': {**sketch, 'drawing_id': drawing_id}}
+    try:
+        return (PartProjectData if isinstance(data, dict) and 'schema_version' in data
+                else LegacyProjectData).model_validate(data)
+    except ValidationError:
+        raise error(422, 'invalid_document', 'This saved project could not be read. Its stored data is unchanged.') from None
 
 
 @router.get('', response_model=list[ProjectSummary])
@@ -143,14 +218,20 @@ def create_project(body: CreateProject, db: Database, current: CurrentUser):
 
 
 @router.get('/{project_id}', response_model=SavedProject)
-def read_project(project_id: UUID, db: Database, current: CurrentUser):
-    return owned_project(db, current.user.id, project_id)
+def read_project(project_id: UUID, db: Database, current: CurrentUser, payload_version: Literal['1', '2'] = '1'):
+    project = owned_project(db, current.user.id, project_id)
+    data = stored_project_data(project)
+    if isinstance(data, PartProjectData) and payload_version != '2':
+        raise project_payload_conflict()
+    return SavedProject(**ProjectSummary.model_validate(project).model_dump(), project_data=data)
 
 
 @router.put('/{project_id}', response_model=SavedProject, dependencies=CSRF)
 def save_project(project_id: UUID, body: SaveProject, db: Database, current: CurrentUser):
     project = owned_project(db, current.user.id, project_id, lock=True)
     require_revision(project, body.revision)
+    if 'schema_version' in project.project_data and isinstance(body.project_data, LegacyProjectData):
+        raise project_payload_conflict()
     data = bounded_document(body.project_data.model_dump(mode='json'))
     if (project.project_data, project.name, project.description) != (data, body.name, body.description):
         project.name, project.description, project.project_data = body.name, body.description, data
@@ -189,9 +270,23 @@ def create_study(project_id: UUID, body: StudyRequest, db: Database, current: Cu
     user_id = current.user.id
     project = owned_project(db, user_id, project_id)
     require_revision(project, body.project_revision)
-    source = bounded_document(body.input.model_dump(mode='json'))
-    if body.kind != 'stack' and source.get('sketch') != project.project_data.get('sketch'):
-        raise error(409, 'drawing_changed', 'Save this drawing to the project before saving its study.')
+    source = body.input.model_dump(mode='json')
+    if body.kind != 'stack':
+        data = stored_project_data(project)
+        saved_sketch = None
+        if isinstance(data, PartProjectData):
+            ref = body.source
+            if ref and ref.document_id == data.document.document_id:
+                saved_sketch = next((entry.sketch for entry in data.document.sketches
+                                     if entry.sketch.drawing_id == ref.sketch_id
+                                     and entry.sketch.revision == ref.sketch_revision), None)
+            if ref:
+                source['source'] = ref.model_dump(mode='json')
+        elif body.source is None:
+            saved_sketch = data.sketch
+        if saved_sketch is None or source.get('sketch') != saved_sketch.model_dump(mode='json'):
+            raise error(409, 'drawing_changed', 'Save this exact source sketch to the project before saving its study.')
+    source = bounded_document(source)
     db.commit()
     if body.kind == 'geometry':
         result = study(body.input).model_dump(mode='json')

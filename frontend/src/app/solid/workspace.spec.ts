@@ -8,8 +8,22 @@ import { emptySketch, newEntity } from '../dxf/model';
 import { SketchEditor } from '../dxf/sketch-editor';
 import { LoadingService } from '../loading/loading.service';
 import { ModelResult, type SolidFeature } from './model';
+import type { PartModelRequest } from './part-model';
 import { SOLID_VIEWPORT_RENDERER } from './viewport';
 import { SolidWorkspace } from './workspace';
+
+function solidResult(request: PartModelRequest, volume = 12_000): ModelResult {
+  return {
+    schema_version: 2, drawing_id: null, revision: null, document_id: request.document_id,
+    document_revision: request.document_revision, kernel: 'Open CASCADE', unit: 'mm',
+    source_sketches: request.sketches.map(({ drawing_id, revision }) => ({ drawing_id, revision })),
+    features: request.features.map(({ recipe, sketch_id }) => ({
+      id: recipe.id, kind: recipe.kind, sketch_id, parent_ids: [], entity_ids: [],
+      volumes: 1, volume, surface_area: 1, minimum: [0, 0, 0], maximum: [40, 30, 10],
+    })),
+    display_id: request.display_id, tessellation_tolerance: 0.1, faces: [], edges: [],
+  };
+}
 
 describe('3D workspace loading', () => {
   it('clears the STEP loader on failure and preserves the open model for retry', async () => {
@@ -57,7 +71,7 @@ describe('3D workspace loading', () => {
   });
 });
 
-it('opens the existing feature form from the Model ribbon and uses the existing build request', async () => {
+it('opens the existing feature form from the Model ribbon and sends its ordered recipe and source', async () => {
   localStorage.clear();
   await TestBed.configureTestingModule({
     imports: [SolidWorkspace],
@@ -115,9 +129,9 @@ it('opens the existing feature form from the Model ribbon and uses the existing 
   fixture.detectChanges();
   expect(mode()).toBe('feature-preview');
   expect(workspace.features()).toEqual([]);
-  expect(build.request.body.sketch.drawing_id).toBe(sketch.drawing_id);
+  expect(build.request.body.sketches[0].drawing_id).toBe(sketch.drawing_id);
   expect(build.request.body.features).toMatchObject([
-    { kind: 'extrude', boundary_id: 'profile', depth: 6 },
+    { sketch_id: sketch.drawing_id, recipe: { kind: 'extrude', boundary_id: 'profile', depth: 6 } },
   ]);
   build.flush(
     { detail: { message: 'Model rejected for this test' } },
@@ -144,26 +158,22 @@ it('commits feature recipes only after a successful build of the current documen
   const sketch = emptySketch();
   documents.replaceSketch({ name: 'Shared sketch', sketch });
   const feature: SolidFeature = { id: 'feature-1', kind: 'extrude', boundary_id: 'profile', depth: 6, hole_ids: [] };
-  const result: ModelResult = {
-    drawing_id: sketch.drawing_id, revision: sketch.revision,
-    kernel: 'Open CASCADE', unit: 'mm', features: [], display_id: feature.id,
-    tessellation_tolerance: 0.1, faces: [], edges: [],
-  };
-  workspace.build([feature], feature.id, true);
+  const owned = { sketch_id: sketch.drawing_id, recipe: feature };
+  workspace.build([owned], feature.id, true);
   const outdated = http.expectOne('/api/v1/solids/model');
   expect(documents.features()).toEqual([]);
   documents.editSketch((draft) => { draft.units = 'in'; });
-  outdated.flush(result);
+  outdated.flush(solidResult(outdated.request.body));
   expect(workspace.model()).toBeNull();
   expect(documents.features()).toEqual([]);
 
-  workspace.build([feature], feature.id, true);
+  workspace.build([owned], feature.id, true);
   const build = http.expectOne('/api/v1/solids/model');
-  expect(build.request.body.sketch.units).toBe('in');
-  expect(build.request.body.features).toEqual([feature]);
-  build.flush({ ...result, revision: documents.drawing()!.sketch.revision });
+  expect(build.request.body.sketches[0].units).toBe('in');
+  expect(build.request.body.features).toEqual([owned]);
+  build.flush(solidResult(build.request.body));
   expect(documents.features()).toEqual([feature]);
-  expect(workspace.features()).toBe(documents.features());
+  expect(workspace.partFeatures()).toBe(documents.partFeatures());
   workspace.removeLast();
   expect(documents.features()).toEqual([]);
   expect(workspace.model()).toBeNull();
@@ -192,97 +202,91 @@ it('keeps the last solid after a failed sketch replay and allows sketch cancella
     id: 'extrusion', kind: 'extrude', boundary_id: rectangle.id, depth: 10, hole_ids: [],
   };
   documents.replaceSketch({ name: 'Driven plate', sketch }, documents.snapshot(), [feature]);
-  const lastGood: ModelResult = {
-    drawing_id: sketch.drawing_id, revision: sketch.revision, kernel: 'Open CASCADE', unit: 'mm',
-    display_id: feature.id, tessellation_tolerance: 0.1, faces: [], edges: [], features: [],
-  };
   const http = TestBed.inject(HttpTestingController);
   const fixture = TestBed.createComponent(SolidWorkspace);
   const workspace = fixture.componentInstance;
-  workspace.model.set(lastGood);
-  fixture.componentRef.setInput('entry', { mode: 'sketch' });
-  await fixture.whenStable();
-
   const root: HTMLElement = fixture.nativeElement;
-  const editor: SketchEditor = fixture.debugElement.query(By.directive(SketchEditor)).componentInstance;
   const mode = () => root.querySelector('main')?.dataset['mode'];
   const command = (id: string) => root.querySelector<HTMLButtonElement>(`[data-command="${id}"]`)!;
-  const retry = () => [...root.querySelectorAll('button')]
-    .find((button) => button.textContent?.trim() === 'Retry regeneration')!;
-  expect(mode()).toBe('sketch');
-  const driving = root.querySelector<HTMLInputElement>('[aria-label="Sketch constraints"] input')!;
-  driving.value = '50';
-  driving.dispatchEvent(new Event('input', { bubbles: true }));
-  driving.dispatchEvent(new Event('change', { bubbles: true }));
-  const solve = http.expectOne('/api/v1/sketches/solve');
-  expect(solve.request.body.constraints).toEqual([{ ...width, value: 50 }]);
-  expect(driving.value).toBe('40');
-  solve.flush({
-    status: 'fully_constrained', degrees_of_freedom: 0, constraints: [{ ...width, value: 50 }],
-    changed_entities: [{ ...rectangle, revision: 2, points: [[0, 0], [50, 0], [50, 30], [0, 30]] }],
-  });
+  const inspect = () => http.expectOne('/api/v1/geometry/inspect').flush({ features: [], warnings: [] });
   fixture.detectChanges();
-  expect(driving.value).toBe('50');
-  expect(documents.drawing()?.sketch.entities[0].points[1]).toEqual([40, 0]);
-  command('finish').click();
-  fixture.detectChanges();
-  expect(mode()).toBe('model');
-  const committed = documents.snapshot();
-  const inspection = http.expectOne('/api/v1/geometry/inspect');
-  expect(inspection.request.body.entities[0].points[1]).toEqual([50, 0]);
-  inspection.flush(null, { status: 503, statusText: 'Unavailable' });
-  fixture.detectChanges();
-  expect(workspace.model()).toBe(lastGood);
-  expect(root.querySelector('.workspace-notices [role="alert"]')?.textContent)
-    .toContain('Could not read sketch profiles');
-  expect(retry().disabled).toBe(false);
-
-  command('edit-sketch').click();
+  inspect();
+  const initial = http.expectOne('/api/v1/solids/model');
+  const lastGood = solidResult(initial.request.body);
+  initial.flush(lastGood);
   await fixture.whenStable();
-  editor.changeUnits('in');
-  expect(editor.sketch.units).toBe('in');
+  const committed = documents.snapshot();
+
+  const propose = async (value: number, original: number) => {
+    command('edit-sketch').click();
+    await fixture.whenStable();
+    const editor: SketchEditor = fixture.debugElement.query(By.directive(SketchEditor)).componentInstance;
+    expect(mode()).toBe('sketch');
+    const field = root.querySelector<HTMLInputElement>('[aria-label="Sketch constraints"] input')!;
+    field.value = String(value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+    const solve = http.expectOne('/api/v1/sketches/solve');
+    const constraints = [{ ...width, value }];
+    expect(solve.request.body.constraints).toEqual(constraints);
+    expect(field.value).toBe(String(original));
+    const shape = { ...rectangle, revision: value, points: [[0, 0], [value, 0], [value, 30], [0, 30]] };
+    solve.flush({ status: 'fully_constrained', degrees_of_freedom: 0, constraints, changed_entities: [shape] });
+    await fixture.whenStable();
+    expect(editor.sketch.entities[0].points[1]).toEqual([value, 0]);
+    command('finish').click();
+    http.expectOne('/api/v1/sketches/solve')
+      .flush({ status: 'fully_constrained', degrees_of_freedom: 0, constraints, changed_entities: [] });
+    const replay = http.expectOne('/api/v1/solids/model');
+    expect(replay.request.body.sketches[0].entities[0].points[1]).toEqual([value, 0]);
+    expect(replay.request.body.features).toEqual([{ sketch_id: sketch.drawing_id, recipe: feature }]);
+    expect(mode()).toBe('sketch');
+    expect(documents.drawing()?.sketch.entities[0].points[1]).toEqual([original, 0]);
+    return replay;
+  };
+
+  const invalid = await propose(50, 40);
+  invalid.flush({ detail: { code: 'invalid_boundary', feature_id: feature.id, sketch_id: sketch.drawing_id,
+    message: 'Choose a closed source profile.' } }, { status: 422, statusText: 'Invalid profile' });
+  await fixture.whenStable();
+  expect(mode()).toBe('sketch');
+  expect(documents.snapshot()).toBe(committed);
+  expect(workspace.model()).toEqual(lastGood);
+  expect(root.querySelector('.sketch-pane [role="alert"]')?.textContent).toContain('Extrude 1 (Driven plate)');
   command('cancel').click();
   await fixture.whenStable();
   expect(mode()).toBe('model');
   expect(documents.snapshot()).toBe(committed);
-  expect(workspace.model()).toBe(lastGood);
-  http.expectNone('/api/v1/geometry/inspect');
+  http.expectNone('/api/v1/solids/model');
 
-  const replay = () => {
-    http.expectOne('/api/v1/geometry/inspect').flush({ features: [], warnings: [] });
-    const request = http.expectOne('/api/v1/solids/model');
-    expect(request.request.body.features).toEqual([feature]);
-    expect(request.request.body.display_id).toBe(feature.id);
-    expect(request.request.body.sketch).toEqual(documents.drawing()?.sketch);
-    return request;
-  };
-  retry().click();
-  replay().flush(
-    { detail: { message: 'The modeling worker is temporarily unavailable.' } },
-    { status: 503, statusText: 'Unavailable' },
-  );
-  fixture.detectChanges();
-  expect(workspace.model()).toBe(lastGood);
-  expect(root.querySelector('.workspace-notices [role="alert"]')?.textContent)
-    .toContain('The modeling worker is temporarily unavailable');
-
-  retry().click();
-  const regenerated = { ...lastGood, revision: documents.drawing()!.sketch.revision };
-  replay().flush(regenerated);
-  fixture.detectChanges();
+  const valid = await propose(50, 40);
+  const regenerated = solidResult(valid.request.body, 15_000);
+  valid.flush(regenerated);
+  await fixture.whenStable();
+  inspect();
+  expect(mode()).toBe('model');
+  expect(documents.drawing()?.sketch.entities[0].points[1]).toEqual([50, 0]);
   expect(workspace.model()).toEqual(regenerated);
-  expect(retry()).toBeUndefined();
-  expect(documents.snapshot()).toBe(committed);
+  const updated = documents.snapshot();
 
-  documents.editSketch((draft) => { draft.entities = []; });
-  fixture.detectChanges();
-  replay().flush(
-    { detail: { message: 'Choose a recognized closed sketch profile.' } },
-    { status: 422, statusText: 'Invalid profile' },
-  );
-  fixture.detectChanges();
+  const canceled = await propose(52, 50);
+  command('cancel').click();
+  await fixture.whenStable();
+  expect(canceled.cancelled).toBe(true);
+  expect(documents.snapshot()).toBe(updated);
   expect(workspace.model()).toEqual(regenerated);
-  expect(root.querySelector('.workspace-notices [role="alert"]')?.textContent)
-    .toContain('Choose a recognized closed sketch profile');
+
+  command('start-sketch').click();
+  fixture.detectChanges();
+  root.querySelector<HTMLButtonElement>('.sketch-plane-picker .primary')!.click();
+  await fixture.whenStable();
+  command('finish').click();
+  await fixture.whenStable();
+  expect(documents.sketches()).toHaveLength(2);
+  expect(workspace.model()).toEqual(regenerated);
+  documents.selectSketch(sketch.drawing_id);
+  await fixture.whenStable();
+  inspect();
+  http.expectNone('/api/v1/solids/model');
   http.verify();
 });

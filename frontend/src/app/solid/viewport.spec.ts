@@ -1,6 +1,5 @@
 import { TestBed } from '@angular/core/testing';
 import { Mesh, OrthographicCamera, PerspectiveCamera, Raycaster, Scene, Vector3 } from 'three';
-import { normalizeDocumentSketch } from '../cad-document/model';
 import { makeAnnotation } from '../dxf/annotations';
 import { ANNOTATION_LAYER, emptySketch, newEntity, type Point } from '../dxf/model';
 import { UiPreferences } from '../ui/preferences';
@@ -181,7 +180,11 @@ describe('solid viewport references', () => {
     const circle = newEntity('circle', [[6, 6]], 3);
     circle.construction = true;
     sketch.entities = [line, circle];
-    fixture.componentRef.setInput('committedSketches', [normalizeDocumentSketch(sketch)]);
+    const other = emptySketch();
+    const first = { name: 'First', sketch, visible: true };
+    const second = { name: 'Second', sketch: other, visible: false };
+    fixture.componentRef.setInput('committedSketches', [first, second]);
+    fixture.componentRef.setInput('activeSketchId', sketch.drawing_id);
     fixture.componentRef.setInput('model', {
       ...part, faces: [{ id: 'face', points: [[249, -78, 0], [259, -78, 0], [249, -72, 0]], triangles: [[0, 1, 2]] }],
     });
@@ -192,6 +195,10 @@ describe('solid viewport references', () => {
     const solid = scene.getObjectByName('Solid bodies')!.children[0] as Mesh;
     const committed = scene.getObjectByName('Committed sketches')!;
     expect(committed.children).toHaveLength(2);
+    const [original, independent] = committed.children;
+    expect(original.children).toHaveLength(2);
+    expect(original.visible).toBe(true);
+    expect(independent.visible).toBe(false);
 
     const plane = vi.fn();
     viewport.planeSelected.subscribe(plane);
@@ -212,7 +219,8 @@ describe('solid viewport references', () => {
     expect(viewport.host.nativeElement.querySelector('canvas')).toBe(canvas);
     expect(scene.getObjectByName('Solid bodies')!.children[0]).toBe(solid);
     expect(solid.material).toMatchObject({ transparent: false, opacity: 1 });
-    expect(committed.children).toHaveLength(0);
+    expect(committed.children[0]).toBe(original);
+    expect(original.visible).toBe(false);
     expect(scene.getObjectByName('Construction geometry')!.children).toHaveLength(1);
     fixture.componentRef.setInput('display', { ...defaultViewportDisplay, sketchBodies: 'muted' });
     fixture.detectChanges();
@@ -223,6 +231,11 @@ describe('solid viewport references', () => {
     fixture.detectChanges();
     expect(cleanup).toHaveBeenCalledOnce();
     expect(committed.children).toHaveLength(2);
+    expect(original.visible).toBe(true);
+    fixture.componentRef.setInput('committedSketches', [{ ...second, visible: true }]);
+    fixture.detectChanges();
+    expect(committed.children).toEqual([independent]);
+    expect(independent.visible).toBe(true);
   });
 
   it('dispatches native sketch picks and window gestures from the same canvas', () => {

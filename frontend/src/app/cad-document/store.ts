@@ -1,28 +1,39 @@
 import { computed, inject, Injectable, linkedSignal } from '@angular/core';
 import { WorkspaceStorage, type WorkspaceScope } from '../core/workspace-storage';
-import { emptySketch, normalizeSketch, type Sketch } from '../dxf/model';
+import { syncAnnotations } from '../dxf/annotations';
+import { emptySketch, type Sketch } from '../dxf/model';
+import { finishIssues } from '../dxf/sketch-workspace';
 import type { SolidFeature } from '../solid/model';
+import { duplicateSketchGeometry } from './duplicate-sketch';
 import {
-  checkFeatureOrder,
+  activeSketch,
+  checkCadDocument,
+  checkDocumentUnits,
+  emptyPart,
   loadCadDocument,
   normalizeDocumentSketch,
+  type CadDocument,
+  type CadDocumentDraft,
   type DocumentFeature,
   type DocumentSketch,
 } from './model';
 import {
   activeFeatures,
   fromLegacyProject,
+  readBrowserDraft,
   singleSketchDrawing,
   untitledDrawing,
   type CadAnalysisDrawingSource,
-  type CadDocumentDraft,
+  type LegacyBrowserDraft,
   type SingleSketchDrawing,
 } from './release-one';
 
 const documentKey = 't360-cad-document';
+const emptyRecords = Object.freeze([]);
 
 export interface CadDocumentVersion extends CadDocumentDraft {
   readonly scope: WorkspaceScope;
+  readonly content: object;
 }
 
 interface StoreState {
@@ -34,11 +45,6 @@ interface DocumentBacking {
   scope(): WorkspaceScope;
   read(scope: WorkspaceScope): StoreState;
   write?(draft: CadDocumentDraft): void;
-}
-
-interface PriorSketch {
-  sketch: DocumentSketch;
-  finished: boolean;
 }
 
 function freeze<T>(value: T): T {
@@ -68,21 +74,13 @@ export function sameJsonValue(left: unknown, right: unknown): boolean {
   return true;
 }
 
-const emptyDraft = (): CadDocumentDraft => ({ document: null, finishedSketchIds: [] });
-
-function replaceRecipes(current: DocumentFeature[], id: string, features: readonly SolidFeature[]) {
-  const index = current.findIndex((feature) => feature.sketch_id === id);
-  const ordered = current.filter((feature) => feature.sketch_id !== id);
-  const replacements = features.map((recipe) => ({
-    sketch_id: id,
-    recipe: structuredClone(recipe),
-  }));
-  ordered.splice(index < 0 ? ordered.length : index, 0, ...replacements);
-  return ordered;
-}
-
-function scopedVersion(draft: CadDocumentDraft, scope: WorkspaceScope, error = ''): StoreState {
-  return { version: Object.freeze({ ...freeze(draft), scope }), error };
+function scopedVersion(
+  document: CadDocument | null,
+  scope: WorkspaceScope,
+  error = '',
+  content: object = Object.freeze({}),
+): StoreState {
+  return { version: Object.freeze({ document: freeze(document), scope, content }), error };
 }
 
 export class CadDocumentState implements CadAnalysisDrawingSource {
@@ -91,7 +89,7 @@ export class CadDocumentState implements CadAnalysisDrawingSource {
   private readonly state = linkedSignal(() => this.backing.read(this.backing.scope()));
   private readonly revisions = linkedSignal(() => {
     this.backing.scope();
-    return { document: 0, drawings: new Map<string, PriorSketch>() };
+    return { document: 0, drawings: new Map<string, Sketch>() };
   });
   private readonly blankSketch = linkedSignal(() => {
     this.backing.scope();
@@ -100,43 +98,143 @@ export class CadDocumentState implements CadAnalysisDrawingSource {
 
   readonly snapshot = computed(() => this.state().version);
   readonly document = computed(() => this.snapshot().document);
+  readonly sketches = computed<readonly DocumentSketch[]>(() => this.document()?.sketches ?? emptyRecords);
+  readonly partFeatures = computed<readonly DocumentFeature[]>(() => this.document()?.features ?? emptyRecords);
   readonly drawing = computed(() => freeze(singleSketchDrawing(this.snapshot())));
-  readonly drawingOrBlank = computed(
-    () =>
-      this.drawing() ??
-      freeze({
-        name: this.document()?.name ?? untitledDrawing,
-        sketch: this.blankSketch(),
-      }),
-  );
+  readonly drawingOrBlank = computed(() => {
+    const drawing = this.drawing();
+    if (drawing) return drawing;
+    const part = this.document();
+    const blank = this.blankSketch();
+    return freeze({
+      name: part?.name ?? untitledDrawing,
+      sketch: part ? { ...blank, units: part.units } : blank,
+    });
+  });
+  // Single-sketch readers use this projection. Modeling consumes partFeatures in global order.
   readonly features = computed(() => freeze(activeFeatures(this.document())));
-  readonly sketchFinished = computed(() =>
-    this.snapshot().finishedSketchIds.includes(this.document()?.active_sketch_id ?? ''),
-  );
+  readonly sketchFinished = computed(() => this.drawing()?.sketch.edit_state === 'finished');
   readonly storageError = computed(() => this.state().error);
 
-  private publish(draft: CadDocumentDraft, scope: WorkspaceScope) {
+  private publish(document: CadDocument | null, scope: WorkspaceScope, content?: object) {
     let error = '';
     try {
-      this.backing.write?.(draft);
+      this.backing.write?.({ document });
     } catch {
       error = 'Browser storage unavailable or full. Keep this tab open to retain CAD work.';
     }
-    this.state.set(scopedVersion(draft, scope, error));
+    this.state.set(scopedVersion(document, scope, error, content));
   }
 
   /** Load a project or a migrated draft with its saved IDs and revisions intact. */
   load(draft: CadDocumentDraft) {
     const document = draft.document ? loadCadDocument(draft.document) : null;
-    const finishedSketchIds =
-      document?.sketches
-        .map((sketch) => sketch.drawing_id)
-        .filter((id) => draft.finishedSketchIds.includes(id)) ?? [];
     this.revisions.set({
       document: document?.revision ?? 0,
       drawings: new Map(),
     });
-    this.publish({ document, finishedSketchIds }, this.backing.scope());
+    this.publish(document, this.backing.scope());
+  }
+
+  getSketch(id: string): DocumentSketch | undefined {
+    return this.sketches().find(({ sketch }) => sketch.drawing_id === id);
+  }
+
+  featuresForSketch(id: string): readonly DocumentFeature[] {
+    return this.partFeatures().filter((feature) => feature.sketch_id === id);
+  }
+
+  /** Selection is saved in the draft without creating a new content version. */
+  selectSketch(id: string, expected = this.snapshot()): boolean {
+    if (this.snapshot() !== expected || !this.getSketch(id)) return false;
+    const document = expected.document!;
+    if (document.active_sketch_id !== id) {
+      this.publish({ ...document, active_sketch_id: id }, expected.scope, expected.content);
+    }
+    return true;
+  }
+
+  hasCurrentContent(expected: CadDocumentVersion): boolean {
+    const current = this.snapshot();
+    return current.scope === expected.scope && current.content === expected.content;
+  }
+
+  createSketch(drawing: Partial<SingleSketchDrawing> = {}, expected = this.snapshot()): string | null {
+    if (!this.hasCurrentContent(expected)) return null;
+    const current = this.snapshot();
+    const part = current.document ?? emptyPart(drawing.sketch ? drawing.sketch.units : 'mm');
+    if (part.units === null && part.sketches.length) {
+      throw new Error('Assign part units before adding another sketch.');
+    }
+    const sketch = drawing.sketch ?? { ...emptySketch(), units: part.units };
+    const entry = normalizeDocumentSketch(sketch, drawing.name ?? this.nextSketchName(), true);
+    const next = { ...part, sketches: [...part.sketches, entry], active_sketch_id: sketch.drawing_id };
+    return this.commit(next, current) ? sketch.drawing_id : null;
+  }
+
+  private nextSketchName(): string {
+    const names = new Set(this.sketches().map(({ name }) => name));
+    let index = 1;
+    while (names.has(`Sketch ${index}`)) index++;
+    return `Sketch ${index}`;
+  }
+
+  assignPartUnits(units: string, expected = this.snapshot()): boolean {
+    if (!this.hasCurrentContent(expected)) return false;
+    if (typeof units !== 'string' || !units) throw new Error('Choose a unit for the part.');
+    checkDocumentUnits(units);
+    const current = this.snapshot();
+    const part = current.document ?? emptyPart(units);
+    if (part.units !== null && part.units !== units && part.sketches.length) {
+      throw new Error('Part units can be changed before adding sketches. Use matching units for new geometry.');
+    }
+    const sketches = part.units === units ? part.sketches : part.sketches.map((entry) => {
+      const sketch = structuredClone(entry.sketch);
+      sketch.units = units;
+      syncAnnotations(sketch);
+      return { ...entry, sketch };
+    });
+    return this.commit({ ...part, units, sketches }, current);
+  }
+
+  renameSketch(id: string, name: string, expected = this.snapshot()): boolean {
+    if (!this.hasCurrentContent(expected)) return false;
+    const current = this.snapshot();
+    const entry = this.getSketch(id);
+    if (!entry) return false;
+    return this.updateSketch(current.document!, { ...entry, name }, current);
+  }
+
+  setSketchVisible(id: string, visible: boolean, expected = this.snapshot()): boolean {
+    if (!this.hasCurrentContent(expected)) return false;
+    const current = this.snapshot();
+    const entry = this.getSketch(id);
+    return !!entry && this.updateSketch(current.document!, { ...entry, visible }, current);
+  }
+
+  duplicateSketch(id: string, name?: string, expected = this.snapshot()): string | null {
+    if (!this.hasCurrentContent(expected)) return null;
+    const entry = this.getSketch(id);
+    if (!entry) return null;
+    return this.createSketch({ name, sketch: duplicateSketchGeometry(entry.sketch) }, expected);
+  }
+
+  deleteSketch(id: string, expected = this.snapshot()): boolean {
+    if (!this.hasCurrentContent(expected)) return false;
+    const current = this.snapshot();
+    const part = current.document;
+    const entry = this.getSketch(id);
+    if (!part || !entry) return false;
+    const dependents = this.featuresForSketch(id);
+    if (dependents.length) {
+      throw new Error(`Sketch "${entry.name}" is used by features: ${dependents.map(({ recipe }) => recipe.id).join(', ')}.`);
+    }
+    const sketches = part.sketches.filter(({ sketch }) => sketch.drawing_id !== id);
+    return this.commit({
+      ...part,
+      sketches,
+      active_sketch_id: part.active_sketch_id === id ? sketches[0]?.sketch.drawing_id ?? null : part.active_sketch_id,
+    }, current);
   }
 
   editSketch(
@@ -145,134 +243,171 @@ export class CadDocumentState implements CadAnalysisDrawingSource {
     initial?: SingleSketchDrawing,
   ): boolean {
     if (this.snapshot() !== expected) return false;
-    const drawing = singleSketchDrawing(expected) ?? initial;
-    if (!drawing) return false;
-    const sketch = structuredClone(drawing.sketch);
+    const id = expected.document?.active_sketch_id;
+    if (id) return this.editStoredSketch(id, edit, expected, true);
+    if (!initial) return false;
+    const sketch = structuredClone(initial.sketch);
     edit(sketch);
-    if (sketch.drawing_id !== drawing.sketch.drawing_id) {
+    if (sketch.drawing_id !== initial.sketch.drawing_id) {
       throw new Error('Use a sketch replacement to change the drawing ID.');
     }
-    return this.replaceSketch({ name: drawing.name, sketch }, expected);
+    return this.replaceSketch({ name: initial.name, sketch }, expected);
   }
 
+  editSketchById(id: string, edit: (draft: Sketch) => void, expected = this.snapshot()): boolean {
+    return this.editStoredSketch(id, edit, expected);
+  }
+
+  finishSketch(id: string, expected = this.snapshot()): boolean {
+    return this.editSketchById(id, (sketch) => {
+      const issues = finishIssues(sketch);
+      if (issues.length) throw new Error(issues.join(' '));
+      sketch.edit_state = 'finished';
+    }, expected);
+  }
+
+  private editStoredSketch(
+    id: string,
+    edit: (draft: Sketch) => void,
+    expected: CadDocumentVersion,
+    allowLegacyUnitAssignment = false,
+  ): boolean {
+    if (!this.hasCurrentContent(expected)) return false;
+    const current = this.snapshot();
+    const part = current.document;
+    const entry = this.getSketch(id);
+    if (!part || !entry) return false;
+    const draft = structuredClone(entry.sketch);
+    edit(draft);
+    if (draft.drawing_id !== id) throw new Error('Editing a sketch must keep its drawing ID.');
+    const updated = normalizeDocumentSketch(draft, entry.name, entry.visible);
+    const units = (allowLegacyUnitAssignment || part.units === null) && part.sketches.length === 1
+      ? updated.sketch.units : part.units;
+    return this.updateSketch({ ...part, units }, updated, current);
+  }
+
+  private updateSketch(part: CadDocument, entry: DocumentSketch, expected: CadDocumentVersion): boolean {
+    const sketches = part.sketches.map((record) =>
+      record.sketch.drawing_id === entry.sketch.drawing_id ? entry : record,
+    );
+    return this.commit({ ...part, sketches }, expected);
+  }
+
+  /** Explicit replacement for the Release 1 import and restore workflow. */
   replaceSketch(
     drawing: SingleSketchDrawing,
     expected = this.snapshot(),
     savedFeatures?: readonly SolidFeature[],
   ): boolean {
     if (this.snapshot() !== expected) return false;
-    const sketch = normalizeSketch(structuredClone(drawing.sketch));
     const source = expected.document;
-    const oldId = source?.active_sketch_id;
-    const id = sketch.drawing_id;
-    const model = normalizeDocumentSketch(sketch);
-    const sketches = [...(source?.sketches ?? [])];
-    const index = sketches.findIndex((item) => item.drawing_id === oldId);
-    if (id !== oldId && sketches.some((item) => item.drawing_id === id)) {
-      throw new Error('This drawing ID is already used by another sketch in the document.');
+    const previous = activeSketch(source);
+    const id = drawing.sketch.drawing_id;
+    const sameSketch = previous?.sketch.drawing_id === id;
+    const entry = normalizeDocumentSketch(drawing.sketch, drawing.name, sameSketch ? previous.visible : true);
+    if (source && source.sketches.length > 1) {
+      if (!sameSketch || savedFeatures !== undefined) {
+        throw new Error('Add a new sketch explicitly to keep the existing sketches and part history.');
+      }
+      return this.updateSketch(source, entry, expected);
     }
-    if (index < 0) sketches.push(model);
-    else sketches[index] = model;
-    const finished = sketches
-      .map((item) => item.drawing_id)
-      .filter((sketchId) =>
-        sketchId === id
-          ? sketch.edit_state === 'finished'
-          : expected.finishedSketchIds.includes(sketchId),
-      );
-    const retained =
-      source?.features.filter((feature) => feature.sketch_id !== oldId || oldId === id) ?? [];
-    const features = savedFeatures ? replaceRecipes(retained, id, savedFeatures) : retained;
-    if (savedFeatures)
-      checkFeatureOrder(features, new Set(sketches.map((item) => item.drawing_id)));
-    return this.commit(
-      {
-        finishedSketchIds: finished,
-        document: {
-          schema_version: 1,
-          document_id: source?.document_id ?? id,
-          name: drawing.name,
-          revision: source?.revision ?? 1,
-          units: model.units,
-          sketches,
-          active_sketch_id: id,
-          features,
-          parameters: source?.parameters ?? {},
-        },
-      },
-      expected,
-    );
+    const part = source ?? emptyPart(entry.sketch.units, id, drawing.name);
+    const features = savedFeatures
+      ? savedFeatures.map((recipe) => ({ sketch_id: id, recipe: structuredClone(recipe) }))
+      : sameSketch ? part.features : [];
+    return this.commit({ ...part, units: entry.sketch.units, sketches: [entry], active_sketch_id: id, features }, expected);
   }
 
+  /** The old feature form can still supply one complete single-sketch recipe list. */
   replaceFeatures(features: readonly SolidFeature[], expected = this.snapshot()): boolean {
     if (this.snapshot() !== expected) return false;
     const source = expected.document;
     const id = source?.active_sketch_id;
     if (!source || !id) return false;
-    const ordered = replaceRecipes(source.features, id, features);
-    checkFeatureOrder(ordered, new Set(source.sketches.map((sketch) => sketch.drawing_id)));
-    return this.commit(
-      {
-        document: { ...source, features: ordered },
-        finishedSketchIds: expected.finishedSketchIds,
-      },
-      expected,
-    );
+    if (source.sketches.length > 1) throw new Error('Update the complete ordered part history.');
+    return this.replacePartFeatures(features.map((recipe) => ({ sketch_id: id, recipe })), expected);
+  }
+
+  replacePartFeatures(features: readonly DocumentFeature[], expected = this.snapshot()): boolean {
+    if (!this.hasCurrentContent(expected)) return false;
+    const current = this.snapshot();
+    return !!current.document && this.commit({ ...current.document, features: structuredClone([...features]) }, current);
+  }
+
+  /** Publish only the target sketch from an isolated edit. */
+  commitSketchEdit(id: string, staged: CadDocumentVersion, base: CadDocumentVersion): boolean {
+    const edit = this.sketchEdit(id, staged, base);
+    return !!edit && this.commit(edit.document, edit.current);
+  }
+
+  projectSketchEdit(id: string, staged: CadDocumentVersion, base: CadDocumentVersion): CadDocument | null {
+    const edit = this.sketchEdit(id, staged, base);
+    return edit ? this.prepareCommit(edit.document, edit.current) : null;
+  }
+
+  private sketchEdit(id: string, staged: CadDocumentVersion, base: CadDocumentVersion) {
+    if (staged.scope !== base.scope || !this.hasCurrentContent(base) || !staged.document) return null;
+    const current = this.snapshot();
+    const entry = staged.document.sketches.find(({ sketch }) => sketch.drawing_id === id);
+    if (!entry || (current.document && current.document.document_id !== staged.document.document_id)) return null;
+    const part = current.document ?? emptyPart(staged.document.units, staged.document.document_id, staged.document.name);
+    const prior = this.getSketch(id);
+    const unchanged = prior && sameJsonValue({ ...entry.sketch, revision: prior.sketch.revision }, prior.sketch);
+    const updated = unchanged ? { ...entry, sketch: prior.sketch } : entry;
+    const sketches = prior
+      ? part.sketches.map((record) => record === prior ? updated : record)
+      : [...part.sketches, updated];
+    const selection = prior ? part.active_sketch_id : id;
+    return { current, document: { ...part, units: part.units ?? staged.document.units, sketches, active_sketch_id: selection } };
   }
 
   restore(snapshot: CadDocumentVersion, expected = this.snapshot()): boolean {
     if (snapshot.scope !== expected.scope) return false;
-    return this.commit(
-      { document: snapshot.document, finishedSketchIds: snapshot.finishedSketchIds },
-      expected,
-    );
+    return this.commit(snapshot.document, expected);
   }
 
-  private commit(draft: CadDocumentDraft, expected: CadDocumentVersion): boolean {
+  private prepareCommit(next: CadDocument | null, expected: CadDocumentVersion): CadDocument | null {
+    const previous = expected.document;
+    const revisions = this.revisions();
+    const oldSketches = new Map(previous?.sketches.map(({ sketch }) => [sketch.drawing_id, sketch]));
+    let document: CadDocument | null = null;
+    if (next) {
+      const sketches = next.sketches.map((entry) => {
+        const { sketch } = entry;
+        const old = oldSketches.get(sketch.drawing_id) ?? revisions.drawings.get(sketch.drawing_id);
+        if (!old || old === sketch) return entry;
+        const changed = !sameJsonValue({ ...sketch, revision: old.revision }, old);
+        const revision = Math.max(sketch.revision, old.revision + Number(changed));
+        if (!changed && revision === old.revision) return { ...entry, sketch: old };
+        return revision === sketch.revision ? entry : { ...entry, sketch: { ...sketch, revision } };
+      });
+      document = {
+        ...next,
+        revision: previous?.revision ?? next.revision,
+        sketches: sketches.every((entry, index) => entry === next.sketches[index]) ? next.sketches : sketches,
+      };
+      checkCadDocument(document);
+    }
+    if (sameJsonValue(document, previous)) return previous;
+    const revision = Math.max(next?.revision ?? 0, Math.max(previous?.revision ?? 0, revisions.document) + 1);
+    return document && { ...document, revision };
+  }
+
+  private commit(next: CadDocument | null, expected: CadDocumentVersion): boolean {
     if (this.snapshot() !== expected) return false;
     const previous = expected.document;
-    const next = draft.document;
-    const revisions = this.revisions();
-    const oldSketches = new Map(previous?.sketches.map((sketch) => [sketch.drawing_id, sketch]));
-    const document = next && {
-      ...next,
-      revision: previous?.revision ?? next.revision,
-      sketches: next.sketches.map((sketch) => {
-        const id = sketch.drawing_id;
-        const activeOld = oldSketches.get(id);
-        const prior = revisions.drawings.get(id);
-        const old = activeOld ?? prior?.sketch;
-        if (!old) return sketch;
-        const finished = activeOld ? expected.finishedSketchIds.includes(id) : prior!.finished;
-        const changed =
-          finished !== draft.finishedSketchIds.includes(id) ||
-          (old !== sketch && !sameJsonValue({ ...sketch, revision: old.revision }, old));
-        const revision = Math.max(sketch.revision, old.revision + Number(changed));
-        return revision === sketch.revision ? sketch : { ...sketch, revision };
-      }),
-    };
-    if (
-      sameJsonValue(document, previous) &&
-      sameJsonValue(draft.finishedSketchIds, expected.finishedSketchIds)
-    )
-      return true;
+    const document = this.prepareCommit(next, expected);
+    if (document === previous) return true;
 
     // Track replaced sketches so undo and import only reuse a source revision for identical content.
-    const nextIds = new Set(document?.sketches.map((sketch) => sketch.drawing_id));
-    for (const [id, sketch] of oldSketches) {
-      if (!nextIds.has(id))
-        revisions.drawings.set(id, { sketch, finished: expected.finishedSketchIds.includes(id) });
+    const revisions = this.revisions();
+    const nextIds = new Set(document?.sketches.map(({ sketch }) => sketch.drawing_id));
+    for (const { sketch } of previous?.sketches ?? []) {
+      if (!nextIds.has(sketch.drawing_id)) revisions.drawings.set(sketch.drawing_id, sketch);
     }
     for (const id of nextIds) revisions.drawings.delete(id);
-    const priorRevision = Math.max(previous?.revision ?? 0, revisions.document);
-    revisions.document = Math.max(next?.revision ?? 0, priorRevision + 1);
-    this.publish(
-      {
-        document: document && { ...document, revision: revisions.document },
-        finishedSketchIds: draft.finishedSketchIds,
-      },
-      expected.scope,
-    );
+    revisions.document = document?.revision ?? Math.max(previous?.revision ?? 0, revisions.document) + 1;
+    this.publish(document, expected.scope);
     return true;
   }
 }
@@ -292,26 +427,15 @@ export class CadDocumentStore extends CadDocumentState {
   stage(base = this.snapshot()): CadDocumentState {
     return new CadDocumentState({
       scope: () => base.scope,
-      read: (scope) => scopedVersion(base, scope),
+      read: (scope) => scopedVersion(base.document, scope),
     });
   }
 }
 
 function readDraft(storage: WorkspaceStorage, scope: WorkspaceScope): StoreState {
   try {
-    const saved = storage.read<CadDocumentDraft>(documentKey);
-    if (saved) {
-      if (!Object.hasOwn(saved, 'document') || !Array.isArray(saved.finishedSketchIds)) {
-        throw new Error('Invalid CAD draft.');
-      }
-      const document = saved.document ? loadCadDocument(saved.document) : null;
-      const finishedSketchIds = document
-        ? document.sketches
-            .map((sketch) => sketch.drawing_id)
-            .filter((id) => saved.finishedSketchIds.includes(id))
-        : [];
-      return scopedVersion({ document, finishedSketchIds }, scope);
-    }
+    const saved = storage.read<CadDocumentDraft | LegacyBrowserDraft>(documentKey);
+    if (saved) return scopedVersion(readBrowserDraft(saved), scope);
     const drawing = storage.read<SingleSketchDrawing>('t360-working-drawing');
     const history = storage.read<{ drawing_id: string; features: SolidFeature[] }>(
       't360-solid-features',
@@ -325,9 +449,10 @@ function readDraft(storage: WorkspaceStorage, scope: WorkspaceScope): StoreState
               ? history.features
               : [],
         })
-      : emptyDraft();
-    return scopedVersion(draft, scope);
-  } catch {
-    return scopedVersion(emptyDraft(), scope, 'Could not read the saved CAD document in this tab.');
+      : { document: null };
+    return scopedVersion(draft.document, scope);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Invalid CAD draft.';
+    return scopedVersion(null, scope, `Could not read the saved CAD document in this tab. ${message}`);
   }
 }

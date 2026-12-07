@@ -1,16 +1,84 @@
 # Architecture Decision Records
 
+## ADR-012 — Versioned multi-sketch parts and ordered replay
+
+**Implemented 2026-12-07 for STEP-07.** The versioned project and modeling contracts passed the kernel and Chromium regressions. The restored-copy rehearsal verified legacy read/write and version-2 recovery through the dual reader. [STEP-07.1 baseline](docs/roadmap/step-07-multi-sketch-audit.md) [Implementation checklist](PROJECT_PLAN.md#step-07--multiple-sketches-and-parametric-parts)
+
+### Native document and project payload
+
+Keep one `CadDocumentStore` and one persistent `/cad` viewport. Use a version-2 project payload in the existing `project_data` JSONB column. The project envelope, document and native sketch have separate version fields. The document moves to version 2 because sketch records gain names and visibility, the lifecycle representation changes, and units are part-wide. The inner `sketch` continues to use the existing version-1 native geometry schema and validation.
+
+```json
+{
+  "schema_version": 2,
+  "document": {
+    "schema_version": 2,
+    "document_id": "part-001",
+    "name": "Mounting plate",
+    "revision": 1,
+    "units": "mm",
+    "sketches": [],
+    "active_sketch_id": null,
+    "features": [],
+    "parameters": {}
+  }
+}
+```
+
+| Field | Version-2 contract |
+|---|---|
+| `document.sketches[]` | `{name, visible, sketch}`. `name` is a nonempty string and `visible` is a boolean. `sketch` is the full schema-1 `Sketch`, including `drawing_id`, `revision`, `plane`, units, entity and reference data, warnings and `edit_state`. `sketch.edit_state` is the sole persisted lifecycle value. Migrate the browser draft's `finishedSketchIds` into that field. |
+| `document.active_sketch_id` | The selected sketch's `drawing_id`, or `null` for an empty document. It is saved as the last editing context. Selection alone neither advances content revisions nor marks the project dirty. An explicit Save may persist the selection and advance the server project revision. |
+| `document.features[]` | One ordered array of `{sketch_id, recipe}` with the existing typed `SolidFeature` recipes. Feature IDs are unique in the part. Entity, dimension, constraint and annotation references remain scoped to their `drawing_id`. `parameters` preserves the existing metadata map with finite values. |
+| `document.units` | One of `mm`, `cm`, `m`, `in`, `ft`, or an unresolved `null` for a legacy drawing with unknown units. Newly created empty parts default to `mm` and can choose units before creating geometry. A new sketch inherits the part unit. An unresolved legacy drawing can be preserved and requires an explicit unit assignment before modeling or adding another sketch. |
+
+Keep equal units across a v2 part and its sketches. Reject a mismatched or unresolved DXF import into a unit-assigned part with the required unit named in the error. Accept an explicit unit for an initially unresolved part before adding geometry. Step 7 leaves numeric conversion of imported geometry and dimensions for a later capability. Preserve angular values in degrees and apply Pint conversion at the exact kernel boundary to coordinates and lengths. Render in millimeters as today.
+
+`drawing_id` survives edits and renames. Duplicate allocates a new drawing ID and remaps internal record IDs and references as one operation. Dependent features stay with the original sketch. Deletion of a referenced sketch reports the dependent feature IDs and leaves the part intact. Hiding a sketch affects only its display and excludes it from unrelated sketch interaction. Layer state and visibility remain distinct from feature inputs.
+
+### Legacy project migration and rollback
+
+Keep accepting unversioned `{drawing_name, sketch, features}`. Validate the stored payload before migrating it in memory. Use the project UUID as the migrated document ID, preserve the sketch's `drawing_id`, revision, geometry, units, record IDs and `edit_state`, and wrap each legacy feature with that sketch's ID in its original order. A legacy empty row becomes an empty part. For a legacy stored sketch missing a drawing ID, derive it deterministically from the project UUID before native validation. Preserve flagged annotations accepted by the existing native schema. Report malformed records without overwriting the row. Preserve the database owner and project revision. A read never rewrites a legacy row.
+
+Use `GET /api/v1/projects/{id}?payload_version=2` as the newer client's capability to read either format. Keep the existing response for legacy rows. A version-2 row requested without that capability returns `409 project_payload_version_conflict` with an update message. The versioned body is the capability on `POST` and `PUT`. Existing v1 writes continue to work on v1 rows. A current-revision v1 `PUT` against a v2 row returns the same format conflict under the existing owner-scoped row lock. Keep `409 project_revision_conflict` for stale revisions. Project lists continue returning summary metadata. This preserves the current CSRF and authorization boundaries and prevents truncation by stale clients.
+
+The new client serializes the complete v2 envelope on explicit save. New empty projects can use the legacy empty envelope until their first save. The existing JSONB table retains the 5 MiB serialized project limit. Legacy project and browser-draft readers remain available. Native part import creates a separate project from the same v2 envelope and keeps the original project and tab draft available. The `{name, sketch}` file remains an individual-sketch exchange format. DXF import adds a sketch and keeps the existing recipes. DXF export projects a single selected sketch through schema-1 exchange. STEP import stays an inspection preview, and STEP export replays the selected native feature result.
+
+Release the dual-reader backend before enabling v2 writes. Keep new authoring gated until save, replay, references and browser regression pass. Turning off authoring can leave the dual reader available for new rows. A pre-STEP-07 backend cannot be relied on to deserialize v2 JSONB, and v2 to v1 is lossy for multiple sketches and metadata. Retain the previous artifact and a verified backup before enablement. Rehearse rollback on a database copy. Prefer rolling back the new UI with the dual-reader backend still available. Recovering from a database backup is a separate, explicit operation that must account for newer saved rows and studies. A v2 project is never automatically downgraded to one sketch.
+
+### Modeling request and replay
+
+Use the existing `/api/v1/solids/model` and `/api/v1/solids/export-step` routes for both versions. Continue accepting the unversioned `{sketch, features, display_id?}` shape and returning the legacy result. A v2 request has `schema_version: 2`, `document_id`, `document_revision`, `units`, `sketches` as schema-1 sketches and `features` as the ordered ownership/recipe records, with optional `display_id`. Reject mixed legacy and canonical shapes. Both versions normalize to one feature replay engine. The existing STEP import contract remains independent.
+
+Replay uses indexes by sketch ID for profiles and entity references. Extrusion, revolution and hole geometry come from the owning sketch. Hole, Boolean and edge finishing find their base and tool results in the earlier part history. Boolean operands are distinct. For operations with only solid operands, the workspace records the base result's sketch lineage as the default owner. The dependency validator resolves global earlier IDs regardless of owner. Use the profile IDs returned by geometry inspection. Validate unsupported references before publication. Retain the display selection contract in which `display_id` selects one feature result and the default is the final recipe.
+
+The v2 result adds `schema_version: 2`, `document_id`, `document_revision` and `source_sketches` as `{drawing_id, revision}` entries in first-use order. Each feature summary adds `sketch_id` beside the existing `parent_ids`, local `entity_ids`, exact properties and display data. The legacy top-level `drawing_id` and `revision` are null in a v2 part result. Consumers distinguish v2 parts from the unversioned STEP import result before using those fields. B-rep properties and STEP remain exact kernel outputs.
+
+Bound a part and its v2 modeling request to 32 sketches, 10,000 aggregate entities and 30 ordered features, retaining the existing per-sketch and per-entity caps. The entity and feature limits preserve the current total work budget. Bound v2 modeling JSON to 5 MiB before dispatch to the worker. Preserve existing process isolation, deadlines, preview limits and STEP file bounds. Existing legacy limits and payloads stay supported.
+
+### Publication, revisions and study sources
+
+Keep one staged edit with explicit source ID, base snapshot and scope. Creating a sketch allocates a staged ID with a unique name and leaves the committed document untouched until Finish or Save Sketch. Undo and redo operate in the staged target. Committing a change advances the document content revision and only the affected native sketches' revisions. Names and visibility change part metadata without changing that sketch's geometry revision. The server's optimistic revision remains independent of both.
+
+Finish validates native geometry and constraints. Edits to a sketch used by a recipe replay the candidate ordered part history before the store publishes it. Compare-and-swap against the committed content snapshot and scope captured at edit start. Keep active-selection metadata outside that commit token. A valid unused sketch can commit without replay. A rejected feature append or invalid regenerated sketch leaves the last valid committed part and display intact. Keep the failed edit open for correction or cancellation. Canonical replay errors carry the existing code/message and identify the feature and sketch when known. Unresolved edge or profile references require explicit correction. Discard stale responses by request identity, scope and a modeling signature of document ID, relevant source sketch IDs/revisions, ordered recipes, units and selected display result. Active sketch selection is outside that signature.
+
+Keep calculation and solve endpoints single-sketch. A drawing-based study on a v2 project identifies its `document_id`, `sketch_id` and `sketch_revision` in a `source` object beside the original `input`. The existing project ID in the path and `project_revision` in the request complete the association. Require the submitted sketch to equal the normalized saved sketch at that exact source. Preserve `source` metadata in the study's existing JSONB input alongside the geometry recipe or signed mappings. Keep the previous legacy request path for legacy rows and keep historical study inputs/results readable. Source links target the correct sketch and retain dimension/entity signatures. A change of CAD selection leaves a study's source pinned.
+
+Step 7 supports independent XY sketches and ordered part modeling with one displayed result. XZ/YZ, offset and face attachment, assemblies, arbitrary reordering, topology remapping, full multi-body management and associative cross-sketch tolerance stacks are future geometry-contract work. The existing stack and license audit remain in effect. [Distribution follow-up](docs/compliance/dependency-license-audit.md#release-follow-up)
+
 ## ADR-011 — Native sketches in the persistent CAD scene
 
 **Accepted 2026-12-05.** Supersedes the Konva renderer and overlay decisions in ADR-001, ADR-004, ADR-005, ADR-006, ADR-007 and the T360-004/T360-005 presentation. The earlier decisions still govern compatible geometry, annotation and transaction behavior.
 
-T360 will display the model and its sketches in the same persistent Three.js scene at `/cad`. Editing uses a contextual ribbon and the existing Model Browser and Properties area. The viewport owns the camera, projection and pointer dispatch. Work plane selection resolves the native sketch basis. Changing the view leaves the document and editing mode independent. Top looks down on world XY in orthographic projection, and starting or editing a sketch saves the model camera for restoration on exit.
+T360 displays the model and its sketches in the same persistent Three.js scene at `/cad`. Keep the workspace header, ViewCube, Model Browser, Properties and status bar mounted through mode changes. The viewport owns one renderer, the active camera and pointer dispatch. Work plane selection resolves the native sketch basis. Changing the view leaves the document and editing mode independent. Top looks down on world XY in orthographic projection, and starting or editing a sketch saves the model camera for restoration on exit.
 
-Exact sketch-local coordinates and stable IDs remain in the shared CAD document. A camera ray intersects the assigned plane and the resulting coordinates are expressed in sketch units. Three.js geometry represents display-only curves, highlights, construction geometry, dimensions, constraints and previews. Projected DOM labels share the same camera. The viewport renders solid bodies in a muted, transparent style during sketch editing and keeps the previous solid display available throughout the transaction.
+Exact sketch-local coordinates and stable IDs remain in the shared CAD document. A camera ray intersects the assigned plane and the resulting coordinates are expressed in sketch units. Three.js geometry represents display curves, highlights, construction geometry, dimensions, constraints and previews. Projected DOM labels share the same camera. Solid bodies are opaque by default. During sketch editing the user can choose opaque, transparent or hidden solid display. The last valid solid remains available if replay fails.
 
 The first correction supports the world XY work plane and the existing sketch. The Release 1 adapter continues to read and write the current one-sketch server payload. Face attachment and XZ/YZ editing require later changes to the geometry and feature contracts. Finish/Save publish a validated transaction. Cancel and workspace exit discard it. Native modeling uses the existing SciPy solver and the build123d/OpenCASCADE kernel. ezdxf remains the DXF exchange boundary.
 
-The migration ports and regression-tests geometry, annotations and interaction before removing the legacy drawing surface and dependency. It uses the locked Three.js package and adds no production dependency. The workflow references are public product behavior, implemented with T360's existing interface. [Inventor sketch workflow](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-Help/files/GUID-E96FB3C4-136B-4551-BF45-F54594543ECB.htm) [Onshape sketch orientation](https://cad.onshape.com/help/Content/View/orient_normal_to_sketch_on_edit.htm) [Corrective steps](PROJECT_PLAN.md#native-viewport-correction)
+The native renderer and interaction shipped before the legacy drawing surface and Konva dependency were retired. The current implementation uses the locked Three.js package. T360 uses the public planar-sketch, normal-to-plane and Finish/Cancel workflows as references for its own interface. [Inventor sketch workflow](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-Help/files/GUID-E96FB3C4-136B-4551-BF45-F54594543ECB.htm) [Onshape sketch orientation](https://cad.onshape.com/help/Content/View/orient_normal_to_sketch_on_edit.htm)
+
+**CAD-005.1 audit, 2026-12-06.** The active editor is `SketchEditor`, which supplies commands and projected UI to `SolidViewport`. `CadDocumentStore` owns committed geometry. The remaining integration work is to separate native sketch modules from exchange, provide a profile-highlight presentation, consolidate selection ownership, and keep a single contextual ribbon instance mounted. Preserve the schema-1 project and feature contracts while closing those gaps. [Current architecture](ARCHITECTURE.md#5-current-cad-repository-boundaries) [Stage gates](PROJECT_PLAN.md#cad-005-current-implementation-and-stage-gates)
 
 ## ADR-010 — Modeling and engineering workspaces
 

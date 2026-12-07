@@ -2,6 +2,8 @@
 
 Run date **2026-12-04** (America/New_York). Source revision `bedb700cfe95b6bb8564fde0bd16831a31fa0da5` on `main`. The source checkout was clean before the audit.
 
+For the current native viewport, PostgreSQL and Chromium verification before the multi-sketch migration, see the [STEP-07.1 baseline](../roadmap/step-07-multi-sketch-audit.md#verification-baseline).
+
 | Check | Command | Observed result |
 | --- | --- | --- |
 | Frontend install | `cd frontend && npm ci` | **Passed** after allowing registry access. Installed 486 packages from the committed lock. The install reported 13 advisories (10 moderate, 2 high, 1 critical). A separate `npm audit --omit=dev` reported zero for the production dependency graph on this date. |
@@ -71,3 +73,32 @@ Exercise the following with a real browser on the isolated stack before rollout.
 3. Build and select the holed solid, inspect values, switch view/projection and navigate using the ViewCube. Exercise a rejected operation and a retry, then export/reimport STEP and compare exact (kernel-computed) volume and bounds. Verify viewport creation and disposal across repeated route changes.
 4. Measure a clearance and open its study/report source, then edit the drawing and verify stale-source handling. Save/reopen a project and a saved study. Exercise a two-tab revision conflict and check isolation with a second verified account.
 5. Save on the pilot presentation, switch back to the preceding release and reopen the saved project and study. Compare the drawing, recipe IDs and engineering output across the switch.
+
+## STEP-07 integration verification
+
+Verified 2026-12-07 with Node 22.22.0, npm 10.9.4, Python 3.13, PostgreSQL 18 and Chrome 158 using SwiftShader. Compose used a separate project with temporary PostgreSQL storage, loopback test bindings and Mailpit.
+
+| Check | Result |
+| --- | --- |
+| Locked frontend installation | `npm ci --offline` installed 485 packages from the locked cache on a clean copy of the manifests. The first run hit a sandbox `EPERM` during esbuild's binary validation. The approved rerun succeeded. |
+| Frontend | `npm test` passed 242 tests across 31 files. `npm run build` passed without budget warnings. The initial production bundle total was 355.64 kB. |
+| Backend | `.venv/bin/python -m pytest -q` with `T360_TEST_DATABASE_URL` passed 188 tests. The run reported 92 dependency deprecation warnings from Starlette/AnyIO and ezdxf/pyparsing. |
+| Compose and HTTP smoke | Compose builds and service health passed. `python3 tests/smoke.py http://localhost:18409` verified routes, assets, backend health and protected analysis. |
+| Legacy Chromium | Started from an unversioned project row. Verified trusted width-field selection, exact 12,000 → 15,000 mm³ regeneration, saving and reopening, and project conflict handling. Verified the separate 60,000 → 72,000 mm³ fixture, camera and renderer identity, five viewport sizes, registration and recovery email, and explicit DXF export. [Browser regression](../../tests/browser/sketch-regeneration.mjs) |
+| Multi-sketch Chromium | At 1440 × 900, verified one canvas, scene and renderer across modes, trusted width and diameter edits, correction and retry after a rejected rebuild, Cancel, sketch visibility and duplication, independent unused sketches, save and reopen with three sketches, and exact selected STEP, selected DXF and complete part JSON exchange. Native editing generated zero DXF requests. [Browser regression](../../tests/browser/multi-sketch.mjs) |
+| Responsive Chromium | 230 rendered page and viewport combinations across ten sizes, zero layout findings and zero browser errors. [Responsive regression](../../tests/browser/responsive-layout.mjs) |
+| Rollback rehearsal | Ran `pg_dump` and `pg_restore` into a second disposable database. With the dual-reader backend, a legacy client read and updated a legacy row, legacy calls against the v2 row returned a format conflict, and a v2 client reopened the untouched part and replayed its 56,858.407346 mm³ result. |
+
+| Exact kernel fixture | Observed volume in mm³ |
+| --- | ---: |
+| 100 × 60 × 10 extrusion | 60,000 |
+| Independent Ø20 through-hole | 56,858.407346 |
+| Base width increased to 120 mm | 68,858.407346 |
+| Hole increased to Ø30 with center preserved | 64,931.416529 |
+| Cross-sketch subtraction | 56,000 |
+| Cross-sketch union | 18,000 |
+| Cross-sketch intersection | 6,000 |
+
+Volume assertions used relative tolerance `1e-8` and absolute tolerance `1e-5 mm³`. Chromium exposed free-center drift during a diameter-only solve. The fix preserves unconstrained centers and arc angles for radial-only solves, and the browser regression checks the saved hole center. [Kernel fixtures](../../tests/backend/test_solids.py) [Solver fixtures](../../tests/backend/test_constraints.py)
+
+STEP-07 covers world XY, one part unit and one displayed feature result. Other work planes, arbitrary topology rebinding and full multi-body management remain outside this release. Chromium used emulation and software WebGL. Physical devices, other browser engines and external CAD viewers were outside this verification. [Project compatibility and rollback](../accounts.md#project-compatibility-and-rollback)

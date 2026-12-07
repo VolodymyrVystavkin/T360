@@ -15,13 +15,13 @@
 .workspace-content {
   min-width: 0;
 }
-@media (max-width: 639px) {
+@media (max-width: 1100px) {
   .app-layout {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto 1fr;
   }
 }
-@media (min-width: 960px) and (min-height: 480px) {
+@media (min-height: 480px) {
   .workspace-shell-cad:not([hidden]) {
     block-size: 100dvh;
     overflow: hidden;
@@ -42,10 +42,15 @@
     min-block-size: 0;
   }
 }
+@media (max-width: 1100px) and (min-height: 480px) {
+  .workspace-shell-cad .app-layout {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+}
 main {
   max-width: 1400px;
   margin: auto;
-  padding: 32px;
+  padding: var(--space-6);
 }
 .intro {
   display: flex;
@@ -76,59 +81,10 @@ fieldset {
   margin: 0;
   min-width: 0;
 }
-.table-scroll {
-  overflow-x: auto;
-}
-table {
-  border-collapse: collapse;
-  width: 100%;
-  min-width: 650px;
-  text-align: left;
-  table-layout: fixed;
-}
-th {
-  color: var(--text-secondary);
-  font-size: 11px;
-  padding: 0 12px 14px;
-  font-weight: 500;
-}
-th:first-child {
-  width: 36%;
-}
-th:last-child {
-  width: 60px;
-}
-td {
-  border-top: 1px solid var(--border);
-  padding: 12px;
-}
-td:first-child {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-td input {
-  padding: 10px;
-  background: var(--surface-muted);
-  border: 1px solid var(--control-border);
-  border-radius: var(--radius-sm);
-  width: 100%;
-  color: var(--text);
-}
-input.ng-invalid.ng-touched {
-  border-color: var(--error);
-}
-.row-number {
-  color: var(--text-secondary);
-  font: 11px var(--mono);
-}
-.add {
-  margin-top: 12px;
-}
 .fields {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 20px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-4);
 }
 mat-form-field {
   min-width: 0;
@@ -144,7 +100,8 @@ mat-form-field {
   font-size: 12px;
 }
 .run-row button {
-  padding: 22px 28px;
+  min-block-size: var(--touch-target);
+  padding-inline: var(--space-6);
 }
 .error {
   padding: 16px;
@@ -184,9 +141,14 @@ mat-form-field {
   font-size: 22px;
   margin: 6px 0;
 }
+.result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
 .metrics {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 16px;
   margin-bottom: 20px;
 }
@@ -206,6 +168,7 @@ mat-form-field {
   font: 500 28px var(--mono);
   margin: 18px 0 12px;
   letter-spacing: -1px;
+  overflow-wrap: anywhere;
 }
 small {
   font-size: 11px;
@@ -226,8 +189,8 @@ small {
 }
 .result-grid {
   display: grid;
-  grid-template-columns: 1.6fr 1fr;
-  gap: 20px;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  gap: var(--space-4);
 }
 .histogram {
   height: 180px;
@@ -250,6 +213,8 @@ small {
   margin: 10px 0 24px;
   font: 11px var(--mono);
   color: var(--text-secondary);
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
 }
 .distribution > p:not(.muted) {
   font-size: 12px;
@@ -272,10 +237,10 @@ footer {
 @media (max-width: 1050px) {
   .fields,
   .metrics {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .result-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .badge {
     display: none;
@@ -283,7 +248,7 @@ footer {
 }
 @media (max-width: 760px) {
   main {
-    padding: 24px 16px;
+    padding: var(--space-4);
   }
 }
 @media (max-width: 540px) {
@@ -309,22 +274,4 @@ footer {
     gap: 16px;
     line-height: 1.7;
   }
-}
-.stack-variation {
-  min-width: 116px;
-}
-.stack-variation[open] {
-  min-width: 195px;
-}
-.stack-variation summary {
-  cursor: pointer;
-}
-.stack-variation label {
-  display: block;
-  margin-block: 7px;
-}
-.stack-variation input[type='number'],
-.stack-variation select {
-  display: block;
-  width: 100%;
 }

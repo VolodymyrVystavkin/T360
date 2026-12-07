@@ -17,6 +17,9 @@
     </ul>
   </div>
 }
+@if (publishError) {
+  <p class="warnings finish-errors" role="alert">{{ publishError }} Correct the sketch or select Cancel Sketch.</p>
+}
 
 <ng-template #statusBar>
   <div class="status" role="status">
@@ -267,19 +270,17 @@
     </label>
     <p class="hint">Construction geometry is dashed and excluded from tolerance analysis.</p>
 
-    <label
-      >Reassign drawing units<select
-        [disabled]="!canEdit"
-        [ngModel]="sketch.units || ''"
-        (ngModelChange)="changeUnits($event)"
-      >
+    @if (canAssignUnits) {
+      <label>Assign drawing units<select [ngModel]="sketch.units || ''" (ngModelChange)="changeUnits($event)">
         <option value="">Choose units…</option>
         @for (unit of ['mm', 'cm', 'm', 'in', 'ft']; track unit) {
           <option [value]="unit">{{ unit }}</option>
         }
-      </select></label
-    >
-    <p class="hint">Coordinates stay unchanged when assigning units.</p>
+      </select></label>
+      <p class="hint">Coordinates stay unchanged when assigning units.</p>
+    } @else if (sketch.units) {
+      <p class="hint">Part units {{ sketch.units }}</p>
+    }
     <label class="check"><input type="checkbox" [(ngModel)]="snap" /> Geometry snapping</label
     ><label class="check"
       ><input type="checkbox" [(ngModel)]="gridSnap" /> Include 1-unit grid snaps</label
@@ -450,7 +451,7 @@
       <geometry-study
         [measurement]="geometryMeasurement"
         [sketch]="sketch"
-        [snapshot]="snapshotGeometry"
+        [snapshot]="studySnapshot"
       />
     }
     <fieldset class="property-fields" [disabled]="!canEdit">

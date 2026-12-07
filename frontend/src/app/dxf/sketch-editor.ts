@@ -14,7 +14,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { from, map, NEVER, switchMap, takeUntil } from 'rxjs';
+import { firstValueFrom, from, map, NEVER, of, switchMap, takeUntil, type Observable } from 'rxjs';
 import { UiIcon } from '../ui/icon';
 import { UiState } from '../ui/state';
 import { FormsModule } from '@angular/forms';
@@ -82,6 +82,7 @@ import { RibbonAction, RibbonState, SketchRibbon } from './sketch-ribbon';
 import { SketchTransactions } from './sketch-transactions';
 import type { SketchPointer, SketchViewport } from '../solid/viewport-controls';
 import { SketchFileStorage } from './sketch-file-storage';
+import type { SketchEditCandidate } from './sketch-edit-session';
 export type { Entity } from './model';
 
 @Component({
@@ -112,6 +113,7 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
   private destroyRef = inject(DestroyRef);
   readonly active = input(true);
   readonly viewport = input<SketchViewport | null>(null);
+  readonly validatePartEdit = input<(candidate: SketchEditCandidate) => Observable<(() => void) | undefined>>();
   readonly browserPanel = viewChild.required<TemplateRef<unknown>>('drawingPanel');
   readonly inspectorPanel = viewChild.required<TemplateRef<unknown>>('propertiesPanel');
   readonly viewportHud = viewChild.required<TemplateRef<unknown>>('viewportHud');
@@ -195,6 +197,7 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
     this.render();
   }
   snapshotGeometry = () => this.sketch;
+  studySnapshot = () => this.editSession?.committedSketch() ?? this.sketch;
   highlightGeometry(ids: readonly string[]) {
     if (!Array.isArray(ids)) return;
     this.selectionIds = ids;
@@ -296,6 +299,10 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
     return this.transactions.finished();
   }
   finishErrors: string[] = [];
+  publishError = '';
+  get canAssignUnits() {
+    return this.canEdit && (!this.editSession?.current()?.sketchId || !this.sketch.units);
+  }
   get ribbonState(): RibbonState {
     return {
       tool: this.tool,
@@ -314,6 +321,7 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
       canUndo: this.canUndo,
       canRedo: this.canRedo,
       hasUnits: !!this.sketch.units,
+      importInEditor: !this.editSession?.current()?.sketchId,
     };
   }
   ribbonAction(action: RibbonAction) {
@@ -548,6 +556,7 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
   }
   activateSketchSession() {
     this.busy = false;
+    this.publishError = '';
     this.selected = this.selectedAnnotation = '';
     this.selectionIds = [];
     this.extraLayers = [];
@@ -563,7 +572,8 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
 
   resumeDrawing() {
     const highlight = this.cad.highlight();
-    if (highlight) {
+    const source = this.editSession?.committedSketch() ?? this.sketch;
+    if (highlight && highlight.sketchId === source.drawing_id && highlight.revision === source.revision) {
       this.rightPanelOpen = true;
       this.selectionIds = highlight.ids;
       this.selected = this.selectionIds[0] ?? '';
@@ -573,7 +583,7 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
         ...this.sketch.entities.filter((e) => this.selectionIds.includes(e.id)).map((e) => e.layer),
         ANNOTATION_LAYER,
       ];
-      if (!highlight.measurement) {
+      if (!highlight.measurement && !this.editSession) {
         this.transactions.edit((draft) => {
           draft.hidden_layers = draft.hidden_layers.filter((layer) => !layers.includes(layer));
         }, this.transactions.version(), false);
@@ -652,11 +662,14 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
     this.render();
   }
 
-  finishSketch() {
+  async finishSketch() {
     if (!this.validateSketch('finishing')) return;
-    if (!this.finished && !this.transactions.edit((draft) => { draft.edit_state = 'finished'; }))
-      return;
-    if (!this.publishSketch()) return;
+    if (this.editSession?.current()?.sketchId) {
+      if (!(await this.publishSketch(true))) return;
+    } else {
+      if (!this.finished && !this.transactions.edit((draft) => { draft.edit_state = 'finished'; })) return;
+      if (this.editSession && !this.editSession.commit()) return;
+    }
     this.setTool('select');
     this.modelChanged();
     this.message = 'Sketch finished on XY. Select Edit Sketch to change geometry.';
@@ -672,6 +685,7 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
 
   private validateSketch(action: 'finishing' | 'saving') {
     if (this.busy) return false;
+    this.publishError = '';
     if (this.start || this.drawingPoints.length || this.angularFirst) {
       this.message = `Finish or cancel the current drawing operation before ${action} the sketch.`;
       return false;
@@ -683,11 +697,47 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
     return false;
   }
 
-  private publishSketch() {
-    if (!this.editSession || this.editSession.commit()) return true;
-    this.message = 'The CAD document changed during editing. Cancel Sketch and reopen it to continue.';
-    this.changeDetector.markForCheck();
-    return false;
+  private async publishSketch(finish: boolean) {
+    const session = this.editSession!;
+    const current = session.current();
+    const stale = 'The CAD document changed during editing. Cancel Sketch and reopen it to continue.';
+    try {
+      const proposed = session.prepare(finish);
+      if (!proposed) throw new Error(stale);
+      this.busy = true;
+      const check = this.constraints.length
+        ? this.http.post<ConstraintResult>('/api/v1/sketches/solve', {
+            sketch: this.sketch, constraints: this.constraints,
+          }).pipe(map((result) => {
+            if (['conflicting', 'unsatisfiable'].includes(result.status) || result.changed_entities.length) {
+              throw new Error('Resolve and solve the driving constraints before committing this sketch.');
+            }
+          }))
+        : of(undefined);
+      const display = await firstValueFrom(check.pipe(
+        switchMap(() => this.validatePartEdit()?.(proposed) ?? of(undefined)),
+        trackLoading(this.loading, {
+          scope: 'sketch', type: 'sketch-commit', variant: 'sketch',
+          message: 'Validating the sketch and its dependent features…', blocking: false,
+        }),
+        takeUntil(this.sessionEnded),
+        takeUntilDestroyed(this.destroyRef),
+      ));
+      if (!proposed.commit()) throw new Error(stale);
+      display?.();
+      return true;
+    } catch (error) {
+      if (!this.destroyRef.destroyed && current === session.current()) {
+        this.publishError = cadError(error as Parameters<typeof cadError>[0],
+          error instanceof Error ? error.message : 'Could not commit this sketch. Review its geometry and try again.');
+      }
+      return false;
+    } finally {
+      if (!this.destroyRef.destroyed && (!session.current() || current === session.current())) {
+        this.busy = false;
+        this.changeDetector.markForCheck();
+      }
+    }
   }
 
   renameDrawing(name: string) {
@@ -1350,14 +1400,17 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
     this.modelChanged();
   }
   changeUnits(value: string) {
-    if (!this.requireEditing()) return;
+    if (!this.canAssignUnits || !this.requireEditing()) return;
     if (!this.transactions.edit((draft) => { draft.units = value || null; })) return;
     this.message = 'Units reassigned; coordinate values are unchanged (physical size may change).';
     this.modelChanged();
   }
   fresh() {
     if (this.busy) return;
-    if (!this.transactions.replace({ name: untitledDrawing, sketch: emptySketch() })) return;
+    const opened = this.transactions.drawing()
+      ? this.transactions.replace({ name: untitledDrawing, sketch: emptySketch() })
+      : this.transactions.createSketch(untitledDrawing);
+    if (!opened) return;
     this.drawingPoints = [];
     this.start = null;
     this.contextMenu = null;
@@ -1394,7 +1447,7 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
         entity('circle', [[60, 40]], 20),
       ],
     });
-    if (!this.transactions.replace({ name: 'Mounting plate', sketch })) return;
+    if (!this.openSketch(sketch, 'Mounting plate', this.transactions.version())) return;
     this.selectedAnnotation = '';
     this.selectionIds = [];
     this.setTool('select');
@@ -1447,7 +1500,7 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
       selected: this.selected,
       selectionIds: this.selectionIds,
       selectedAnnotation: this.selectedAnnotation,
-      highlightedIds: this.geometryMeasurement?.entity_ids,
+      highlightedIds: this.geometryMeasurement?.entity_ids ?? this.selectionIds,
       start: this.start,
       moveAnnotation: this.canEdit ? (id, delta) => this.moveAnnotation(id, delta, version) : undefined,
     });
@@ -1747,7 +1800,20 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
   }
   private openSketch(sketch: Sketch, name: string, version: CadDocumentVersion): boolean {
     this.busy = false;
-    if (!this.transactions.replace({ name, sketch }, version)) return false;
+    if (!this.transactions.isCurrent(version)) return false;
+    const session = this.editSession?.current();
+    if (session?.sketchId) {
+      if (session.base.document?.sketches.some(({ sketch }) => sketch.drawing_id === session.sketchId)) {
+        this.message = 'Finish or cancel this edit, then start a new sketch to import geometry.';
+        return false;
+      }
+      if (sketch.units !== this.sketch.units) {
+        this.message = `Use a sketch in ${this.sketch.units ?? 'the part units'} to match this part.`;
+        return false;
+      }
+      sketch = { ...sketch, drawing_id: session.sketchId, edit_state: 'editing' };
+    }
+    if (!this.transactions.replace({ name: name.trim().slice(0, 120) || 'Imported sketch', sketch }, version)) return false;
     this.selectedAnnotation = '';
     this.selectionIds = [];
     this.extraLayers = [];
@@ -1885,7 +1951,7 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
     const version = this.transactions.version();
     this.busy = true;
     this.cad
-      .extract(this.sketch)
+      .extract(this.studySnapshot())
       .pipe(
         trackLoading(this.loading, {
           scope: 'sketch',
@@ -1919,9 +1985,10 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
     this.message = message;
     this.changeDetector.markForCheck();
   }
-  save() {
-    if (this.editSession?.current() && !this.files.projectSaving() &&
-        this.validateSketch('saving') && this.publishSketch()) this.sketchSaved.emit();
+  async save() {
+    const draft = this.editSession?.current();
+    if (!draft || this.files.projectSaving() || !this.validateSketch('saving')) return;
+    if (draft.sketchId ? await this.publishSketch(false) : this.editSession?.commit()) this.sketchSaved.emit();
   }
   restore() {
     if (this.busy) return;
@@ -1929,10 +1996,13 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
     this.start = null;
     this.contextMenu = null;
     try {
-      const saved = this.files.projectData();
+      const saved = this.files.savedDocument();
       const base = this.editSession?.current()?.base;
-      const projectDrawing = saved?.sketch && { name: saved.drawing_name, sketch: saved.sketch };
-      const data = projectDrawing ?? (base && singleSketchDrawing(base)) ??
+      const target = this.editSession?.current()?.sketchId;
+      const projectDrawing = saved?.sketches.find(({ sketch }) => sketch.drawing_id === (target ?? saved.active_sketch_id));
+      const baseDrawing = target ? base?.document?.sketches.find(({ sketch }) => sketch.drawing_id === target) :
+        base && singleSketchDrawing(base);
+      const data = projectDrawing ?? baseDrawing ??
         (!this.scope.accountId ? this.files.readLegacy() : null);
       if (!data) {
         this.message = this.scope.accountId ? 'No saved project drawing found.' : 'No browser save found.';
@@ -1940,7 +2010,7 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
       }
       if (data.sketch.schema_version !== 1 || !Array.isArray(data.sketch.entities)) throw Error();
       const savedFeatures = data.sketch.drawing_id !== this.sketch.drawing_id
-        ? projectDrawing ? saved?.features : activeFeatures(base?.document ?? null)
+        ? activeFeatures(projectDrawing ? saved : base?.document ?? null)
         : undefined;
       if (!this.transactions.replace(data, this.transactions.version(), savedFeatures)) return;
       this.selectedAnnotation = '';
@@ -1958,7 +2028,7 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
   @HostListener('window:keydown', ['$event']) key(event: KeyboardEvent) {
     if (
       !this.active() || event.defaultPrevented ||
-      (event.target as HTMLElement)?.closest?.('[role="menu"], [aria-haspopup="menu"], summary')
+      (event.target as HTMLElement)?.closest?.('[role="menu"], [aria-haspopup="menu"], [role="dialog"], summary')
     ) return;
     if (event.key === 'Escape' && this.selectionWindow) {
       this.selectionWindow = null;

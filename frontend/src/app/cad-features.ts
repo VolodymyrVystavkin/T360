@@ -27,7 +27,7 @@ import { LoadingService } from './loading/loading.service';
     InlineLoader,
   ],
   templateUrl: './cad-features.html',
-  styleUrl: './cad-features.scss',
+  styleUrls: ['./cad-features.scss', './cad-analysis-results.scss'],
 })
 export class CadFeatures {
   private studyDrafts = inject(StudyDrafts);
@@ -61,7 +61,7 @@ export class CadFeatures {
   }
   cad = inject(CadDraftService);
   private destroyRef = inject(DestroyRef);
-  openEditor = output<void>();
+  openEditor = output<string | undefined>();
   readonly busy = computed(() => this.extractionPending() || this.analysisPending());
   notice = signal('');
   error = signal('');
@@ -84,25 +84,26 @@ export class CadFeatures {
     this.changed();
   }
   source(row: CadRow) {
-    const sketch = this.cad.drawing()?.sketch;
+    const sketch = this.cad.getSketch(row.feature.drawing_id)?.sketch;
     if (
-      sketch?.drawing_id !== row.feature.drawing_id ||
+      !sketch || sketch.revision !== row.feature.revision ||
       !row.feature.entity_ids.every((id) => sketch.entities.some((e) => e.id === id))
     ) {
       this.error.set(
-        'Source geometry is no longer in the current drawing. Open the source drawing or refresh this draft.',
+        'Source geometry has changed. Refresh the source sketch and review this analysis.',
       );
       return;
     }
-    this.cad.highlight.set({ ids: row.feature.entity_ids, annotation: row.feature.annotation_id });
-    this.openEditor.emit();
+    this.cad.highlight.set({ sketchId: sketch.drawing_id, revision: sketch.revision,
+      ids: row.feature.entity_ids, annotation: row.feature.annotation_id });
+    this.openEditor.emit(sketch.drawing_id);
   }
   restoreRows() {
     this.cad.draft()!.rows.forEach((r) => (r.removed = false));
     this.changed();
   }
   refresh() {
-    const sketch = this.cad.drawing()?.sketch;
+    const sketch = this.cad.analysisDrawing()?.sketch;
     if (!sketch || this.busy()) return;
     this.clearResult();
     this.error.set('');
@@ -120,7 +121,7 @@ export class CadFeatures {
       )
       .subscribe({
         next: (extraction) => {
-          if (this.scope !== this.storage.scope()) return;
+          if (this.scope !== this.storage.scope() || this.cad.getSketch(sketch.drawing_id)?.sketch !== sketch) return;
           this.cad.merge(extraction);
         },
         error: (e) => {
@@ -189,7 +190,8 @@ export class CadFeatures {
       )
       .subscribe({
         next: (result) => {
-          if (this.scope !== this.storage.scope()) return;
+          if (this.scope !== this.storage.scope() || this.cad.draft() !== d || this.cad.stale() ||
+              result.drawing_id !== input.sketch.drawing_id || result.revision !== input.revision) return;
           this.result.set(result);
           this.cad.draft()!.calculation = result;
           this.cad.save();

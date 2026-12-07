@@ -1,7 +1,7 @@
 .brand-lockup {
   display: inline-flex;
   align-items: center;
-  gap: calc(var(--logo-size, 32px) * 0.375);
+  gap: var(--brand-lockup-gap, calc(var(--logo-size, 32px) * 0.375));
   color: var(--text);
   vertical-align: middle;
   white-space: nowrap;

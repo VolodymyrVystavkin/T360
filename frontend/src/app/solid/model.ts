@@ -23,6 +23,7 @@ export type SolidFeature = Base &
 export type Vector = [number, number, number];
 export interface SolidSummary {
   id: string;
+  sketch_id?: string;
   kind: Operation | 'step';
   parent_ids: string[];
   entity_ids: string[];
@@ -33,6 +34,10 @@ export interface SolidSummary {
   maximum: Vector;
 }
 export interface ModelResult {
+  schema_version?: 2;
+  document_id?: string;
+  document_revision?: number;
+  source_sketches?: { drawing_id: string; revision: number }[];
   drawing_id: string | null;
   revision: number | null;
   kernel: string;
@@ -42,6 +47,14 @@ export interface ModelResult {
   tessellation_tolerance: number;
   faces: { id: string; area: number; points: Vector[]; triangles: Vector[] }[];
   edges: { id: string; length: number; points: Vector[] }[];
+}
+
+export function modelDocumentId(model: ModelResult | null): string | null | undefined {
+  return model?.schema_version === 2 ? model.document_id : model?.drawing_id;
+}
+
+export function isImportedStep(model: ModelResult | null): boolean {
+  return model?.schema_version !== 2 && model?.drawing_id === null;
 }
 export type PickMode = 'solid' | 'face' | 'edge';
 export interface Pick {

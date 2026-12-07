@@ -3,15 +3,14 @@ import { xyWorkPlane, type WorkPlane } from '../cad-document/work-plane';
 
 export interface CadWorkspaceEntry {
   readonly mode: 'model' | 'sketch';
+  readonly sketchId?: string;
 }
-
-type SketchCommand = 'start' | 'edit';
 
 type CadWorkspaceView =
   | { mode: 'model' }
   | { mode: 'inspect' }
   | { mode: 'select-sketch-plane' }
-  | { mode: 'sketch'; plane: WorkPlane; command?: SketchCommand }
+  | { mode: 'sketch'; plane: WorkPlane }
   | { mode: 'feature-configuration' }
   | { mode: 'feature-preview' };
 
@@ -24,10 +23,6 @@ export class CadWorkspaceState {
     const view = this.view();
     return view.mode === 'sketch' ? view.plane : undefined;
   });
-  readonly sketchCommand = computed(() => {
-    const view = this.view();
-    return view.mode === 'sketch' ? view.command : undefined;
-  });
 
   constructor(private readonly entry: Signal<CadWorkspaceEntry>) {}
 
@@ -35,12 +30,8 @@ export class CadWorkspaceState {
     this.view.set({ mode: 'select-sketch-plane' });
   }
 
-  choosePlane(plane: WorkPlane) {
-    if (this.mode() === 'select-sketch-plane') this.openSketch('start', plane);
-  }
-
-  openSketch(command?: SketchCommand, plane = this.sketchPlane() ?? xyWorkPlane) {
-    this.view.set({ mode: 'sketch', plane, command });
+  openSketch(plane = this.sketchPlane() ?? xyWorkPlane) {
+    this.view.set({ mode: 'sketch', plane });
   }
 
   openModel() {

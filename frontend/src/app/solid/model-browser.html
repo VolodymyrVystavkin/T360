@@ -1,31 +1,60 @@
+<p class="part-name">{{ partName() }}</p>
+<details>
+  <summary><ui-icon name="grid" /> Origin</summary>
+  <p class="empty">XY Plane</p>
+</details>
 <details open>
   <summary><ui-icon name="cad" /> Sketches</summary>
-  @if (drawingName(); as name) {
-    <button type="button" class="tree-row" [disabled]="busy()" (click)="openSketch.emit()">
-      <ui-icon name="cad" />
-      <span>{{ name }}</span>
+  @for (entry of sketches(); track entry.sketch.drawing_id) {
+    <button type="button" class="tree-row" [disabled]="busy()" [attr.aria-pressed]="entry.sketch.drawing_id === activeSketchId()"
+      (click)="renaming.set(null); sketchSelected.emit(entry.sketch.drawing_id)">
+      <ui-icon [name]="entry.visible ? 'cad' : 'hidden'" />
+      <span>{{ entry.name }}</span>
     </button>
-  } @else {
-    <p class="empty">No active sketch.</p>
+  } @empty {
+    <p class="empty">Start a sketch on the XY plane.</p>
+  }
+  <button type="button" class="tree-action" [disabled]="busy() || !canStart()" (click)="startSketch.emit()">New sketch</button>
+  @if (selected(); as entry) {
+    @let id = entry.sketch.drawing_id;
+    @if (renaming() === id) {
+      <div class="sketch-actions">
+        <input #name [value]="entry.name" maxlength="120" aria-label="Sketch name" (keydown.enter)="applyName(id, name.value)" />
+        <button type="button" class="tree-action" (click)="applyName(id, name.value)">Apply name</button>
+        <button type="button" class="tree-action" (click)="renaming.set(null)">Cancel rename</button>
+      </div>
+    } @else {
+      <div class="sketch-actions" role="group" [attr.aria-label]="entry.name + ' actions'">
+        <button type="button" class="tree-action" [disabled]="busy()" (click)="editSketch.emit(id)">Edit</button>
+        <button type="button" class="tree-action" [disabled]="busy()" (click)="renaming.set(id)">Rename</button>
+        <button type="button" class="tree-action" [disabled]="busy()" (click)="sketchVisibilityChanged.emit({ id, visible: !entry.visible })">
+          {{ entry.visible ? 'Hide' : 'Show' }}
+        </button>
+        <button type="button" class="tree-action" [disabled]="busy() || !canStart()" (click)="duplicateSketch.emit(id)">Duplicate</button>
+        <button type="button" class="tree-action" [disabled]="busy() || !!usedBy().length" (click)="deleteSketch.emit(id)">Delete</button>
+      </div>
+    }
+    @if (usedBy().length) {
+      <p class="empty">Used by {{ usedBy().join(', ') }}</p>
+    }
   }
 </details>
 <details open>
   <summary><ui-icon name="layers" /> Feature history</summary>
   @if (features().length) {
     <ol>
-      @for (feature of features(); track feature.id; let index = $index) {
+      @for (feature of features(); track feature.recipe.id; let index = $index) {
         <li>
           <button
             type="button"
             class="tree-row"
-            [attr.aria-current]="feature.id === displayedFeature() ? 'true' : null"
-            [title]="featureNames[feature.kind] + ' ' + (index + 1)"
+            [attr.aria-current]="feature.recipe.id === displayedFeature() ? 'true' : null"
             [disabled]="busy()"
-            (click)="featureSelected.emit(feature.id)"
+            (click)="featureSelected.emit(feature.recipe.id)"
           >
             <ui-icon name="cube" />
-            <span>{{ featureNames[feature.kind] }} {{ index + 1 }}</span>
-            @if (feature.id === displayedFeature()) {
+            <span>{{ featureNames[feature.recipe.kind] }} {{ index + 1 }} <small>{{ sketchName(feature.sketch_id) }}</small></span>
+            @if (feature.recipe.id === displayedFeature()) {
               <ui-icon name="check" class="current-mark" />
             }
           </button>

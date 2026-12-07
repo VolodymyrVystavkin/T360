@@ -21,6 +21,7 @@
   --logo-size: 28px;
   --brand-wordmark-size: 1rem;
   display: flex;
+  flex: none;
   align-items: center;
   border: 0;
   border-radius: var(--radius-sm);
@@ -222,6 +223,12 @@ aside p {
   background: var(--surface);
 }
 
+@media (max-width: 1100px) {
+  .open-editor {
+    display: none;
+  }
+}
+
 @media (max-width: 760px) {
   .menu-bar {
     position: relative;
@@ -238,8 +245,7 @@ aside p {
     margin-inline-start: auto;
   }
 
-  .account-menu summary span,
-  .open-editor {
+  .account-menu summary span {
     display: none;
   }
 
@@ -249,6 +255,11 @@ aside p {
     justify-content: space-between;
     padding-block-start: var(--space-1);
     border-block-start: 1px solid var(--border);
+  }
+
+  .project-name {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .app-menu details {
@@ -265,6 +276,20 @@ aside p {
 }
 
 @media (max-width: 420px) {
+  .menu-bar {
+    gap: var(--space-1);
+  }
+
+  .app-menu {
+    gap: 0;
+  }
+
+  .brand {
+    --logo-size: 24px;
+    --brand-wordmark-size: 0.8125rem;
+    --brand-lockup-gap: var(--space-1);
+  }
+
   .app-menu > button,
   .app-menu summary {
     padding-inline: var(--space-1);
@@ -273,6 +298,19 @@ aside p {
 
 @media (pointer: coarse) {
   :host {
-    --ui-button-height: 44px;
+    --ui-button-height: var(--touch-target);
+  }
+
+  .brand,
+  .app-menu > button,
+  .app-menu summary,
+  .dropdown button,
+  .close-help {
+    min-inline-size: var(--touch-target);
+    min-block-size: var(--touch-target);
+  }
+
+  aside {
+    padding-inline-end: 64px;
   }
 }

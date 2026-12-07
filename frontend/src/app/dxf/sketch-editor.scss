@@ -129,6 +129,13 @@
   background: var(--cad-grid-major);
 }
 
+@media (pointer: coarse) {
+  .viewport-controls button {
+    min-inline-size: var(--touch-target);
+    min-block-size: var(--touch-target);
+  }
+}
+
 .status {
   flex: 1;
   display: flex;

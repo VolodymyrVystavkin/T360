@@ -224,13 +224,23 @@ dt {
 }
 dl {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 0.35rem 0.9rem;
   font-size: 0.88rem;
 }
 dd {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+mat-dialog-content p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+mat-dialog-actions {
+  gap: var(--space-2);
+  flex-wrap: wrap;
 }
 
 @media (max-width: 760px) {
@@ -241,5 +251,18 @@ dd {
 @media (max-width: 460px) {
   .account-columns {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (pointer: coarse) {
+  .account-form input:not([type='checkbox']),
+  .account-form select,
+  .account-form textarea {
+    min-block-size: var(--touch-target);
+    font-size: 1rem;
+  }
+
+  .account-check {
+    min-block-size: var(--touch-target);
   }
 }

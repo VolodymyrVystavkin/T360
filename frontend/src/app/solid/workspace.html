@@ -1,4 +1,4 @@
-<main class="solid-workspace" aria-labelledby="cad-workspace-title" [attr.data-mode]="workspaceState.mode()">
+<main class="solid-workspace" aria-labelledby="cad-workspace-title" [class.compact-layout]="compactLayout()" [attr.data-mode]="workspaceState.mode()">
   <h1 class="sr-only" id="cad-workspace-title">CAD Workspace</h1>
 
   <section class="sketch-pane" aria-label="Sketch" [hidden]="modelVisible()">
@@ -7,6 +7,7 @@
         #sketchEditor
         [active]="!modelVisible()"
         [viewport]="viewport"
+        [validatePartEdit]="validateSketchEdit"
         (analyze)="analyze.emit()"
         (sketchFinished)="returnToModel()"
         (sketchCanceled)="returnToModel()"
@@ -25,6 +26,7 @@
     <t360-cad-ribbon [tabs]="ribbonTabs()" [actions]="ribbonActions()" (activeTabChange)="switchModelTab($event)" />
 
     <input #stepInput type="file" accept=".step,.stp" (change)="importStep($event)" hidden />
+    <input #dxfInput type="file" accept=".dxf" (change)="importSketchDxf($event)" hidden />
     <div class="workspace-notices">
       @if (regenerationError(); as failure) {
         <p class="error" role="alert">
@@ -51,7 +53,7 @@
             class="ui-button primary"
             type="button"
             #xyPlane
-            (click)="workspaceState.choosePlane(xyWorkPlane)"
+            (click)="choosePlane()"
           >
             XY Plane
           </button>
@@ -61,8 +63,8 @@
     </div>
   </div>
 
-  <div class="work-area">
-    <section class="view" aria-label="CAD viewport">
+  <mat-drawer-container class="work-area" [hasBackdrop]="compactLayout()">
+    <mat-drawer-content class="view" aria-label="CAD viewport">
       <div class="viewport-area">
         <solid-viewport
           #viewport
@@ -76,43 +78,98 @@
           "
           [sketchUnits]="sketchUnits()"
           [sketchGrid]="sketchEditor()?.grid() ?? true"
-          [committedSketches]="committedSketches()"
+          [committedSketches]="sketches()"
+          [activeSketchId]="activeSketchId()"
           (selected)="pick($event)"
-          (planeSelected)="workspaceState.choosePlane($event)"
+          (planeSelected)="choosePlane()"
         >
           <div class="sketch-hud" [hidden]="modelVisible()">
             <ng-container [ngTemplateOutlet]="sketchEditor()?.viewportHud()" />
           </div>
         </solid-viewport>
-        <t360-viewport-display
-          class="viewport-display"
-          [settings]="displayOptions()"
-          (settingsChange)="displayOptions.set($event)"
-        />
+        <div class="viewport-tools">
+          @if (compactLayout()) {
+            <div class="panel-actions" role="group" aria-label="CAD panels">
+              <button class="ui-button" type="button" data-panel-trigger="browser" aria-controls="cad-browser-panel"
+                [attr.aria-expanded]="activePanel() === 'browser'" (click)="openPanel('browser')">
+                <ui-icon name="layers" /> Browser
+              </button>
+              <button class="ui-button" type="button" data-panel-trigger="properties" aria-controls="cad-properties-panel"
+                [attr.aria-expanded]="activePanel() === 'properties'" (click)="openPanel('properties')">
+                <ui-icon name="settings" /> Properties
+              </button>
+            </div>
+          }
+          <t360-viewport-display [settings]="displayOptions()" (settingsChange)="displayOptions.set($event)" />
+        </div>
         <t360-loading-overlay [operation]="modelVisible() ? visibleLoading() : null" />
       </div>
-    </section>
+    </mat-drawer-content>
+    <mat-drawer id="cad-browser-panel" class="cad-panel browser-drawer" data-cad-panel="browser"
+      [mode]="compactLayout() ? 'over' : 'side'" [opened]="!compactLayout() || activePanel() === 'browser'"
+      [disableClose]="!compactLayout()" [attr.role]="compactLayout() ? 'dialog' : null"
+      [attr.aria-labelledby]="compactLayout() ? 'model-browser-title' : null"
+      (openedChange)="!$event && closePanel('browser')">
     <aside class="browser-pane" aria-labelledby="model-browser-title" tabindex="0">
-      <h2 class="pane-heading" id="model-browser-title">Model Browser</h2>
+      <div class="pane-heading">
+        <h2 id="model-browser-title">Model Browser</h2>
+        @if (compactLayout()) {
+          <button class="ui-button panel-close" type="button" aria-label="Close Model Browser" cdkFocusInitial (click)="closePanel('browser')">
+            <ui-icon name="close" />
+          </button>
+        }
+      </div>
       <t360-model-browser
-        [drawingName]="sketch() ? cadLabel : null"
-        [features]="features()"
+        [partName]="project.details()?.name || document()?.name || 'CAD part'"
+        [sketches]="sketches()"
+        [activeSketchId]="activeSketchId()"
+        [features]="partFeatures()"
+        [canStart]="canStartSketch()"
         [model]="model()"
         [busy]="busy() || workspaceState.mode() === 'select-sketch-plane' || !modelVisible()"
-        (featureSelected)="build(features(), $event)"
+        (featureSelected)="build(partFeatures(), $event)"
         (removeLastFeature)="removeLast()"
-        (openSketch)="editSketch(false)"
+        (sketchSelected)="selectSketch($event)"
+        (startSketch)="selectSketchPlane()"
+        (editSketch)="editSketch($event)"
+        (renameSketch)="renameSketch($event)"
+        (sketchVisibilityChanged)="setSketchVisibility($event)"
+        (duplicateSketch)="duplicateSketch($event)"
+        (deleteSketch)="deleteSketch($event)"
       />
+      @if (!sketches().length && modelVisible()) {
+        <label class="part-units">Part units
+          <select [ngModel]="document()?.units ?? 'mm'" (ngModelChange)="setPartUnits($event)"
+            [disabled]="busy() || workspaceState.mode() === 'select-sketch-plane'">
+            @for (unit of ['mm', 'cm', 'm', 'in', 'ft']; track unit) {
+              <option [value]="unit">{{ unit }}</option>
+            }
+          </select>
+        </label>
+      }
       @if (!modelVisible() && sketchEditor()?.leftPanelOpen) {
         <ng-container [ngTemplateOutlet]="sketchEditor()?.browserPanel()" />
       }
     </aside>
+    </mat-drawer>
+    <mat-drawer id="cad-properties-panel" class="cad-panel properties-drawer" data-cad-panel="properties" position="end"
+      [mode]="compactLayout() ? 'over' : 'side'" [opened]="!compactLayout() || activePanel() === 'properties'"
+      [disableClose]="!compactLayout()" [attr.role]="compactLayout() ? 'dialog' : null"
+      [attr.aria-labelledby]="compactLayout() ? 'properties-title' : null"
+      (openedChange)="!$event && closePanel('properties')">
     <aside class="properties-pane" aria-labelledby="properties-title" tabindex="0">
-      <h2 class="pane-heading" id="properties-title">Properties</h2>
+      <div class="pane-heading">
+        <h2 id="properties-title">Properties</h2>
+        @if (compactLayout()) {
+          <button class="ui-button panel-close" type="button" aria-label="Close Properties" cdkFocusInitial (click)="closePanel('properties')">
+            <ui-icon name="close" />
+          </button>
+        }
+      </div>
       @if (!modelVisible() && sketchEditor()?.rightPanelOpen) {
         <ng-container [ngTemplateOutlet]="sketchEditor()?.inspectorPanel()" />
       }
-      @if (modelVisible() && featureEditorOpen() && sketch()?.units) {
+      @if (modelVisible() && featureEditorOpen() && document()?.units) {
         <form
           #featureEditor
           class="feature-editor"
@@ -131,6 +188,9 @@
               Close
             </button>
           </div>
+          @if (fromProfile || operation === 'hole') {
+            <p>Source sketch · {{ selectedSketchName() }}</p>
+          }
           <fieldset [disabled]="busy()">
             <label
               >Operation<select
@@ -157,7 +217,7 @@
               >
               @if (operation === 'extrude') {
                 <label
-                  >Depth ({{ sketch()?.units }})<input
+                  >Depth ({{ document()?.units }})<input
                     type="number"
                     step="any"
                     [(ngModel)]="depth"
@@ -229,8 +289,11 @@
                 <p>
                   {{ edgeId ? 'Edge selected' : 'Select an edge on the displayed base solid.' }}
                 </p>
+                @if (compactLayout()) {
+                  <button class="ui-button" type="button" (click)="closePanel('properties')">Pick an edge</button>
+                }
                 <label
-                  >{{ operation === 'fillet' ? 'Radius' : 'Size' }} ({{ sketch()?.units }})
+                  >{{ operation === 'fillet' ? 'Radius' : 'Size' }} ({{ document()?.units }})
                   <input type="number" step="any" [(ngModel)]="size" name="edgeSize" required />
                 </label>
               }
@@ -263,7 +326,8 @@
         </details>
       }
     </aside>
-  </div>
+    </mat-drawer>
+  </mat-drawer-container>
 
   <footer class="view-status" aria-label="Viewport status">
     @if (!modelVisible()) {

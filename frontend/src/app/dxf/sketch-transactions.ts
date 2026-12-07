@@ -32,11 +32,17 @@ export class SketchTransactions {
     this.session ? this.session.current()?.working : this.documents,
   );
   private readonly source = computed(() => this.target() ?? this.documents);
+  private readonly sketchId = computed(() => this.session?.current()?.sketchId);
   readonly version = computed(() => this.source().snapshot());
   readonly scope = this.version().scope;
-  readonly drawing = computed(() => this.source().drawing());
-  readonly working = computed(() => this.source().drawingOrBlank());
-  readonly finished = computed(() => this.source().sketchFinished());
+  readonly drawing = computed(() => {
+    const id = this.sketchId();
+    if (!id) return this.source().drawing();
+    const entry = this.source().getSketch(id);
+    return entry ? { name: entry.name, sketch: entry.sketch } : null;
+  });
+  readonly working = computed(() => this.drawing() ?? this.source().drawingOrBlank());
+  readonly finished = computed(() => this.drawing()?.sketch.edit_state === 'finished');
   private readonly past: CadDocumentVersion[] = [];
   private readonly future: CadDocumentVersion[] = [];
   private lastEdit?: CadDocumentVersion;
@@ -64,25 +70,33 @@ export class SketchTransactions {
 
   rename(name: string) {
     const version = this.version();
+    if (!this.isCurrent(version) || !name.trim()) return;
     const working = this.working();
-    if (
-      this.isCurrent(version) &&
-      name !== working.name &&
-      this.target()?.replaceSketch({ name, sketch: working.sketch }, version)
-    )
-      this.record(version, false);
+    if (name === working.name) return;
+    const target = this.target()!;
+    const changed = this.drawing()
+      ? target.renameSketch(working.sketch.drawing_id, name, version)
+      : !this.sketchId() && target.createSketch({ name, sketch: working.sketch }, version);
+    if (changed) this.record(version, false);
+  }
+
+  createSketch(name: string, expected = this.version()): boolean {
+    if (!this.isCurrent(expected) || this.sketchId()) return false;
+    if (!this.target()!.createSketch({ name }, expected)) return false;
+    this.record(expected, true);
+    return true;
   }
 
   edit(edit: (draft: Sketch) => void, expected = this.version(), checkpoint = true): boolean {
     if (!this.isCurrent(expected)) return false;
-    const changed = this.target()!.editSketch(
-      (draft) => {
-        edit(draft);
-        synchronizeAnnotations(draft);
-      },
-      expected,
-      this.working(),
-    );
+    const target = this.target()!;
+    const id = this.sketchId();
+    const apply = (draft: Sketch) => {
+      edit(draft);
+      synchronizeAnnotations(draft);
+    };
+    const changed = id ? target.editSketchById(id, apply, expected)
+      : target.editSketch(apply, expected, this.working());
     if (changed) this.record(expected, checkpoint);
     return changed;
   }
@@ -93,6 +107,10 @@ export class SketchTransactions {
     features?: readonly SolidFeature[],
   ): boolean {
     if (!this.isCurrent(expected)) return false;
+    const id = this.sketchId();
+    if (id && (drawing.sketch.drawing_id !== id || expected.document?.active_sketch_id !== id || features)) {
+      return false;
+    }
     const sketch = normalizeSketch(structuredClone(drawing.sketch));
     synchronizeAnnotations(sketch);
     const changed = this.target()!.replaceSketch(
@@ -172,10 +190,15 @@ export class SketchTransactions {
     const previous = from.at(-1);
     if (!previous || current !== this.lastEdit || !this.isCurrent(current)) return false;
     // Keep a renamed sketch's name when undoing or redoing geometry on that sketch.
-    const target =
-      previous.document && current.document?.active_sketch_id === previous.document.active_sketch_id
-        ? { ...previous, document: { ...previous.document, name: current.document.name } }
-        : previous;
+    const id = this.sketchId() ?? previous.document?.active_sketch_id;
+    const drawing = this.drawing();
+    const target = previous.document && drawing && drawing.sketch.drawing_id === id
+      ? { ...previous, document: {
+          ...previous.document,
+          sketches: previous.document.sketches.map((entry) =>
+            entry.sketch.drawing_id === id ? { ...entry, name: drawing.name } : entry),
+        } }
+      : previous;
     if (!this.target()?.restore(target, current)) return false;
     from.pop();
     to.push(current);

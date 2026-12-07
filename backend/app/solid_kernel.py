@@ -12,7 +12,8 @@ from app.dxf.models import Entity
 from app.measurements import GeometryError
 from app.profiles import Boundary, EPSILON, boundaries
 from app.solid_models import (
-    Boolean, DisplayEdge, EdgeFinish, Extrusion, FaceMesh, Hole, ModelRequest, ModelResult, Revolution, SolidSummary,
+    Boolean, DisplayEdge, Extrusion, FaceMesh, Hole, ModelRequest, ModelResult, OwnedFeature,
+    PartModelResult, PartSolidSummary, Revolution, SolidModelRequest, SolidSummary,
 )
 
 KERNEL = 'build123d 0.13.0 / Open CASCADE 8.0.1'
@@ -71,87 +72,125 @@ def _single_solid(shape):
     return solids[0]
 
 
-def replay(request: ModelRequest):
-    sketch = request.sketch
-    if sketch.units is None:
-        raise GeometryError('missing_units', 'Assign sketch units before building solids.')
-    scale = UNITS.Quantity(1, sketch.units).to('mm').magnitude
-    profiles = boundaries(sketch)[0]
-    entities = {e.id: e for e in sketch.entities}
+class FeatureReplayError(GeometryError):
+    def __init__(self, code, message, owned):
+        super().__init__(code, message)
+        self.sketch_id = owned.sketch_id
+        self.feature_id = owned.recipe.id
+
+
+def _history(request):
+    if isinstance(request, ModelRequest):
+        sketch = request.sketch
+        if sketch.units is None:
+            raise GeometryError('missing_units', 'Assign sketch units before building solids.')
+        return [sketch], [OwnedFeature(sketch_id=sketch.drawing_id, recipe=feature) for feature in request.features]
+    return request.sketches, request.features
+
+
+def _circle(entities, entity_id):
+    entity = entities.get(entity_id)
+    if entity is None or entity.type != 'circle' or entity.construction or entity.feature_role == 'reference':
+        raise GeometryError('invalid_hole_circle', 'Choose a nonconstruction circle from the source sketch.')
+    return entity
+
+
+def _revolve_profile(feature, boundary, scale):
+    a, b = (_point(p, scale) for p in feature.axis)
+    direction = (b[0]-a[0], b[1]-a[1], 0)
+    dx, dy, _ = direction
+    axis_length = dist(a, b)
+    if axis_length <= EPSILON:
+        raise GeometryError('invalid_axis', 'The revolution axis is too short.')
+
+    def offset(point):
+        x, y, _ = _point(point, scale)
+        return (dx*(y-a[1]) - dy*(x-a[0])) / axis_length
+
+    offsets = ([offset(boundary.circle.points[0]) - boundary.circle.radius*scale,
+                offset(boundary.circle.points[0]) + boundary.circle.radius*scale] if boundary.circle
+               else [offset(p) for p in boundary.vertices])
+    if min(offsets) < -EPSILON and max(offsets) > EPSILON:
+        raise GeometryError('profile_crosses_axis', 'The revolve profile must stay on one side of the axis.')
+    return revolve(_face(boundary, [], scale), axis=Axis(a, direction), revolution_arc=feature.angle)
+
+
+def _apply_feature(feature, shapes, profiles, entities, scale):
+    if isinstance(feature, (Extrusion, Revolution)):
+        boundary = profiles.get(feature.boundary_id)
+        if boundary is None:
+            raise GeometryError('invalid_boundary', 'Choose a recognized closed profile from the source sketch.')
+        sources = list(boundary.entity_ids)
+        if isinstance(feature, Extrusion):
+            holes = [_circle(entities, eid) for eid in feature.hole_ids]
+            shape = extrude(_face(boundary, holes, scale), amount=feature.depth*scale, dir=(0, 0, 1))
+            return shape, [], [*sources, *feature.hole_ids]
+        return _revolve_profile(feature, boundary, scale), [], sources
+
+    base = shapes[feature.base_id]
+    if isinstance(feature, Hole):
+        circle = _circle(entities, feature.circle_id)
+        bounds = base.bounding_box()
+        height = bounds.max.Z - bounds.min.Z
+        margin = max(.01, 1e-6*height)
+        tool = Solid.make_cylinder(circle.radius*scale, height+2*margin,
+                                   Plane(_point(circle.points[0], scale, bounds.min.Z-margin)))
+        shape = base.cut(tool)
+        if shape is not None and base.volume-shape.volume <= EPSILON:
+            raise GeometryError('hole_misses_solid', 'Move the source circle so the through hole cuts the base solid.')
+        return shape, [feature.base_id], [circle.id]
+    if isinstance(feature, Boolean):
+        tool = shapes[feature.tool_id]
+        shape = {'union': base.fuse, 'subtract': base.cut, 'intersect': base.intersect}[feature.kind](tool)
+        return shape, [feature.base_id, feature.tool_id], []
+
+    solid = _single_solid(base)
+    edge = _edge(solid, feature.edge_id)
+    shape = (solid.fillet(feature.size*scale, [edge]) if feature.kind == 'fillet'
+             else solid.chamfer(feature.size*scale, None, [edge]))
+    return shape, [feature.base_id], []
+
+
+def replay(request: SolidModelRequest):
+    sketches, history = _history(request)
+    by_id = {sketch.drawing_id: sketch for sketch in sketches}
+    scale = UNITS.Quantity(1, sketches[0].units).to('mm').magnitude
+    profiles, entities = {}, {}
     shapes, summaries = {}, []
-
-    def circular(eid):
-        entity = entities.get(eid)
-        if entity is None or entity.type != 'circle' or entity.construction or entity.feature_role == 'reference':
-            raise GeometryError('invalid_hole_circle', 'Choose a nonconstruction circle for the hole.')
-        return entity
-
-    for feature in request.features:
-        parents, sources = [], []
-        if isinstance(feature, (Extrusion, Revolution)):
-            boundary = profiles.get(feature.boundary_id)
-            if boundary is None:
-                raise GeometryError('invalid_boundary', 'Choose a recognized closed sketch profile.')
-            sources = list(boundary.entity_ids)
-            if isinstance(feature, Extrusion):
-                circles = [circular(eid) for eid in feature.hole_ids]
-                sources.extend(feature.hole_ids)
-                shape = extrude(_face(boundary, circles, scale), amount=feature.depth*scale, dir=(0, 0, 1))
-            else:
-                a, b = (_point(p, scale) for p in feature.axis)
-                direction = (b[0]-a[0], b[1]-a[1], 0)
-                dx, dy, _ = direction
-                axis_length = dist(a, b)
-                if axis_length <= EPSILON:
-                    raise GeometryError('invalid_axis', 'The revolution axis is too short.')
-
-                def offset(point):
-                    x, y, _ = _point(point, scale)
-                    return (dx*(y-a[1]) - dy*(x-a[0])) / axis_length
-
-                offsets = ([offset(boundary.circle.points[0]) - boundary.circle.radius*scale,
-                            offset(boundary.circle.points[0]) + boundary.circle.radius*scale] if boundary.circle
-                           else [offset(p) for p in boundary.vertices])
-                if min(offsets) < -EPSILON and max(offsets) > EPSILON:
-                    raise GeometryError('profile_crosses_axis', 'The revolve profile must stay on one side of the axis.')
-                shape = revolve(_face(boundary, [], scale), axis=Axis(a, direction), revolution_arc=feature.angle)
-        else:
-            parents = [feature.base_id]
-            base = shapes[feature.base_id]
-            if isinstance(feature, Hole):
-                circle = circular(feature.circle_id)
-                sources = [circle.id]
-                bounds = base.bounding_box()
-                margin = max(.01, 1e-6*(bounds.max.Z-bounds.min.Z))
-                tool = Solid.make_cylinder(circle.radius*scale, bounds.max.Z-bounds.min.Z+2*margin,
-                                           Plane(_point(circle.points[0], scale, bounds.min.Z-margin)))
-                shape = base.cut(tool)
-                if shape is not None and base.volume-shape.volume <= EPSILON:
-                    raise GeometryError('hole_misses_solid', 'The through hole does not remove material from the base solid.')
-            elif isinstance(feature, Boolean):
-                parents.append(feature.tool_id)
-                tool = shapes[feature.tool_id]
-                shape = {'union': base.fuse, 'subtract': base.cut, 'intersect': base.intersect}[feature.kind](tool)
-            elif isinstance(feature, EdgeFinish):
-                solid = _single_solid(base)
-                edge = _edge(solid, feature.edge_id)
-                shape = (solid.fillet(feature.size*scale, [edge]) if feature.kind == 'fillet'
-                         else solid.chamfer(feature.size*scale, None, [edge]))
-        if isinstance(shape, (list, tuple)):
-            shape = Part(children=shape)
-        shapes[feature.id] = _valid(shape)
-        summaries.append(_summary(feature.id, feature.kind, shape, parents, sources))
+    legacy = isinstance(request, ModelRequest)
+    for owned in history:
+        sketch_id, feature = owned.sketch_id, owned.recipe
+        try:
+            if isinstance(feature, (Extrusion, Revolution)) and sketch_id not in profiles:
+                profiles[sketch_id] = boundaries(by_id[sketch_id])[0]
+            if isinstance(feature, (Extrusion, Hole)) and sketch_id not in entities:
+                entities[sketch_id] = {entity.id: entity for entity in by_id[sketch_id].entities}
+            shape, parents, sources = _apply_feature(feature, shapes, profiles.get(sketch_id),
+                                                      entities.get(sketch_id), scale)
+            if isinstance(shape, (list, tuple)):
+                shape = Part(children=shape)
+            shapes[feature.id] = _valid(shape)
+            summaries.append(_summary(feature.id, feature.kind, shape, parents, sources, None if legacy else sketch_id))
+        except GeometryError as exc:
+            if legacy:
+                raise
+            raise FeatureReplayError(exc.code, str(exc), owned) from exc
+        except (ArithmeticError, RuntimeError, ValueError, TypeError) as exc:
+            if legacy:
+                raise
+            raise FeatureReplayError('kernel_rejected_geometry',
+                                     'Review the source geometry and feature settings.', owned) from exc
     return shapes, summaries
 
 
-def _summary(id, kind, shape, parents, sources):
+def _summary(id, kind, shape, parents, sources, sketch_id=None):
     box = shape.bounding_box()
-    return SolidSummary(id=id, kind=kind, parent_ids=parents, entity_ids=sources,
-                        volumes=len(shape.solids()), volume=shape.volume, surface_area=shape.area,
-                        minimum=tuple(box.min), maximum=tuple(box.max))
+    data = dict(id=id, kind=kind, parent_ids=parents, entity_ids=sources, volumes=len(shape.solids()),
+                volume=shape.volume, surface_area=shape.area, minimum=tuple(box.min), maximum=tuple(box.max))
+    return SolidSummary(**data) if sketch_id is None else PartSolidSummary(**data, sketch_id=sketch_id)
 
 
-def _preview(shape, display_id, summaries, drawing_id=None, revision=None):
+def _preview(shape, display_id, summaries, drawing_id=None, revision=None, **part):
     faces, edges, triangles_total = [], [], 0
     box = shape.bounding_box()
     tolerance = max(.001, dist(tuple(box.min), tuple(box.max)) / 1800)
@@ -169,19 +208,30 @@ def _preview(shape, display_id, summaries, drawing_id=None, revision=None):
         count = 1 if edge.geom_type == GeomType.LINE else 48
         edges.append(DisplayEdge(id=_key(edge, edge.length), length=edge.length,
                                  points=[tuple(edge.position_at(i/count)) for i in range(count+1)]))
-    return ModelResult(drawing_id=drawing_id, revision=revision, kernel=KERNEL, features=summaries,
-                       display_id=display_id, tessellation_tolerance=tolerance, faces=faces, edges=edges)
+    result = PartModelResult if part else ModelResult
+    return result(drawing_id=drawing_id, revision=revision, kernel=KERNEL, features=summaries,
+                  display_id=display_id, tessellation_tolerance=tolerance, faces=faces, edges=edges, **part)
 
 
-def build_preview(request: ModelRequest):
+def build_preview(request: SolidModelRequest):
     shapes, summaries = replay(request)
-    display = request.display_id or request.features[-1].id
-    return _preview(shapes[display], display, summaries, request.sketch.drawing_id, request.sketch.revision)
+    display = request.display_id or summaries[-1].id
+    if isinstance(request, ModelRequest):
+        return _preview(shapes[display], display, summaries, request.sketch.drawing_id, request.sketch.revision)
+    by_id = {sketch.drawing_id: sketch for sketch in request.sketches}
+    sources = [dict(drawing_id=sketch_id, revision=by_id[sketch_id].revision)
+               for sketch_id in dict.fromkeys(feature.sketch_id for feature in request.features)]
+    try:
+        return _preview(shapes[display], display, summaries, document_id=request.document_id,
+                        document_revision=request.document_revision, source_sketches=sources)
+    except GeometryError as exc:
+        owned = next(feature for feature in request.features if feature.recipe.id == display)
+        raise FeatureReplayError(exc.code, str(exc), owned) from exc
 
 
-def step_export(request: ModelRequest):
-    shapes, _ = replay(request)
-    model = shapes[request.display_id or request.features[-1].id]
+def step_export(request: SolidModelRequest):
+    shapes, summaries = replay(request)
+    model = shapes[request.display_id or summaries[-1].id]
     output = BytesIO()
     if not export_step(model, output) or not output.getvalue():
         raise GeometryError('step_export_failed', 'The CAD kernel could not write this STEP model.')

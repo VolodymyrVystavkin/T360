@@ -2,7 +2,7 @@
 
 A full-stack engineering workspace built with **Angular 21 + Angular Material** and **Python FastAPI**. Define a signed dimensional stack, compare worst-case and RSS bounds, and run reproducible Monte Carlo simulations. Results include a histogram, simulated yield, central 95% sample interval, engineering guidance, and JSON export.
 
-The engineering guidance is deterministic and based on calculation results. Sign in with a verified email to open the workbench and save private drawings, 3D feature histories, and tolerance studies to PostgreSQL projects.
+The engineering guidance is deterministic and based on calculation results. Sign in with a verified email to use CAD Workspace at `/cad` and save private multi-sketch parts, ordered 3D feature histories and tolerance studies in PostgreSQL. The existing viewport supports independent XY sketches and exact cross-sketch feature replay. [CAD workspace guide](docs/cad-workspaces.md) [Project compatibility and rollout](docs/accounts.md#project-compatibility-and-rollback)
 
 ## Run locally
 
@@ -59,6 +59,15 @@ Run the browser regression for CAD layout, driven sketches, project creation and
 
 ```bash
 node tests/browser/sketch-regeneration.mjs http://localhost:8080 http://localhost:8025
+node tests/browser/multi-sketch.mjs http://localhost:8080 http://localhost:8025
+```
+
+The multi-sketch run checks cross-sketch holes, driving dimensions, failed rebuilds, save and reopen, and native JSON, DXF and STEP exchange. Supply a fourth argument ending in `.png` to capture the verified 1440 × 900 workspace.
+
+Run the responsive review on the same disposable stack. It renders the requested desktop and touch viewports in Chromium and saves original PNGs and measured layout data. Run with `before` against the baseline build and `after` against the current build.
+
+```bash
+node tests/browser/responsive-layout.mjs http://localhost:8080 http://localhost:8025 dist/responsive-review after
 ```
 
 The Angular production output is `frontend/dist/frontend/browser`. Backend tests cover formulas, signed coefficients, zero variation, repeatability, distribution statistics, histogram conservation, yield, API responses, and input rejection. Frontend tests cover rendering, HTTP payloads, results, error recovery, and invalid specifications.

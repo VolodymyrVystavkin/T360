@@ -145,6 +145,8 @@ export class NativeSketchGraphics {
   readonly engineering = group('Engineering annotations');
   readonly theme = cadTheme();
   private committedSketches?: readonly DocumentSketch[];
+  private readonly committedGroups = new Map<string, { group: Group; sketch?: Sketch; selected?: boolean }>();
+  private selectedId?: string | null;
   private omittedId?: string;
   private readonly committedOrigin = new Vector3(Infinity, Infinity, Infinity);
   private drawing?: SketchDrawing;
@@ -157,27 +159,47 @@ export class NativeSketchGraphics {
     );
   }
 
-  showCommitted(sketches: readonly DocumentSketch[], omit: string | undefined, origin: Vector3) {
-    if (sketches === this.committedSketches && omit === this.omittedId &&
-        this.committedOrigin.equals(origin)) return;
+  showCommitted(sketches: readonly DocumentSketch[], selectedId: string | null, omit: string | undefined, origin: Vector3) {
+    const moved = !this.committedOrigin.equals(origin);
+    if (sketches === this.committedSketches && selectedId === this.selectedId && omit === this.omittedId && !moved) return;
     this.committedSketches = sketches;
+    this.selectedId = selectedId;
     this.omittedId = omit;
     this.committedOrigin.copy(origin);
-    clearGraphics(this.committed);
-    for (const sketch of sketches) {
-      if (sketch.drawing_id === omit) continue;
+    const ids = new Set(sketches.map(({ sketch }) => sketch.drawing_id));
+    for (const [id, render] of this.committedGroups) {
+      if (ids.has(id)) continue;
+      clearGraphics(render.group);
+      this.committed.remove(render.group);
+      this.committedGroups.delete(id);
+    }
+    for (const { sketch, visible } of sketches) {
+      const id = sketch.drawing_id;
+      let render = this.committedGroups.get(id);
+      if (!render) {
+        render = { group: group('Sketch ' + id) };
+        render.group.userData['drawingId'] = id;
+        this.committedGroups.set(id, render);
+        this.committed.add(render.group);
+      }
+      const selected = id === selectedId;
+      render.group.visible = visible && id !== omit;
+      if (!moved && render.sketch === sketch && render.selected === selected) continue;
+      render.sketch = sketch;
+      render.selected = selected;
+      clearGraphics(render.group);
       const hidden = new Set(sketch.hidden_layers);
       const strokes = new SketchStrokes(sketch.units, origin);
       for (const entity of sketch.entities) {
         if (hidden.has(entity.layer)) continue;
+        const reference = entity.construction || entity.feature_role === 'reference';
         strokes.path(entityPath(entity), {
-          color: entity.construction || entity.feature_role === 'reference'
-            ? this.theme.worldZ : this.theme.geometry,
-          width: 1.4,
-          dashed: entity.construction || entity.feature_role === 'reference',
+          color: selected ? this.theme.selected : reference ? this.theme.worldZ : this.theme.geometry,
+          width: selected ? 2 : 1.4,
+          dashed: reference,
         });
       }
-      strokes.draw(this.committed, 10);
+      strokes.draw(render.group, selected ? 11 : 10);
     }
   }
 
@@ -230,5 +252,6 @@ export class NativeSketchGraphics {
 
   dispose() {
     clearGraphics(this.root);
+    this.committedGroups.clear();
   }
 }

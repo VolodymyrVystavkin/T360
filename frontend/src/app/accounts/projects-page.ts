@@ -1,11 +1,16 @@
 import { DatePipe, DecimalPipe } from '@angular/common';
-import { Component, OnInit, computed, inject, output, signal } from '@angular/core';
+import { Component, OnInit, TemplateRef, computed, inject, output, signal, viewChild } from '@angular/core';
 import { FormsModule, NgForm } from '@angular/forms';
+import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { RouterLink } from '@angular/router';
+import { firstValueFrom } from 'rxjs';
 import { AnalysisResult } from '../analysis.service';
+import { CadDocumentStore } from '../cad-document/store';
+import { partPayload, readPartFile } from '../cad-document/project-payload';
 import { downloadText } from '../core/download';
 import { StudyDraft, StudyDrafts } from '../core/workspace-storage';
 import { GeometryStudyReport, GeometryStudyResult } from '../dxf/geometry-study';
+import type { Sketch } from '../dxf/model';
 import { LoadingOverlay } from '../loading/loading-overlay';
 import { LoadingHandle, LoadingService } from '../loading/loading.service';
 import { UiState } from '../ui/state';
@@ -33,19 +38,24 @@ const projectMessages = {
   delete: 'Removing the project and its saved studies…',
   study: 'Loading the selected study…',
   saveStudy: 'Saving the tolerance study…',
+  import: 'Validating the part and creating a project…',
 };
 
 @Component({
   selector: 'personal-projects',
-  imports: [DatePipe, DecimalPipe, FormsModule, GeometryStudyReport, RouterLink, LoadingOverlay, UiState],
+  imports: [DatePipe, DecimalPipe, FormsModule, GeometryStudyReport, RouterLink, LoadingOverlay, MatDialogModule, UiState],
   templateUrl: './projects.html',
   styleUrl: './account.scss',
 })
 export class ProjectsPage implements OnInit {
   readonly workspace = inject(ProjectWorkspace);
+  private readonly documents = inject(CadDocumentStore);
+  readonly part = this.documents.document;
   readonly drafts = inject(StudyDrafts);
   private readonly session = inject(AccountSession);
   private readonly loader = inject(LoadingService);
+  private readonly dialog = inject(MatDialog);
+  private readonly confirmation = viewChild.required<TemplateRef<unknown>>('confirmation');
   readonly visibleLoading = this.loader.visible('projects');
   readonly navigate = output<string>();
   readonly openSketch = output<void>();
@@ -106,7 +116,8 @@ export class ProjectsPage implements OnInit {
       );
     } catch (error) {
       if (action !== 'save' || !this.workspace.saveIssue()) {
-        this.error.set(errorMessage(error, 'Could not update the project. Please try again.'));
+        this.error.set(errorMessage(error, error instanceof Error ? error.message :
+          'Could not update the project. Please try again.'));
       }
     }
   }
@@ -163,11 +174,11 @@ export class ProjectsPage implements OnInit {
     });
   }
 
-  open(project: ProjectSummary, reload = false) {
+  async open(project: ProjectSummary, reload = false) {
     if (
       reload &&
       this.workspace.hasUnsavedWork() &&
-      !window.confirm('Replace the working draft with the latest saved version?')
+      !(await this.confirm('Reload saved version?', 'This replaces the working draft with the latest saved version.', 'Reload'))
     )
       return;
     return this.perform('open', async (operation) => {
@@ -185,6 +196,32 @@ export class ProjectsPage implements OnInit {
     this.navigate.emit('cad');
   }
 
+  exportPart() {
+    const document = this.part();
+    if (document) downloadText(JSON.stringify(partPayload(document)), document.name + '.t360-part.json', 'application/json');
+  }
+
+  importPart(event: Event) {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file || this.loading()) return;
+    if (!file.name.toLowerCase().endsWith('.json') || file.size > 5 * 1024 * 1024) {
+      this.error.set('Choose a native part JSON file up to 5 MiB.');
+      return;
+    }
+    const scope = this.documents.snapshot().scope;
+    return this.perform('import', async () => {
+      const text = await file.text();
+      if (this.documents.snapshot().scope !== scope) return;
+      const part = readPartFile(JSON.parse(text));
+      if (!(await this.workspace.importPart(part.document))) return;
+      this.activeFields();
+      this.notice.set('Part imported as a new project.');
+      await this.refreshLists();
+    });
+  }
+
   save(form: NgForm) {
     if (form.invalid || !this.workspace.details()?.name.trim()) return;
     return this.perform('save', async () => {
@@ -192,14 +229,28 @@ export class ProjectsPage implements OnInit {
     });
   }
 
-  remove(project: Project) {
-    if (!window.confirm(`Permanently delete ${project.name} and its saved studies?`)) return;
+  async remove(project: Project) {
+    if (!(await this.confirm('Delete project?', `This permanently deletes ${project.name} and its saved studies.`, 'Delete'))) return;
     return this.perform('delete', async () => {
       if (!(await this.workspace.remove(project))) return;
       this.activeFields();
       this.notice.set('Project deleted.');
       await this.refreshLists();
     });
+  }
+
+  private async confirm(title: string, message: string, action: string) {
+    const dialog = this.dialog.open(this.confirmation(), {
+      data: { title, message, action },
+      width: '440px',
+      maxWidth: 'calc(100vw - 32px)',
+      maxHeight: 'calc(100dvh - 32px)',
+      ariaLabelledBy: 'project-confirm-title',
+      ariaDescribedBy: 'project-confirm-message',
+      ariaModal: true,
+      role: 'alertdialog',
+    });
+    return (await firstValueFrom(dialog.afterClosed())) === true;
   }
 
   chooseStudy(kind: StudyDraft['kind'] | '') {
@@ -212,6 +263,7 @@ export class ProjectsPage implements OnInit {
     const draft = this.drafts.items().find((item) => item.kind === this.studyChoice);
     if (!project || !draft || form.invalid || !this.studyName.trim()) return;
     return this.perform('saveStudy', async () => {
+      const source = draft.kind === 'stack' ? undefined : this.workspace.studySource((draft.input as { sketch?: Sketch }).sketch);
       const saved = await this.session.request<SavedStudy>(
         'POST',
         `${projectsPath}/${project.id}/studies`,
@@ -220,6 +272,7 @@ export class ProjectsPage implements OnInit {
           name: this.studyName,
           input: draft.input,
           project_revision: project.revision,
+          ...(source ? { source } : {}),
         },
         true,
       );

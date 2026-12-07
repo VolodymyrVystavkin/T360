@@ -80,3 +80,15 @@ def test_parallel_perpendicular_concentric_and_radius_use_supported_subgeometry(
     assert changed['leg']['points'][1][0] == pytest.approx(changed['leg']['points'][0][0], abs=1e-7)
     assert changed['inner']['points'][0] == pytest.approx([20, 20])
     assert changed['inner']['radius'] == pytest.approx(3)
+
+
+@pytest.mark.parametrize('kind,constraint,target', [('circle', 'diameter', 30), ('arc', 'radius', 15)])
+def test_a_radial_size_edit_preserves_free_center_and_arc_angles(kind, constraint, target):
+    profile = {'id': 'hole', 'type': kind, 'points': [[50, 30]], 'radius': 10, 'start_angle': 17, 'end_angle': 147}
+    result = solve({'units': 'mm', 'entities': [profile]}, [
+        {'id': 'size', 'kind': constraint, 'refs': [{'entity_id': 'hole'}], 'value': target},
+    ])
+    changed, = result['changed_entities']
+    assert changed['radius'] == pytest.approx(15, abs=1e-8)
+    assert changed['points'] == [[50, 30]]
+    assert (changed['start_angle'], changed['end_angle']) == (17, 147)

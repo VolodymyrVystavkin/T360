@@ -439,9 +439,7 @@ describe('T360 application routing', () => {
     expect(editor.sketch.entities).toEqual([line]);
     expect(editor.sketch.annotations).toEqual([]);
     expect(editor.selectedCount).toBe(0);
-    expect(editor.canUndo).toBe(true); // The current session unlocked a finished sketch.
-    editor.undo();
-    expect(editor.finished).toBe(true);
+    expect(editor.finished).toBe(false);
     expect(editor.canUndo).toBe(false);
     expect(documents.snapshot()).toBe(before);
   });
@@ -450,13 +448,13 @@ describe('T360 application routing', () => {
     const { fixture, router, http, nextRequest, verifiedNavigation } = setup();
     await verifiedNavigation(router.navigateByUrl('/cad'));
     const root: HTMLElement = fixture.nativeElement;
-    const saved: Project = {
+    const saved = {
       id: 'open-sketch', name: 'Open sketch project', description: '', revision: 3, updated_at: '',
       project_data: { drawing_name: 'Open sketch', sketch: emptySketch(), features: [] },
-    };
+    } satisfies Project;
     const url = `${projectsPath}/${saved.id}`;
     const open = TestBed.inject(ProjectWorkspace).open(saved.id);
-    (await nextRequest(url)).flush(saved);
+    (await nextRequest(url + '?payload_version=2')).flush(saved);
     await open;
     await fixture.whenStable();
     const openSketch = () => button(root.querySelector('workbench-header')!, 'Open Sketch').click();
@@ -472,7 +470,7 @@ describe('T360 application routing', () => {
     button(ribbon, 'Save Sketch').click();
     const save = await nextRequest(url);
     expect(save.request.method).toBe('PUT');
-    expect(save.request.body.project_data.sketch).toMatchObject({
+    expect(save.request.body.project_data.document.sketches[0].sketch).toMatchObject({
       drawing_id: saved.project_data.sketch!.drawing_id, edit_state: 'editing',
       entities: [{ type: 'line', points: [[0, 0], [25, 0]] }],
     });
@@ -551,7 +549,7 @@ describe('T360 application routing', () => {
       return control;
     });
     open.click();
-    (await nextRequest(projectsPath + '/saved-plate')).flush(saved);
+    (await nextRequest(projectsPath + '/saved-plate?payload_version=2')).flush(saved);
     (await nextRequest(studyUrl)).flush([]);
     await fixture.whenStable();
     expect(router.url).toBe('/projects');
@@ -592,7 +590,10 @@ describe('T360 application routing', () => {
     expect(editor().selected).toBe(circle.id);
 
     await verifiedNavigation(router.navigateByUrl('/reports'));
-    const current = TestBed.inject(CadDocumentStore).drawing()!.sketch;
+    const document = TestBed.inject(CadDocumentStore);
+    const current = document.drawing()!.sketch;
+    const other = document.createSketch({ name: 'Unrelated sketch' })!;
+    expect(document.drawing()?.sketch.drawing_id).toBe(other);
     const measurement: Measurement = {
       id: 'test-measurement', recipe: { kind: 'diameter', entity_ids: [circle.id] },
       drawing_id: current.drawing_id, drawing_revision: current.revision, entity_ids: [circle.id],
@@ -611,6 +612,7 @@ describe('T360 application routing', () => {
     expect(router.url).toBe('/cad');
     expect(editor().selected).toBe(circle.id);
     expect(editor().geometryMeasurement).toEqual(measurement);
+    expect(editor().sketch.drawing_id).toBe(current.drawing_id);
   });
 
   it('keeps protected content on resource 403 and clears private drafts after a protected 401', async () => {

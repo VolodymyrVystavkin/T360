@@ -9,7 +9,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request, Response
 from starlette.concurrency import run_in_threadpool
 
-from app.solid_models import ModelRequest, ModelResult
+from app.solid_models import MAX_PART_BYTES, ModelResult, PartModelRequest, PartModelResult, SolidModelRequest
 
 router = APIRouter(prefix='/api/v1/solids', tags=['Solid modeling'])
 MAX_STEP_BYTES = 5*1024*1024
@@ -33,14 +33,20 @@ def _worker(operation, **payload):
     return wire['result']
 
 
-@router.post('/model', response_model=ModelResult)
-def model(request: ModelRequest):
-    return _worker('build', model=request.model_dump())
+def _model_payload(request: SolidModelRequest):
+    if isinstance(request, PartModelRequest) and len(request.model_dump_json().encode()) > MAX_PART_BYTES:
+        raise HTTPException(413, detail={'code': 'part_size_limit', 'message': 'Part requests must be under 5 MiB.'})
+    return request.model_dump()
+
+
+@router.post('/model', response_model=PartModelResult | ModelResult)
+def model(request: SolidModelRequest):
+    return _worker('build', model=_model_payload(request))
 
 
 @router.post('/export-step')
-def export_model(request: ModelRequest):
-    data = base64.b64decode(_worker('export', model=request.model_dump()))
+def export_model(request: SolidModelRequest):
+    data = base64.b64decode(_worker('export', model=_model_payload(request)))
     return Response(data, media_type='model/step',
                     headers={'Content-Disposition': 'attachment; filename="t360-model.step"'})
 

@@ -86,6 +86,22 @@
   letter-spacing: -0.012em;
 }
 
+@media (pointer: coarse) {
+  .mobile-toggle,
+  .nav-link,
+  .primary-nav .nav-link,
+  .link-group a,
+  .account-panel a,
+  .account-panel button,
+  .primary-button {
+    min-block-size: var(--touch-target);
+  }
+
+  .mobile-toggle {
+    min-inline-size: var(--touch-target);
+  }
+}
+
 .nav-link {
   border-radius: var(--radius-sm);
   cursor: pointer;
@@ -211,8 +227,8 @@
 
   .mobile-toggle {
     display: inline-flex;
-    width: 44px;
-    min-height: 44px;
+    width: var(--touch-target);
+    min-height: var(--touch-target);
   }
 
   .navigation {
@@ -240,7 +256,7 @@
 
   .primary-nav .nav-link {
     width: 100%;
-    min-height: 46px;
+    min-height: var(--touch-target);
     justify-content: space-between;
     padding-inline: 0;
     border-radius: 0;

@@ -19,6 +19,7 @@ export interface RibbonState {
   canUndo: boolean;
   canRedo: boolean;
   hasUnits: boolean;
+  importInEditor: boolean;
 }
 
 export type RibbonAction =
@@ -152,7 +153,7 @@ export class SketchRibbon {
         action('browser', 'Tools & layers', 'layers', true, { ...view, active: state.browserOpen }),
         action('inspector', 'Properties panel', 'settings', true, { ...view, active: state.propertiesOpen }),
         action('analyze', 'Analyze Tolerances', 'analysis', idle, drawing),
-        action('importDxf', 'Import DXF', 'import', idle, drawing),
+        action('importDxf', 'Import DXF', 'import', idle, { ...drawing, visible: state.importInEditor }),
         action('exportDxf', 'Export DXF', 'export', idle && state.hasUnits, drawing),
       ],
     }];

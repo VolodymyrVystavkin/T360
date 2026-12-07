@@ -19,7 +19,7 @@
           : workspace === 'settings'
             ? 'Workspace settings'
             : activeAnalysisTab === 'cad'
-              ? cad.drawing()?.name || 'No drawing open'
+              ? cad.analysisDrawing()?.name || 'No drawing open'
               : 'Manual dimensional stack')
   "
   (workspaceChange)="switchWorkspace($event)"
@@ -81,7 +81,7 @@
     } @else if (workspace === 'reports') {
       @defer (on immediate) {
         <engineering-reports
-          (openSketch)="openCadSketch()"
+          (openSketch)="openCadSketch($event)"
           (openAnalysis)="openCadAnalysis()"
         />
       } @placeholder {
@@ -91,7 +91,7 @@
       }
     } @else if (workspace === 'dimensions') {
       @defer (on immediate) {
-        <annotation-workspace (openSketch)="openCadSketch()" />
+        <annotation-workspace (openSketch)="openCadSketch($event)" />
       } @placeholder {
         <t360-deferred-loader message="Opening dimensions and GD&amp;T…" variant="sketch" />
       } @error {
@@ -112,7 +112,7 @@
           @if (activeAnalysisTab === 'cad') {
             <div id="cad-analysis-panel" role="tabpanel" aria-labelledby="cad-tab">
               @if (cad.draft()) {
-                <cad-features (openEditor)="openCadSketch()" />
+                <cad-features (openEditor)="openCadSketch($event)" />
               } @else {
                 <ui-state
                   title="Bring your drawing into analysis"
@@ -135,8 +135,8 @@
                       </div>
                       <span class="muted">Use one consistent unit for all dimensions</span>
                     </div>
-                    <div class="table-scroll">
-                      <table>
+                    <div class="table-scroll" role="region" aria-label="Tolerance stack component inputs">
+                      <table class="stack-table">
                         <thead>
                           <tr>
                             <th scope="col">Component</th>
@@ -150,7 +150,7 @@
                         <tbody>
                           @for (component of input.components; track $index; let i = $index) {
                             <tr>
-                              <td>
+                              <td class="stack-name">
                                 <span class="row-number">{{ i + 1 }}</span
                                 ><input
                                   matInput
@@ -162,6 +162,7 @@
                                 />
                               </td>
                               <td>
+                                <span class="stack-mobile-label" aria-hidden="true">Nominal</span>
                                 <input
                                   matInput
                                   type="number"
@@ -175,6 +176,7 @@
                                 />
                               </td>
                               <td>
+                                <span class="stack-mobile-label" aria-hidden="true">± Tolerance</span>
                                 <input
                                   matInput
                                   type="number"
@@ -188,6 +190,7 @@
                                 />
                               </td>
                               <td>
+                                <span class="stack-mobile-label" aria-hidden="true">Coefficient</span>
                                 <input
                                   matInput
                                   type="number"
@@ -200,7 +203,7 @@
                                   max="1000"
                                 />
                               </td>
-                              <td>
+                              <td class="stack-parameters">
                                 <details class="stack-variation">
                                   <summary>Parameters</summary>
                                   <label
@@ -272,7 +275,7 @@
                                   }
                                 </details>
                               </td>
-                              <td>
+                              <td class="stack-remove">
                                 <button
                                   mat-button
                                   type="button"
@@ -380,7 +383,7 @@
                       <p class="eyebrow">Analysis results</p>
                       <h2>Understand your tolerance stack.</h2>
                     </div>
-                    <div>
+                    <div class="result-actions">
                       <button mat-stroked-button (click)="exportResult('csv')">Export CSV</button>
                       <button mat-stroked-button (click)="exportResult()">Export JSON</button>
                     </div>

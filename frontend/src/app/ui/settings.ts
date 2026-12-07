@@ -42,7 +42,7 @@ import { UiPreferences } from './preferences';
     :host {
       display: block;
       max-width: 900px;
-      padding: 32px;
+      padding: var(--space-6);
       margin: auto;
     }
     h1 {
@@ -70,6 +70,12 @@ import { UiPreferences } from './preferences';
     }
     [role='alert'] {
       color: var(--error-text);
+    }
+    @media (max-width: 639px) {
+      :host { padding: var(--space-4); }
+    }
+    @media (pointer: coarse) {
+      label { min-block-size: var(--touch-target); }
     }
   `,
 })

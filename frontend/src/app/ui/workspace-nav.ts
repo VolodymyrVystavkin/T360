@@ -1,10 +1,10 @@
-import { Component, input, output } from '@angular/core';
+import { Component, ElementRef, afterRenderEffect, input, output, viewChild } from '@angular/core';
 import { UiIcon } from './icon';
 
 @Component({
   selector: 'workspace-nav',
   imports: [UiIcon],
-  template: `<nav aria-label="Main navigation">
+  template: `<nav #navigation aria-label="Main navigation">
     @for (item of items; track item.id) {
       <button
         type="button"
@@ -60,7 +60,7 @@ import { UiIcon } from './icon';
       inline-size: 20px;
       block-size: 20px;
     }
-    @media (max-width: 639px) {
+    @media (max-width: 1100px) {
       :host {
         border-inline-end: 0;
         border-block-end: 1px solid var(--border);
@@ -74,7 +74,7 @@ import { UiIcon } from './icon';
       }
       button {
         flex: 1 0 max-content;
-        min-block-size: 44px;
+        min-block-size: var(--touch-target);
         flex-direction: row;
         padding-inline: var(--space-2);
         white-space: nowrap;
@@ -89,6 +89,18 @@ import { UiIcon } from './icon';
 export class WorkspaceNav {
   workspace = input('tolerance');
   navigate = output<string>();
+  private readonly navigation = viewChild.required<ElementRef<HTMLElement>>('navigation');
+
+  constructor() {
+    afterRenderEffect(() => {
+      this.workspace();
+      const navigation = this.navigation().nativeElement;
+      if (navigation.scrollWidth > navigation.clientWidth) {
+        navigation.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+    });
+  }
+
   protected readonly items = [
     { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
     { id: 'projects', label: 'Projects', icon: 'folder' },

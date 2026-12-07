@@ -1,18 +1,19 @@
 # Engineering Workbench — System Architecture
 
-**Status:** Proposed architecture for review  
-**Updated:** 2026-12-05
+**Status:** Implemented CAD baseline with proposed extensions
+
+**Updated:** 2026-12-06
 
 **Scope:** Native sketch and solid modeling, DXF and STEP exchange, tolerance analysis, engineering evidence agents, and optional CFD/GPU workflows.
 
-> This document defines the proposed technical design. `PROJECT_PLAN.md` defines the delivery requirements; `AGENTS.md` defines instructions for coding agents; Architecture Decision Records (ADRs) record approved decisions. Where those documents disagree, do not silently override them: open an issue or ADR for review.
+> The CAD implementation follows ADR-011. The engineering agent and simulation sections describe proposals. `PROJECT_PLAN.md` tracks delivery and verification, `AGENTS.md` guides repository work, and `ADR.md` records accepted decisions.
 
 ## 1. Goals and non-goals
 
 ### Goals
 
-1. Provide an Angular browser application to **import, view, draw, edit, measure, and export 2D DXF drawings**.
-2. Keep an **editable, versioned internal sketch model** separate from DXF interchange data.
+1. Create, edit and measure native sketches beside solids in the CAD viewport at `/cad`.
+2. Preserve native sketch geometry, constraints and feature history in versioned project data. Offer DXF as optional 2D interchange.
 3. Provide a validated Python tolerance-analysis service with worst-case, RSS, and seeded Monte Carlo calculations.
 4. Convert **explicitly selected, validated closed 2D profiles** into parametric 3D solids using build123d/OpenCASCADE; support STEP import/export.
 5. Render 3D models with Three.js using tessellated meshes while keeping precise engineering geometry on the backend.
@@ -44,16 +45,15 @@
 | Frontend | Angular + TypeScript | Routes, forms, application state, project UI | Weeks 1–2 |
 | UI | Angular Material | Toolbars, dialogs, property panels, tables | Weeks 1–2 |
 | Sketch interaction | Angular + Three.js | Work-plane selection, sketch commands and presentation in the persistent CAD viewport | ADR-011 |
-| DXF preview | Optional `vagran/dxf-viewer` | Reference viewer for supported DXF entities; not an editor | DXF MVP evaluation |
 | Backend | FastAPI + Pydantic | Typed REST endpoints, uploads, errors, schemas | Week 1 |
 | DXF I/O | ezdxf | Read/write DXF entities, layers, annotations | DXF MVP |
 | 2D geometry | NumPy, Shapely where appropriate | Geometric predicates, distances, intersections | Weeks 1–2 |
-| Constraints | SymPy + SciPy | Constraint expressions and numerical solving | Week 2 |
+| Constraints | SciPy + NumPy | Connected geometric solves and rank diagnostics | Implemented |
 | Units | Pint | Dimensional analysis and conversion | Week 1 |
 | Tolerance analysis | NumPy + SciPy | Worst-case, RSS, Monte Carlo, optimization | Weeks 1–2 |
 | Parametric 3D | build123d on OpenCASCADE/OCCT | B-Rep solids, booleans, volumes, STEP I/O | Weeks 3–4 |
 | CAD visualization | Three.js | One scene for exact-kernel tessellation, sketch curves, reference geometry and previews | ADR-011 |
-| Database | PostgreSQL (proposed) | Projects, revisions, entities, audit metadata | Add when needed |
+| Database | PostgreSQL | User projects, optimistic revision checks and study records | Implemented |
 | File storage | Local managed directory initially; object storage later | DXF, STEP, mesh, reports | Progressive |
 | Background work | Bounded worker process; Celery + Redis if needed | CAD/CFD jobs, cancellation, resource caps | Weeks 3–6 |
 | Agent orchestration | LangGraph | Planning, tool routing, checkpoints, approval | Week 5 |
@@ -62,9 +62,11 @@
 | GPU experiments | NVIDIA Warp, optional PhysicsNeMo | Measured acceleration or surrogate experiments | Week 7 |
 | Deployment | Docker Compose, reverse proxy | Reproducible local development and deployment | Progressive |
 
-**Decision status:** The technologies above are recommendations, not proof that an ADR has been accepted. Review dependency licenses and versions before adoption. In particular, do not assume a DXF viewer supports every entity or that a mesh round-trips to exact B-Rep geometry.
+Consult the ADRs and package manifests for adopted technologies and the release audit for applicable distribution terms. [Dependency audit](docs/compliance/dependency-license-audit.md)
 
 ## 4. Logical architecture
+
+The diagram includes the proposed agent and simulation paths alongside the implemented CAD and engineering services.
 
 ```mermaid
 flowchart TB
@@ -98,84 +100,29 @@ flowchart TB
 
 The CAD document is the source for Sketch, Model, project persistence and analysis. The backend validates native geometry and handles DXF interchange. DXF imports report unsupported semantics.
 
-## 5. Repository layout
+## 5. Current CAD repository boundaries
 
-```text
-engineering-workbench/
-├── AGENTS.md
-├── ARCHITECTURE.md
-├── PROJECT_PLAN.md
-├── README.md
-├── compose.yaml
-├── frontend/
-│   ├── package.json
-│   └── src/app/
-│       ├── core/
-│       │   ├── api/
-│       │   └── state/
-│       ├── features/
-│       │   ├── dxf-editor/
-│       │   │   ├── components/
-│       │   │   ├── tools/
-│       │   │   ├── models/
-│       │   │   └── services/
-│       │   ├── tolerance/
-│       │   ├── cad-viewer/
-│       │   ├── projects/
-│       │   └── agent-chat/
-│       └── shared/
-├── backend/
-│   ├── pyproject.toml
-│   ├── app/
-│   │   ├── main.py
-│   │   ├── api/
-│   │   │   ├── drawings.py
-│   │   │   ├── sketches.py
-│   │   │   ├── tolerance.py
-│   │   │   ├── cad.py
-│   │   │   ├── jobs.py
-│   │   │   └── agents.py
-│   │   ├── schemas/
-│   │   ├── services/
-│   │   │   ├── dxf/
-│   │   │   ├── sketch/
-│   │   │   ├── tolerance/
-│   │   │   ├── cad/
-│   │   │   └── simulation/
-│   │   ├── agents/
-│   │   │   ├── graph.py
-│   │   │   ├── state.py
-│   │   │   ├── tools/
-│   │   │   └── prompts/
-│   │   ├── persistence/
-│   │   └── security/
-│   └── tests/
-│       ├── dxf/
-│       ├── sketch/
-│       ├── tolerance/
-│       ├── cad/
-│       └── agents/
-├── docs/
-│   ├── adr/
-│   ├── logs/
-│   ├── api/
-│   ├── provenance/
-│   └── validation/
-├── examples/
-│   ├── dxf/
-│   ├── tolerance/
-│   └── cad/
-└── scripts/
-```
+| Current files | Responsibility and disposition |
+|---|---|
+| `frontend/src/app/app.routes.ts`, `workspace-paths.ts`, `workbench.{ts,html}`, `ui/workspace-nav.ts` | **Keep.** The verified workbench has one CAD navigation destination at `/cad`. `/sketch` and `/dxf` open Sketch, while `/3d` and `/3d-model` open Model in the same workspace. The Workbench keys the CAD component to the account and project scope. Changing modes inside that scope keeps the viewport mounted. |
+| `frontend/src/app/solid/workspace.{ts,html,scss}`, `workspace-state.ts`, `view-orientations.ts`, `view-cube.ts` | **Keep the workspace and camera behavior. Refactor coordination.** The workspace controller holds Model, Inspect, plane selection, Sketch, feature configuration and feature preview as internal modes. The ViewCube has a Canvas 2D navigation widget. It draws orientation controls independently of the CAD render surface. |
+| `frontend/src/app/solid/viewport.ts`, `engineering-references.ts`, `sketch-graphics.ts`, `sketch-previews.ts`, `sketch-annotations.ts` | **Keep and extend.** The viewport owns scene and renderer lifetime, pointer dispatch, a single active camera with the corresponding controls, and scene resource cleanup. Projection changes may replace the camera and reconnect controls. Native sketch groups display committed and active geometry, construction, selection, control points, previews, snaps, dimensions, constraints and engineering marks. Solid and XY reference geometry share the scene. The feature form selects a recognized closed profile by ID. A dedicated profile highlight remains open. |
+| `frontend/src/app/cad-document/{model,store,project-payload,work-plane,release-one}.ts`, `core/workspace-storage.ts`, `cad-draft.service.ts` | **Keep.** The store owns immutable part snapshots and ordered, owned feature recipes. Sketch editing stages a targeted copy with guarded publication. Account and project scope keep drafts separate from scratch. The legacy reader migrates old data in memory. Engineering APIs use one explicitly identified sketch for each request. |
+| `frontend/src/app/dxf/{model,drawing-tools,snapping,line-edit,geometry-validation,sketch-workspace,sketch-transactions,sketch-edit-session,sketch-file-storage,annotations,dimension-paths}.ts` | **Migrate the native modules.** These files implement the native model, precision input, tools, snapping, measurement geometry, staged history and native JSON. Their historical directory name does not imply DXF conversion. Move the reusable code behind a native sketch boundary and preserve its types, schema and semantic behavior. |
+| `frontend/src/app/dxf/sketch-editor.{ts,html,scss}`, `sketch-ribbon.ts`, `constraint-panel.{ts,html}`, `geometry-api.ts`, `frontend/src/app/ui/cad-ribbon.{ts,html,scss}` | **Refactor.** The deferred and reused `SketchEditor` exposes commands and browser, property, status and viewport templates. It has no drawing canvas. The Model and Sketch panes currently mount separate instances of the same ribbon component. Sketch entity IDs, solid picks and annotation selections also have distinct presentation state. The target is one mounted contextual ribbon and one selection owner operating on typed native references. |
+| `frontend/src/app/gdt/{model,presentation,workspace}.ts`, `cad-features.*`, `ui/reports.ts`, `backend/app/{gdt_api,geometry_api,measurements,cad_analysis,tolerance}.py` | **Keep.** Exact native references support tolerance extraction, geometry witnesses, reports and structural GD&T validation. The GD&T workspace edits document records. Its viewport marks are derived by the shared sketch annotation renderer. |
+| `frontend/src/app/accounts/{projects,projects-page}.ts`, `backend/app/accounts/projects.py` | **Keep.** New empty project and Create project from current draft are distinct actions. Project saves send a revision token and return a visible save status. Verified user scope and the authenticated project API control reads and writes. |
+| `frontend/src/app/solid/model.ts`, `backend/app/{solid_models,solid_kernel,solid_api,constraints,profiles}.py`, `backend/app/dxf/{models,api}.py` | **Keep.** One XY native sketch schema feeds recognition, SciPy constraints and typed feature recipes. build123d/OpenCASCADE returns exact properties and display tessellation. ezdxf runs at the DXF boundary. The frontend exchange requests are currently issued by the native editor and can move behind a dedicated exchange adapter. |
+| Legacy `DxfEditor`, Konva stage, Konva dimension renderer and standalone editor layout | **Retired.** These have no production source or npm manifest and lockfile entries. References in historical ADRs and migration notes describe the earlier implementation. |
 
-Directories are planned boundaries, not a requirement to create empty packages on Day 1. Add code only when the corresponding feature is implemented.
+The public landing preview and the ViewCube serve different purposes and have separate presentation code. The landing preview uses its own renderer outside the CAD route. Within `/cad`, all editable geometry uses `SolidViewport`.
 
 ## 6. Native sketch editing and DXF interoperability
 
 ### 6.1 User workflow
 
-1. Start or edit an XY sketch inside `/cad`. The viewport saves the model camera, aligns to the sketch plane and presents sketch tools beside the Model Browser and Properties area.
-2. Commands edit a staged native CAD document and have a scoped undo history. Finish and Save publish validated geometry. Cancel discards the draft and restores the prior model view.
+1. Select Top to look down on world XY in orthographic projection. Use Start 2D Sketch and select XY, or Edit Sketch to open the existing drawing. The viewport saves the model camera, aligns to XY and displays sketch tools beside the Model Browser and Properties area.
+2. Commands edit a staged native document with its own undo history. Finish Sketch validates and commits to the working document. Save Sketch also saves the open project. Cancel Sketch and leaving the CAD workspace discard the staged edit. Returning to Model restores the model camera.
 3. Model displays committed sketches alongside solid bodies. Profile inspection enables modeling from recognized closed profiles. The exact kernel replays feature recipes and returns display geometry.
 4. Optional DXF import uses FastAPI and ezdxf to normalize supported entities. DXF export derives interchange output from native geometry and reports unsupported semantics.
 
@@ -187,32 +134,11 @@ Directories are planned boundaries, not a requirement to create empty packages o
 
 ### 6.3 Native sketch data model
 
-A normalized sketch revision includes:
+The schema-2 browser `CadDocument` contains a document ID, name, content revision, stable part units, sketches, an active sketch ID, ordered recipes with source sketch IDs, and parameter metadata. Each sketch entry carries its name, visibility and a native schema-1 `Sketch`. The sketch holds its own `drawing_id`, revision, `edit_state`, XY plane, units, geometry, layers, constraints, annotations, GD&T and optional DXF import metadata. Native entity kinds are `line`, `circle`, `arc` and `polyline`. Rectangles and regular polygons use closed polylines. Circles and arcs retain analytic radii and angles. [Document model](frontend/src/app/cad-document/model.ts) [Sketch model](frontend/src/app/dxf/model.ts)
 
-- `project_id`, `sketch_id`, `revision_id`, `schema_version`, and `units`.
-- Stable `entity_id`, `type`, geometry parameters, `layer_id`, style, and source DXF handle when available.
-- Explicit dimensional constraints and geometric constraints **separate** from rendered dimension annotations.
-- Coordinate system, drawing plane, origin, and transformations.
-- Source provenance, warnings, unsupported entities, and import metadata.
-- An append-only revision history and command log or snapshots for undo/redo and audit.
+The browser reader migrates schema-1 drafts and folds `finishedSketchIds` into each native sketch's `edit_state`. A read leaves the original draft in storage until the next write. Selection updates the tab draft without advancing the part revision or changing recipe order. Targeted edit sessions publish one sketch using a scope-bound content token. The Model Browser supports selection, editing, names, visibility, duplication and guarded deletion. [Document operations](frontend/src/app/cad-document/store.ts) [Sketch edit session](frontend/src/app/dxf/sketch-edit-session.ts)
 
-Illustrative API payload:
-
-```json
-{
-  "schema_version": 1,
-  "units": "mm",
-  "plane": "XY",
-  "entities": [
-    {"id": "line-1", "type": "line", "layer": "geometry", "start": [0, 0], "end": [100, 0]},
-    {"id": "circle-1", "type": "circle", "layer": "geometry", "center": [50, 30], "radius": 10}
-  ],
-  "constraints": [],
-  "warnings": []
-}
-```
-
-The example is a sketch payload, **not** a complete DXF document. DXF import must preserve or report units and relevant entity metadata. Units absent in a DXF must trigger an explicit user choice rather than a silent millimeter assumption.
+Projects saves the complete schema-2 document in a version-2 envelope. The existing owner-scoped JSONB row keeps its independent optimistic revision. A `GET` with `payload_version=2` reads legacy and part rows. The client maps legacy drawings into an in-memory part with the project UUID and preserves native IDs, revisions and ordered recipes. An explicit save serializes that part. Part JSON files use the same envelope. DXF import stages one additional sketch and validates its units against the part. [Project payload](frontend/src/app/cad-document/project-payload.ts) [Project API](backend/app/accounts/projects.py) [ADR-012](ADR.md#adr-012--versioned-multi-sketch-parts-and-ordered-replay)
 
 ### 6.4 Geometry and editor correctness
 
@@ -226,23 +152,23 @@ The example is a sketch payload, **not** a complete DXF document. DXF import mus
 
 ### Shared native viewport
 
-`frontend/src/app/solid/viewport.ts` owns the single Three.js scene, renderer, camera and pointer dispatch. `frontend/src/app/solid/workspace-state.ts` controls editing mode independently of camera orientation and projection. `frontend/src/app/cad-document/` owns work-plane association and committed geometry. `frontend/src/app/dxf/sketch-edit-session.ts` and `sketch-transactions.ts` stage validated native commands and undo history.
+The viewport maps pointer positions from CSS pixels to normalized device coordinates. The active camera ray intersects world XY at the scene's floating origin. Translation back to world coordinates and conversion from millimeters produce sketch-local coordinates. Snap tolerances and selection operate against exact entities. A reverse camera projection positions dimension labels and controls. Angular templates provide the precision input and labels, while Three.js tessellation remains a display product. [Viewport](frontend/src/app/solid/viewport.ts) [Work plane](frontend/src/app/cad-document/work-plane.ts)
 
-Screen pixels convert to normalized device coordinates. The camera ray intersects world XY, including the viewport's floating-origin offset. The result is converted from kernel millimeters to sketch-local units. Solid faces and edges, committed and active sketches, construction geometry, dimension leaders, constraints, annotations, selection and command previews occupy distinct scene groups. Labels, exact input and controls can use projected DOM elements. Model display meshes have no write path to the CAD document. [ADR-011](ADR.md#adr-011--native-sketches-in-the-persistent-cad-scene)
+During Sketch, the viewport routes primary pointer events to the sketch command, reserves pan and zoom, and suspends orbit and solid picking. It keeps committed groups keyed by drawing ID, highlights the selected sketch and substitutes staged geometry for the current edit. One renderer and scene span both modes, even when projection changes replace the active camera. Browser checks exercise this identity. Unit tests cover floating origin, units, pointer ownership, resource cleanup and camera restoration. [ADR-011](ADR.md#adr-011--native-sketches-in-the-persistent-cad-scene) [Viewport tests](frontend/src/app/solid/viewport.spec.ts)
 
-### 6.5 Implemented annotation subset (2026-11-10)
+### 6.5 Implemented annotation subset
 
 See [ADR-001](ADR.md) and the [annotation guide](docs/annotations.md). The original annotation increment used Angular/Konva and FastAPI/ezdxf. The annotation model and validation remain in `frontend/src/app/dxf/` and `backend/app/dxf/`. ADR-011 replaces its rendering method.
 
 The native schema now has separate `entities` and `annotations`, explicit deduplicated `layers`, and persistent `hidden_layers`. Every drawing includes `Geometry` and `ASME Y14.5`. The latter is a dedicated annotation layer, not a claim of ASME certification. Legacy browser sketches receive default empty annotation state during load.
 
-Annotations have stable IDs, a restricted type, geometry references, derived nominal measurements, explicit units/precision/style, placement and collision state, creation mode, optional asymmetric tolerance and separate text override, plus revision/update metadata. Deterministic TypeScript calculations synchronize values and flag invalid or orphan references; manual positions remain fixed. Geometry and annotations share snapshot undo/redo and browser save/restore. This is implemented local persistence; the server-backed revision store described above remains proposed.
+Annotations have stable IDs, a restricted type, geometry references, derived nominal measurements, explicit units, precision, style, placement and collision state, creation mode, optional asymmetric tolerance and separate text override, plus revision metadata. Deterministic TypeScript calculations synchronize values. Geometry deletion removes orphan annotations in the same transaction, and remaining invalid geometry is flagged. Manual positions remain fixed. Geometry and annotations share snapshot undo/redo and participate in native project saves.
 
 Auto Dimension handles circles (diameter), arcs (radius), lines (horizontal, vertical or aligned), closed-profile bounding extents and isolated axis-aligned four-line rectangles. Manual tools add radius, diameter, projected/aligned and two-line angular dimensions. Parallel/coincident/zero-length angular pairs are rejected. Closed polylines are treated as bounding profiles, not assumed rectangles. Dimensions never become geometric constraints.
 
 Annotation lines, leaders, extensions, arrows and labels are presentation objects. Deterministic placement tries increasing offsets and reports approximate label-box collisions. Leaders may still overlap and require manual adjustment. Label and arrow pixel clamps preserve readability without changing model measurements. Layer visibility, manual placement, precision, styles, explicit tolerances and visibly marked overrides are editable.
 
-Python validates measurements independently of client-provided nominal values before DXF export. Existing endpoints exchange real DXF DIMENSION entities with anonymous graphical blocks for linear/aligned/radius/diameter/two-line-angular cases. T360 XDATA preserves validated native geometry/annotation links. External dimensions with unambiguous supported references and unit-scale styles are imported; unsupported or ambiguous definitions/styles receive warnings. Export rejects invalid/orphan annotations and unspecified drawing units. No speculative annotation inference, design tolerances, GD&T, datums or certification are implemented.
+Python validates measurements independently of client-provided nominal values before DXF export. Existing endpoints exchange real DXF DIMENSION entities with anonymous graphical blocks for linear, aligned, radius, diameter and two-line angular cases. T360 XDATA preserves validated native geometry and annotation links. External dimensions with unambiguous supported references and unit-scale styles are imported. Unsupported or ambiguous definitions and styles receive warnings. Export rejects invalid or orphan annotations and unspecified drawing units. Native GD&T records support datum identifiers, reference frames and feature control frames with structural validation. [CAD workspace guide](docs/cad-workspaces.md#solid-modeling-and-gdt)
 
 ## 7. 2D-to-3D CAD workflow
 
@@ -258,8 +184,10 @@ flowchart LR
 ```
 
 - Only validated profiles and explicitly chosen operations create solids.
+- Geometry inspection recognizes closed straight-edged polylines, isolated four-line rectangles and circles explicitly marked as boundaries. A valid open sketch can be saved. If an edited profile or edge no longer resolves, replay reports the invalid reference and the workspace keeps the last valid solid available for inspection and retry.
 - An arbitrary DXF engineering sheet with orthographic views, hidden lines, and annotations is **not** automatically an extrudable profile.
-- Store a feature graph with named dimensions, parameters, feature IDs, dependencies, and revision references.
+- Store one ordered history of `{sketch_id, recipe}` entries. Replay resolves profiles and entities in the owning sketch and resolves base and tool operands from earlier results across the part.
+- Rebuild a proposed sketch edit before publication when it changes a feature source. Freshness uses the document identity, source sketch revisions, ordered recipes, units and displayed feature. Active selection preserves the current result. A failed rebuild leaves the last valid committed part and solid available for correction or cancellation. [Model request](frontend/src/app/solid/part-model.ts) [Exact replay](backend/app/solid_kernel.py)
 - Use OCCT geometry for volume, bounding boxes, validity, distances, and interference; never calculate authoritative engineering clearances from display triangles.
 - Record tessellation settings and acknowledge visual approximation.
 - STEP preserves precise exchange geometry, but does not necessarily preserve the source application's feature history.
@@ -296,28 +224,23 @@ Monte Carlo: **100,000 samples with fixed seed** for the assignment's reference 
 
 Engineering tests must independently verify at least three fixtures, including asymmetric tolerances, negative coefficients, and incompatible units.
 
-## 9. Proposed API surface
+## 9. Implemented CAD and engineering API
 
-API versioning: `/api/v1`. These endpoints are proposed contracts, not implemented features.
+The workbench uses native JSON for sketch validation, geometry inspection, constraints, model replay, project saves and tolerance analysis. The engineering API requires a verified browser session. FastAPI describes these routes and their request models in its OpenAPI schema.
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/api/v1/drawings/import-dxf` | Upload DXF and receive normalized sketch + warnings |
-| `POST` | `/api/v1/drawings/export-dxf` | Export validated sketch as DXF |
-| `GET` | `/api/v1/projects/{project_id}/sketches/{sketch_id}` | Read sketch revision |
-| `PUT` | `/api/v1/projects/{project_id}/sketches/{sketch_id}` | Save validated sketch revision with concurrency check |
-| `POST` | `/api/v1/sketches/validate` | Check entities, units, constraints and closed profiles |
-| `POST` | `/api/v1/tolerance/calculate` | Worst-case, RSS, Monte Carlo |
-| `POST` | `/api/v1/cad/generate` | Generate 3D from validated feature parameters |
-| `POST` | `/api/v1/cad/inspect-step` | Inspect STEP geometry and report unsupported metadata |
-| `GET` | `/api/v1/cad/models/{model_id}/mesh` | Retrieve browser display mesh |
-| `GET` | `/api/v1/cad/models/{model_id}/step` | Retrieve precise STEP export |
-| `POST` | `/api/v1/jobs/cfd` | Queue validated, bounded CFD case (Week 6) |
-| `GET` | `/api/v1/jobs/{job_id}` | Retrieve status, logs, outputs |
-| `POST` | `/api/v1/agents/runs` | Start controlled engineering agent workflow (Week 5) |
-| `POST` | `/api/v1/agents/runs/{run_id}/approve` | Human approval for gated action |
-
-All endpoints use Pydantic request/response schemas, structured errors, stable identifiers, and documented units. Upload endpoints apply file size, count, time, and storage quotas. Use generated OpenAPI types for Angular where practical.
+| `POST` | `/api/v1/drawings/validate-native` | Validate a schema-1 sketch |
+| `POST` | `/api/v1/drawings/import-dxf`, `/api/v1/drawings/export-dxf` | Optional DXF exchange with normalized geometry and import warnings |
+| `POST` | `/api/v1/geometry/inspect`, `/api/v1/geometry/measure`, `/api/v1/geometry/study` | Recognize profiles, measure exact references and evaluate a 2D study |
+| `POST` | `/api/v1/sketches/solve` | Solve or check the proposed native constraints |
+| `POST` | `/api/v1/solids/model` | Replay legacy or v2 recipes and return exact properties, source revisions and display geometry |
+| `POST` | `/api/v1/solids/import-step`, `/api/v1/solids/export-step` | View STEP solids or export the exact model rebuilt from recipes |
+| `GET`, `PUT` | `/api/v1/projects/{project_id}` | Read both formats with `payload_version=2`. Writes check the server revision and protect v2 rows from legacy writes. |
+| `POST` | `/api/v1/projects/{project_id}/studies` | Save exact source sketch references and immutable result snapshots |
+| `POST` | `/api/v1/annotations/validate` | Validate linked GD&T records |
+| `POST` | `/api/tolerance/analyze` | Scalar worst-case, RSS and Monte Carlo |
+| `POST` | `/api/v1/analysis/import-drawing`, `/api/v1/analysis/calculate` | Extract and calculate a source-linked tolerance stack |
 
 ## 10. AI agent architecture (Week 5)
 
@@ -350,17 +273,9 @@ GPU experiments (e.g. NVIDIA Warp) compare numerical agreement and measured runt
 
 ## 12. Persistence and revision model
 
-Proposed entities:
+An authenticated account's scratch and project working documents live in tab memory. Account changes clear those drafts. `CadDocumentStore` owns committed working geometry and `SketchEditSession` owns one staged transaction. Camera, commands, pending previews and selections are presentation state. Finish publishes working geometry. Save Project sends the current sketch, annotations, constraints, GD&T and ordered feature recipes to PostgreSQL with an optimistic revision token. A `409` leaves the working document available for copying or reloading. [Workspace storage](frontend/src/app/core/workspace-storage.ts) [Project persistence](backend/app/accounts/projects.py)
 
-- `Project`: owner/access scope, created/updated timestamps.
-- `Drawing`: source file reference, format, units, import warnings.
-- `SketchRevision`: immutable geometry snapshot, constraint state, schema version, source hash.
-- `CadFeatureRevision`: named features, parameters, source sketch revision, generated artifacts.
-- `ToleranceRun`: input hash, units, assumptions, seed, results, calculation version.
-- `SimulationJob`: case definition, solver version, status, limits, artifact references.
-- `AgentRun`: retrieved source versions, tool calls, checkpoints, approvals, outputs.
-
-Use optimistic concurrency (revision token or ETag) for saves. Keep original DXF files, normalized editable sketches, and exported DXF distinct. Store large binaries outside database rows. Add migrations and access controls before multi-user deployment.
+DXF files, normalized sketches, temporary model tessellation and optional STEP artifacts have separate lifecycles. The server currently stores the latest native project payload and its revision, with separately saved engineering studies. Append-only CAD history, simulation artifacts and agent checkpoints remain proposed.
 
 ## 13. Security and reliability
 
@@ -399,7 +314,7 @@ Use optimistic concurrency (revision token or ETag) for saves. Keep original DXF
 - At least **30 meaningful tests** and **three independently verified calculation fixtures**.
 - Reproducible setup, CI, architecture/assumption documentation, and an **eight-minute demo**.
 
-The DXF editor is a proposed parallel product capability. It must not displace the mandatory Week 1 tolerance-analysis acceptance gate without an explicit scope change.
+The native CAD and DXF exchange checks supplement the tolerance-analysis gate. [CAD-005 verification](PROJECT_PLAN.md#cad-005-current-implementation-and-stage-gates)
 
 ## 15. Delivery roadmap
 
@@ -414,7 +329,7 @@ The DXF editor is a proposed parallel product capability. It must not displace t
 | Week 7 | GPU/physics-AI experiment | Measured accuracy, runtime, fallback |
 | Week 8 | Integrated demos, adverse tests, deployment review | Reliability, security, final assessment |
 
-**DXF editor MVP (proposed separate track):** import/view simple DXF → normalized sketch state → draw/select/move/delete → save/export DXF → dimensions/snapping → validated closed-profile extrusion. Schedule this work explicitly rather than assuming it is part of the original daily acceptance criteria.
+Native CAD and DXF exchange use the independent [CAD delivery stages](PROJECT_PLAN.md#cad-005-current-implementation-and-stage-gates).
 
 ## 16. Architecture decisions to record
 
@@ -429,7 +344,6 @@ Suggested ADR topics (all **proposed** until accepted):
 7. PostgreSQL and managed file storage when persistent projects are required.
 8. LangGraph as a bounded orchestration layer, separate from deterministic services.
 9. OpenFOAM vs SU2 and LanceDB vs Qdrant selection based on measured requirements.
-10. OpenCascade.js as a **future alternative** to backend CAD operations, not a required second kernel.
 
 Each ADR should state context, alternatives, decision, trade-offs, status, and verification criteria. Do not record an unmade decision as accepted.
 
@@ -464,9 +378,9 @@ The architecture is ready for implementation when:
 - Browser rendering and authoritative geometry/calculation responsibilities are unambiguous.
 - Licensing, provenance, data privacy, and execution boundaries are reviewed.
 
-**Next action:** Review this proposal with Codex against the existing repository. Resolve conflicts via ADRs before generating substantial code.
+The native migration status and current evidence are recorded in the [CAD-005 stage gates](PROJECT_PLAN.md#cad-005-current-implementation-and-stage-gates).
 
-## Implemented CAD-to-tolerance bridge (2026-11-10)
+## Historical CAD-to-tolerance bridge (2026-11-10)
 
 The existing editor and tolerance page are connected by `CadDraftService` and the additive `CadFeatures` section. The native `Sketch` now carries a drawing ID and captured revision; legacy browser sketches receive defaults. The shared service snapshots unsaved geometry/annotations, persists the working sketch and engineering draft in browser localStorage, and provides source selections when returning to the editor. This is local persistence, not the proposed server project/revision archive.
 
@@ -477,13 +391,13 @@ Supported sources include XY LINE/CIRCLE/ARC, straight LWPOLYLINE/2D POLYLINE, b
 
 The subsequent automatic relationship workflow (ADR-003) generates the signed formula from current selected rows and coefficients. Calculation with no selection selects available valid features with explicit tolerance bounds. Routine formula/specification approval gates are removed from this UI at the user's request; changed-source/override review and engineering validation remain. Server automatic mode constructs the relationship from validated terms; legacy manual API mode retains its prior contract.
 
-## Implemented presentation system (2026-11-10)
+## Historical presentation system (2026-11-10)
 
 The Angular shell now uses `WorkbenchHeader`, a workspace navigation rail and real browser-local Dashboard/Settings pages. Existing `#dxf`/`#tolerance` navigation remains valid. `design-tokens.scss` centralizes semantic colors, typography, contrast-aware control/feedback states, spacing and motion. Shared SVG icons, empty/loading/error states and scoped control primitives complement the existing Angular Material controls. UI preferences are isolated from native drawing/draft storage.
 
 The existing CAD editor remains authoritative for geometry. Collapsible panels, entity exploration, hover cues, view-only zoom buttons and save-status display are presentation additions. A CSS-to-Konva adapter supplies rendering colors without changing native entity/annotation serialization. Existing tolerance services and FastAPI contracts are unchanged. See [UI design system and limitations](docs/ui-design-system.md).
 
-## Precision drawing increment (2026-11-11)
+## Historical precision drawing increment (2026-11-11)
 
 The existing Konva renderer now has a non-listening interaction layer for live
 line/rectangle/circle previews and snap indicators. Pure TypeScript candidate
@@ -495,7 +409,7 @@ These aids introduce no implicit constraints or schema/API changes. The audited
 separate implemented interaction from the pending constraint solver, discriminated
 geometry schema, advanced drawing/editing and validation work. See ADR-005.
 
-## Polyline and arc creation (2026-11-11)
+## Historical polyline and arc increment (2026-11-11)
 
 The editor now maintains transient multi-point drafts and commits a complete
 polyline or arc as one undoable entity. Pure geometry/input helpers support seven

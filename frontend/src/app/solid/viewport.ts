@@ -48,7 +48,7 @@ import { findSnap } from '../dxf/snapping';
 import { cadTheme } from '../ui/canvas-theme';
 import { UiPreferences } from '../ui/preferences';
 import { EngineeringReferences } from './engineering-references';
-import { ModelResult, Pick, PickMode, Vector } from './model';
+import { ModelResult, Pick, PickMode, Vector, modelDocumentId } from './model';
 import { OrientationIndicator } from './orientation-indicator';
 import { SketchAnnotations, type SketchMark } from './sketch-annotations';
 import { NativeSketchGraphics, sketchMillimeters, type SketchDrawing } from './sketch-graphics';
@@ -273,7 +273,7 @@ export const SOLID_VIEWPORT_RENDERER = new InjectionToken<() => WebGLRenderer>(
     view-cube {
       position: absolute;
       z-index: 1;
-      inset-block-start: 12px;
+      inset-block-start: var(--view-cube-top, 12px);
       inset-inline-end: 12px;
     }
     p {
@@ -293,6 +293,9 @@ export class SolidViewport implements AfterViewInit, OnChanges, OnDestroy, Sketc
   sketchUnits = input<string | null>(null);
   sketchGrid = input(true);
   committedSketches = input<readonly DocumentSketch[]>([]);
+  activeSketchId = input<string | null>(null);
+  private readonly visibleSketches = computed(() => this.committedSketches()
+    .filter(({ visible }) => visible).map(({ sketch }) => sketch));
   selected = output<Pick | null>();
   planeSelected = output<WorkPlane>();
   @ViewChild('canvas') host!: ElementRef<HTMLDivElement>;
@@ -449,8 +452,9 @@ export class SolidViewport implements AfterViewInit, OnChanges, OnDestroy, Sketc
     if (!this.initialized) return;
     const result = this.model();
     if (this.previous !== result) {
-      const sameBody = result?.drawing_id && this.previous?.display_id === result.display_id &&
-        this.previous.drawing_id === result.drawing_id;
+      const documentId = modelDocumentId(result);
+      const sameBody = result && documentId && this.previous?.display_id === result.display_id &&
+        modelDocumentId(this.previous) === documentId;
       this.previous = result;
       this.clearGeometry();
       const bounds = this.bounds();
@@ -570,7 +574,7 @@ export class SolidViewport implements AfterViewInit, OnChanges, OnDestroy, Sketc
     }
     this.camera.updateMatrixWorld();
     const sketch = this.activeInteraction === 'sketch' ? this.activeSketchDrawing : undefined;
-    this.sketchGraphics.showCommitted(this.committedSketches(), sketch?.sketch.drawing_id, this.origin);
+    this.sketchGraphics.showCommitted(this.committedSketches(), this.activeSketchId(), sketch?.sketch.drawing_id, this.origin);
     this.sketchGraphics.committed.visible = this.display().showSketches;
     this.sketchGraphics.showActive(sketch, this.origin);
     const preview = this.activeInteraction === 'sketch' ? this.sketchPreview : undefined;
@@ -647,7 +651,7 @@ export class SolidViewport implements AfterViewInit, OnChanges, OnDestroy, Sketc
   private projectSketchLabels(sketch: SketchDrawing | undefined, scale: number) {
     const labels: ProjectedMark[] = [];
     const marks = this.sketchAnnotations.update(
-      this.committedSketches(), sketch, this.display().showSketches, this.origin, scale,
+      this.visibleSketches(), sketch, this.display().showSketches, this.origin, scale,
     );
     for (const mark of marks) {
       const unit = sketchMillimeters(mark.units);

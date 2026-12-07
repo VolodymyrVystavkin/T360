@@ -168,4 +168,104 @@ describe('Unified sketch edit session', () => {
     expect(storage.read('t360-cad-document')).toBeNull();
     expect(documents.drawing()).toBeNull();
   });
+
+  it('discards a canceled new sketch and commits a finished open sketch beside the original', () => {
+    const documents = TestBed.inject(CadDocumentStore);
+    const session = TestBed.inject(SketchEditSession);
+    const transactions = TestBed.inject(SketchTransactions);
+    const first = documents.createSketch()!;
+    const before = documents.snapshot();
+    const draft = session.beginNewSketch()!;
+    expect(draft).not.toBe(first);
+    expect(transactions.working().sketch.drawing_id).toBe(draft);
+    const line = newEntity('line', [[0, 0], [10, 0]]);
+    expect(transactions.geometry({ add: [line] })).toBe(true);
+    expect(documents.snapshot()).toBe(before);
+    session.cancel();
+    expect(documents.snapshot()).toBe(before);
+    expect(documents.getSketch(draft)).toBeUndefined();
+
+    const saved = session.beginNewSketch()!;
+    expect(saved).not.toBe(draft);
+    expect(transactions.geometry({ add: [line] })).toBe(true);
+    expect(session.finish()).toBe(true);
+    expect(documents.sketches().map(({ sketch }) => sketch.drawing_id)).toEqual([first, saved]);
+    expect(documents.getSketch(saved)?.sketch).toMatchObject({ edit_state: 'finished', entities: [line] });
+    expect(documents.getSketch(first)).toBe(before.document?.sketches[0]);
+    expect(documents.partFeatures()).toEqual([]);
+  });
+
+  it('pins commands and undo/redo to one sketch while committed selection changes elsewhere', () => {
+    const documents = TestBed.inject(CadDocumentStore);
+    const session = TestBed.inject(SketchEditSession);
+    const transactions = TestBed.inject(SketchTransactions);
+    const circle = newEntity('circle', [[0, 0]], 5);
+    const first = documents.createSketch({ sketch: { ...emptySketch(), entities: [circle] } })!;
+    const second = documents.createSketch({ sketch: { ...emptySketch(), edit_state: 'finished', entities: [circle] } })!;
+    const third = documents.createSketch()!;
+    expect(documents.replacePartFeatures([{
+      sketch_id: first, recipe: { id: 'base', kind: 'extrude', boundary_id: circle.id, depth: 10, hole_ids: [] },
+    }, {
+      sketch_id: second, recipe: { id: 'hole', kind: 'hole', base_id: 'base', circle_id: circle.id },
+    }])).toBe(true);
+    const before = documents.snapshot();
+    expect(session.beginEditSketch(second)).toBe(true);
+    expect(transactions.finished()).toBe(false);
+    expect(documents.selectSketch(first)).toBe(true);
+    expect(transactions.geometry({ replace: [{ ...circle, radius: 7 }] })).toBe(true);
+    const firstEditRevision = transactions.working().sketch.revision;
+    expect(transactions.undo()).toBe(true);
+    expect(transactions.working().sketch.entities[0].radius).toBe(5);
+    expect(transactions.working().sketch.revision).toBeGreaterThan(firstEditRevision);
+    expect(transactions.redo()).toBe(true);
+    expect(transactions.working().sketch.drawing_id).toBe(second);
+    const draft = session.current()!.working;
+    expect(draft.editSketchById(first, (sketch) => { sketch.entities[0].radius = 20; })).toBe(true);
+    expect(session.finish()).toBe(true);
+    expect(documents.document()?.active_sketch_id).toBe(first);
+    expect(documents.getSketch(first)).toBe(before.document?.sketches[0]);
+    expect(documents.getSketch(third)).toBe(before.document?.sketches[2]);
+    expect(documents.getSketch(second)?.sketch.entities[0].radius).toBe(7);
+    expect(documents.partFeatures()).toBe(before.document?.features);
+  });
+
+  it('discards existing edits and rejects finishing an edit based on older content', () => {
+    const documents = TestBed.inject(CadDocumentStore);
+    const session = TestBed.inject(SketchEditSession);
+    const transactions = TestBed.inject(SketchTransactions);
+    const first = documents.createSketch()!;
+    const second = documents.createSketch()!;
+    const before = documents.snapshot();
+    expect(session.beginEditSketch(first)).toBe(true);
+    expect(transactions.geometry({ add: [newEntity('circle', [[1, 2]], 3)] })).toBe(true);
+    session.cancel();
+    expect(documents.snapshot()).toBe(before);
+
+    expect(session.beginEditSketch(first)).toBe(true);
+    expect(transactions.geometry({ add: [newEntity('circle', [[1, 2]], 3)] })).toBe(true);
+    expect(documents.renameSketch(second, 'Concurrent rename')).toBe(true);
+    const newer = documents.snapshot();
+    expect(session.finish()).toBe(false);
+    expect(documents.snapshot()).toBe(newer);
+    expect(session.current()?.sketchId).toBe(first);
+    expect(transactions.working().sketch.entities).toHaveLength(1);
+    session.cancel();
+    expect(documents.getSketch(first)?.sketch.entities).toEqual([]);
+  });
+
+  it('keeps a sketch staged when Finish fails validation', () => {
+    const documents = TestBed.inject(CadDocumentStore);
+    const session = TestBed.inject(SketchEditSession);
+    const transactions = TestBed.inject(SketchTransactions);
+    const before = documents.snapshot();
+    const id = session.beginNewSketch()!;
+    const line = newEntity('line', [[1, 2], [1, 2]]);
+    expect(transactions.geometry({ add: [line] })).toBe(true);
+    expect(() => session.finish()).toThrow('Zero-length');
+    expect(documents.snapshot()).toBe(before);
+    expect(transactions.finished()).toBe(false);
+    expect(transactions.geometry({ replace: [{ ...line, points: [[1, 2], [4, 2]] }] })).toBe(true);
+    expect(session.finish()).toBe(true);
+    expect(documents.getSketch(id)?.sketch.edit_state).toBe('finished');
+  });
 });

@@ -2,8 +2,10 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { computed, Injectable, inject, linkedSignal } from '@angular/core';
 import { StudyDrafts, WorkspaceStorage } from '../core/workspace-storage';
 import { CadDocumentStore, sameJsonValue } from '../cad-document/store';
-import { fitsLegacyProject, fromLegacyProject, toLegacyProject } from '../cad-document/release-one';
-import type { LegacyProjectData } from '../cad-document/release-one';
+import { emptyPart, type CadDocument } from '../cad-document/model';
+import { partPayload, projectDocument, type ProjectData } from '../cad-document/project-payload';
+import { newId } from '../core/id';
+import type { Sketch } from '../dxf/model';
 import { AccountSession, errorMessage } from './session';
 
 export const projectsPath = '/api/v1/projects';
@@ -16,7 +18,7 @@ export interface ProjectSummary {
 }
 
 export interface Project extends ProjectSummary {
-  project_data: LegacyProjectData;
+  project_data: ProjectData;
 }
 
 export type ProjectSource = 'empty' | 'draft';
@@ -43,7 +45,12 @@ const statusLabels: Record<ProjectStatus, string> = {
   'revision-conflict': 'Revision conflict',
 };
 
-const savedData = (project: Project) => toLegacyProject(fromLegacyProject(project.project_data, project.id));
+const savedData = (project: Project) => projectDocument(project.project_data, project.id);
+const samePart = (a: CadDocument | null, b: CadDocument) =>
+  !!a && sameJsonValue({
+    ...a, name: a.name.trim(), active_sketch_id: b.active_sketch_id,
+    sketches: a.sketches.map((entry) => ({ ...entry, name: entry.name.trim() })),
+  }, b);
 const sameDetails = (a: ProjectDetails, b: ProjectDetails) =>
   a.name === b.name && a.description === b.description;
 
@@ -71,18 +78,17 @@ export class ProjectWorkspace {
   });
   readonly saving = this.pending.asReadonly();
   readonly saveIssue = this.issue.asReadonly();
-  private readonly savedDocument = computed(() => {
+  readonly savedDocument = computed(() => {
     const project = this.active();
     return project ? savedData(project) : null;
   });
   readonly hasUnsavedWork = computed(() => {
-    const draft = this.documents.snapshot();
-    if (!fitsLegacyProject(draft.document)) return true;
+    const draft = this.documents.document();
     const details = this.stagedDetails();
     const project = this.active();
     if (details && project && !sameDetails(details, project)) return true;
     const saved = this.savedDocument();
-    return saved ? !sameJsonValue(toLegacyProject(draft), saved) : !!this.documents.drawing();
+    return saved ? !samePart(draft, saved) : !!draft;
   });
   readonly status = computed<ProjectStatus>(() => {
     if (!this.active()) return 'no-project';
@@ -90,14 +96,22 @@ export class ProjectWorkspace {
     return this.saveIssue()?.status ?? (this.hasUnsavedWork() ? 'unsaved' : 'saved');
   });
   readonly statusLabel = computed(() => statusLabels[this.status()]);
-  readonly canCreateFromDraft = computed(() =>
-    fitsLegacyProject(this.documents.document()) && (!!this.documents.drawing() || !!this.drafts.items().length),
-  );
+  readonly canCreateFromDraft = computed(() => !!this.documents.document() || !!this.drafts.items().length);
 
   async create(name: string, description: string, source: ProjectSource) {
-    const scope = this.storage.scope();
     const copyDraft = source === 'draft';
-    const project_data = copyDraft ? toLegacyProject(this.documents.snapshot()) : undefined;
+    const draft = copyDraft ? this.documents.document() : null;
+    // A copied part keeps its native geometry IDs and has its own document identity.
+    const data = draft ? partPayload({ ...draft, document_id: newId() }) : undefined;
+    return this.createProject(name, description, data, copyDraft);
+  }
+
+  async importPart(document: CadDocument) {
+    return this.createProject(document.name, '', partPayload(document));
+  }
+
+  private async createProject(name: string, description: string, project_data?: ProjectData, copyDraft = false) {
+    const scope = this.storage.scope();
     const studies = copyDraft ? this.drafts.items() : [];
     const project = await this.session.request<Project>(
       'POST',
@@ -116,24 +130,23 @@ export class ProjectWorkspace {
     const scope = this.storage.scope();
     const project = await this.session.request<Project>(
       'GET',
-      `${projectsPath}/${id}`,
+      `${projectsPath}/${id}?payload_version=2`,
       undefined,
       true,
     );
     if (this.storage.scope() !== scope) return false;
+    const document = savedData(project);
     this.storage.useProject(project.id);
     const base = this.active();
     if (!reload && base && this.hasUnsavedWork()) {
-      const draft = this.documents.snapshot();
       const details = this.stagedDetails();
-      if ((!details || sameDetails(details, project)) && fitsLegacyProject(draft.document) &&
-          sameJsonValue(toLegacyProject(draft), savedData(project))) {
+      if ((!details || sameDetails(details, project)) && samePart(this.documents.document(), document)) {
         this.remember(project);
       } else if (base.revision !== project.revision) {
         this.issue.set(revisionConflict);
       }
     } else {
-      this.loadSavedDocument(project);
+      this.loadSavedDocument(project, document);
     }
     return true;
   }
@@ -171,7 +184,7 @@ export class ProjectWorkspace {
           name,
           description,
           revision: project.revision,
-          project_data: toLegacyProject(this.documents.snapshot()),
+          project_data: partPayload(this.documents.document() ?? emptyPart('mm', project.id, name)),
         },
         true,
       );
@@ -181,7 +194,8 @@ export class ProjectWorkspace {
       return true;
     } catch (error) {
       if (this.storage.scope() !== scope) return false;
-      this.issue.set(error instanceof HttpErrorResponse && error.status === 409 ? revisionConflict : {
+      this.issue.set(error instanceof HttpErrorResponse && error.status === 409 &&
+        error.error?.detail?.code !== 'project_payload_version_conflict' ? revisionConflict : {
         status: 'save-failed',
         message: error instanceof Error && !(error instanceof HttpErrorResponse) ? error.message :
           errorMessage(error, 'Could not save the project. Your working draft is still open. Try Save Project again.'),
@@ -200,8 +214,19 @@ export class ProjectWorkspace {
     return true;
   }
 
-  private loadSavedDocument(project: Project) {
-    this.documents.load(fromLegacyProject(project.project_data, project.id));
+  studySource(sketch: Sketch | undefined) {
+    const saved = this.active();
+    if (!saved || !('schema_version' in saved.project_data) || !sketch) return undefined;
+    const document = this.savedDocument()!;
+    if (!document.sketches.some((entry) => entry.sketch.drawing_id === sketch.drawing_id &&
+        entry.sketch.revision === sketch.revision)) {
+      throw new Error('Save the source sketch to this project before saving its study.');
+    }
+    return { document_id: document.document_id, sketch_id: sketch.drawing_id, sketch_revision: sketch.revision };
+  }
+
+  private loadSavedDocument(project: Project, document = savedData(project)) {
+    this.documents.load({ document });
     this.setDetails(null);
     this.remember(project);
   }

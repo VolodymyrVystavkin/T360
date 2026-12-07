@@ -27,7 +27,13 @@ export class CadDraftService {
   private readonly source: CadAnalysisDrawingSource = inject(CadDocumentStore);
   readonly drawing = this.source.drawing;
   draft = linkedSignal(() => this.storage.read<CadDraft>('t360-cad-draft'));
-  highlight = linkedSignal((): { ids: string[]; annotation: string | null; measurement?: Measurement } | null => {
+  readonly analysisDrawing = computed(() => {
+    const id = this.draft()?.extraction.drawing_id;
+    return id ? this.getSketch(id) : this.drawing();
+  });
+  highlight = linkedSignal((): {
+    sketchId: string; revision: number; ids: string[]; annotation: string | null; measurement?: Measurement;
+  } | null => {
     this.storage.scope();
     return null;
   });
@@ -37,14 +43,18 @@ export class CadDraftService {
     try { this.storage.write(key, value); this.draftStorageError.set(''); }
     catch { this.draftStorageError.set('Browser storage unavailable or full. Keep this tab open; reload persistence is unavailable.'); }
   }
+  getSketch(id: string) { return this.source.getSketch(id); }
+
   stale() {
-    const draft = this.draft(), sketch = this.drawing()?.sketch;
-    return !!draft && (!sketch || draft.extraction.drawing_id !== sketch.drawing_id || draft.extraction.revision !== sketch.revision);
+    const draft = this.draft(), sketch = this.analysisDrawing()?.sketch;
+    return !!draft && (!sketch || draft.extraction.revision !== sketch.revision);
   }
   extract(sketch: Sketch) { return this.http.post<CadExtraction>('/api/v1/analysis/import-drawing', sketch); }
   merge(extraction: CadExtraction) {
     extraction = structuredClone(extraction);
-    const old = this.draft();
+    const active = this.draft();
+    const old = active?.extraction.drawing_id === extraction.drawing_id ? active :
+      this.storage.read<CadDraft>(this.draftKey(extraction.drawing_id));
     const same = old?.extraction.drawing_id === extraction.drawing_id;
     const rows = extraction.features.map(feature => {
       const previous = same ? old?.rows.find(r => r.feature.id === feature.id) : undefined;
@@ -84,11 +94,17 @@ export class CadDraftService {
       Number.isFinite(row.plus) && Number.isFinite(row.minus) && row.plus >= 0 && row.minus >= 0;
     this.save();
   }
-  save() { this.write('t360-cad-draft', this.draft()); }
+  private draftKey(id: string) { return 't360-cad-draft:' + id; }
+
+  save() {
+    const draft = this.draft();
+    if (draft) this.write(this.draftKey(draft.extraction.drawing_id), draft);
+    this.write('t360-cad-draft', draft);
+  }
   calculationInput() {
     const d = this.draft()!;
     return {
-      sketch: this.drawing()!.sketch, revision: d.extraction.revision, units: d.units,
+      sketch: this.analysisDrawing()!.sketch, revision: d.extraction.revision, units: d.units,
       relationship: this.relationship(), automatic_relationship: true, statistics: d.statistics,
       terms: this.selectedRows().map(r => ({ feature_id: r.feature.id,
         signature: r.feature.signature, name: r.name, plus: r.plus, minus: r.minus,

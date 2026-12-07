@@ -1,6 +1,7 @@
 :host {
   --ui-button-height: var(--control-compact);
   display: block;
+  block-size: 100%;
   min-inline-size: 0;
   min-block-size: 0;
 }
@@ -8,6 +9,7 @@
 .solid-workspace {
   display: grid;
   grid-template: 'tools' auto 'content' minmax(0, 1fr) 'status' auto / minmax(0, 1fr);
+  block-size: 100%;
   min-inline-size: 0;
   min-block-size: 0;
   background: var(--surface);
@@ -51,32 +53,37 @@
 }
 
 .work-area {
-  --browser-width: clamp(160px, 13vw, 200px);
-  --properties-width: clamp(208px, 16vw, 256px);
+  --mat-sidenav-content-background-color: var(--cad-bg);
+  --mat-sidenav-container-background-color: var(--surface);
+  --mat-sidenav-container-text-color: var(--text);
+  --mat-sidenav-container-shape: 0;
   grid-area: content;
-  display: grid;
-  grid-template: 'viewport' auto 'browser' auto 'properties' auto / minmax(0, 1fr);
   min-inline-size: 0;
   min-block-size: 0;
 }
 
-.browser-pane {
-  grid-area: browser;
+.browser-drawer {
+  inline-size: clamp(160px, 13vw, 200px);
+  border-inline-end: 1px solid var(--border);
 }
 
-.properties-pane {
-  grid-area: properties;
+.properties-drawer {
+  inline-size: clamp(208px, 16vw, 256px);
+  border-inline-start: 1px solid var(--border);
+}
+
+.compact-layout .cad-panel {
+  inline-size: min(360px, calc(100% - var(--touch-target)));
 }
 
 .browser-pane,
 .properties-pane {
   min-inline-size: 0;
   min-block-size: 0;
-  max-block-size: min(44dvh, 384px);
-  border-block-start: 1px solid var(--border);
+  block-size: 100%;
   overflow: auto;
   overscroll-behavior: contain;
-  scroll-padding-block: 40px var(--space-2);
+  scroll-padding-block: 56px var(--space-2);
   scrollbar-width: thin;
 }
 
@@ -90,24 +97,42 @@
   position: sticky;
   z-index: 1;
   inset-block-start: 0;
-  margin: 0;
-  padding: var(--space-2) var(--space-3);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  min-block-size: 36px;
   border-block-end: 1px solid var(--border);
   background: var(--surface-muted);
   color: var(--text);
   font-size: 13px;
 }
 
+.pane-heading h2 {
+  margin: 0;
+  font: inherit;
+  font-weight: 650;
+}
+
+.panel-close {
+  flex: none;
+  inline-size: var(--ui-button-height);
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+}
+
 .view {
-  grid-area: viewport;
   display: flex;
   min-inline-size: 0;
   min-block-size: 0;
+  overflow: hidden;
   background: var(--cad-bg);
 }
 
 .viewport-area {
-  --solid-viewport-height: clamp(288px, 56dvh, 640px);
+  --solid-viewport-height: 100%;
   isolation: isolate;
   position: relative;
   min-inline-size: 0;
@@ -115,10 +140,24 @@
   flex: 1;
 }
 
-.viewport-display {
+.viewport-tools {
   position: absolute;
   z-index: 2;
   inset: var(--space-3) auto auto var(--space-3);
+  display: flex;
+  align-items: start;
+  gap: var(--space-1);
+}
+
+.panel-actions {
+  display: flex;
+  gap: var(--space-1);
+  --ui-button-padding: var(--space-2);
+}
+
+.compact-layout .viewport-tools {
+  --display-menu-inline-start: auto;
+  --display-menu-inline-end: 0;
 }
 
 .view-status {
@@ -206,50 +245,42 @@
   gap: var(--space-1);
 }
 
-@media (max-width: 959px) {
+@media (max-width: 1100px) {
   .view-navigation-hint {
     display: none;
   }
 }
 
-@media (min-width: 640px) {
-  .work-area {
-    grid-template: 'viewport viewport' auto 'browser properties' auto / repeat(2, minmax(0, 1fr));
+@media (max-width: 639px) {
+  .view {
+    --view-cube-top: 68px;
   }
 
-  .properties-pane {
-    border-inline-start: 1px solid var(--border);
+  .viewport-tools {
+    inset: var(--space-2) auto auto var(--space-2);
   }
 }
 
-@media (min-width: 960px) {
-  .work-area {
-    grid-template: 'browser viewport properties' minmax(0, 1fr) /
-      var(--browser-width) minmax(0, 1fr) var(--properties-width);
+@media (pointer: coarse) {
+  :host {
+    --ui-button-height: var(--touch-target);
   }
 
-  .browser-pane,
-  .properties-pane {
-    border-block-start: 0;
-  }
-
-  .browser-pane {
-    border-inline-end: 1px solid var(--border);
+  .feature-editor input,
+  .feature-editor select {
+    min-block-size: var(--touch-target);
   }
 }
 
-@media (min-width: 960px) and (min-height: 480px) {
-  :host,
-  .solid-workspace {
-    block-size: 100%;
+@media (max-height: 479px) {
+  .work-area {
+    min-block-size: 280px;
   }
-
-  .browser-pane,
-  .properties-pane {
-    max-block-size: none;
-  }
-
-  .viewport-area {
-    --solid-viewport-height: 100%;
-  }
+}
+.part-units {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  font-size: 0.8rem;
 }

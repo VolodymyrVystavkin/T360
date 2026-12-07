@@ -1,8 +1,14 @@
 import { normalizeSketch, type Sketch } from '../dxf/model';
 import type { SolidFeature } from '../solid/model';
-import { activeSketch, loadCadDocument, normalizeDocumentSketch, type CadDocument } from './model';
+import {
+  activeSketch,
+  loadCadDocument,
+  untitledDrawing,
+  type CadDocument,
+  type CadDocumentDraft,
+} from './model';
 
-export const untitledDrawing = 'Untitled drawing';
+export { untitledDrawing } from './model';
 
 export interface SingleSketchDrawing {
   name: string;
@@ -15,52 +21,65 @@ export interface LegacyProjectData {
   features: SolidFeature[];
 }
 
-export interface CadDocumentDraft {
-  document: CadDocument | null;
-  // Kept alongside the document for the legacy native sketch Finish/Edit contract.
+export interface LegacyBrowserDraft {
+  document: (Omit<CadDocument, 'schema_version' | 'sketches'> & {
+    schema_version: 1;
+    sketches: Omit<Sketch, 'edit_state'>[];
+  }) | null;
   finishedSketchIds: string[];
 }
 
 /** Source used by tolerance analysis while its API accepts a single native sketch. */
 export interface CadAnalysisDrawingSource {
   readonly drawing: () => SingleSketchDrawing | null;
+  readonly getSketch: (id: string) => SingleSketchDrawing | undefined;
   readonly storageError: () => string;
 }
 
 export function singleSketchDrawing(draft: CadDocumentDraft): SingleSketchDrawing | null {
-  const sketch = activeSketch(draft.document);
-  return sketch
-    ? {
-        name: draft.document!.name,
-        sketch: {
-          ...sketch,
-          edit_state: draft.finishedSketchIds.includes(sketch.drawing_id) ? 'finished' : 'editing',
-        },
-      }
-    : null;
+  const entry = activeSketch(draft.document);
+  return entry ? { name: entry.name, sketch: entry.sketch } : null;
+}
+
+export function readBrowserDraft(draft: CadDocumentDraft | LegacyBrowserDraft): CadDocument | null {
+  if (!Object.hasOwn(draft, 'document')) throw new Error('Invalid CAD draft.');
+  const document = draft.document;
+  if (document === null) return null;
+  if (document.schema_version !== 1) return loadCadDocument(document);
+  if (!('finishedSketchIds' in draft) || !Array.isArray(draft.finishedSketchIds)) {
+    throw new Error('This CAD draft is missing its sketch editing state.');
+  }
+  const finished = new Set(draft.finishedSketchIds);
+  return loadCadDocument({
+    ...document,
+    schema_version: 2,
+    units: document.sketches.length ? document.sketches[0].units : document.units ?? 'mm',
+    sketches: document.sketches.map((sketch, index) => ({
+      name: index === 0 ? document.name : `Sketch ${index + 1}`,
+      visible: true,
+      sketch: { ...sketch, edit_state: finished.has(sketch.drawing_id) ? 'finished' : 'editing' },
+    })),
+  });
 }
 
 export function fromLegacyProject(data: LegacyProjectData, documentId?: string): CadDocumentDraft {
   const sketch = data.sketch ? normalizeSketch(data.sketch) : null;
   const id = documentId ?? sketch?.drawing_id;
-  if (!id) return { document: null, finishedSketchIds: [] };
+  if (!id) return { document: null };
   const document = loadCadDocument({
-    schema_version: 1,
+    schema_version: 2,
     document_id: id,
     name: data.drawing_name,
     revision: 1,
-    units: sketch?.units ?? null,
-    sketches: sketch ? [normalizeDocumentSketch(sketch)] : [],
+    units: sketch ? sketch.units : 'mm',
+    sketches: sketch ? [{ name: data.drawing_name, visible: true, sketch }] : [],
     active_sketch_id: sketch?.drawing_id ?? null,
     features: sketch
       ? data.features.map((recipe) => ({ sketch_id: sketch.drawing_id, recipe }))
       : [],
     parameters: {},
   });
-  return {
-    document,
-    finishedSketchIds: sketch?.edit_state === 'finished' ? [sketch.drawing_id] : [],
-  };
+  return { document };
 }
 
 export function activeFeatures(document: CadDocument | null): SolidFeature[] {
@@ -72,17 +91,18 @@ export function activeFeatures(document: CadDocument | null): SolidFeature[] {
 }
 
 export function fitsLegacyProject(document: CadDocument | null): boolean {
-  return !document || (document.sketches.length <= 1 && !Object.keys(document.parameters).length);
+  return !document || (document.sketches.length <= 1 && !Object.keys(document.parameters).length &&
+    document.sketches.every((entry) => entry.visible));
 }
 
 export function toLegacyProject(draft: CadDocumentDraft): LegacyProjectData {
   if (!fitsLegacyProject(draft.document)) {
-    throw new Error('This release can save projects with one sketch and no document parameters.');
+    throw new Error('This release can save projects with one sketch, visible sketch geometry, and no document parameters.');
   }
   const drawing = singleSketchDrawing(draft);
   return {
     sketch: drawing?.sketch ?? null,
-    drawing_name: draft.document?.name.trim().slice(0, 120) || untitledDrawing,
+    drawing_name: (drawing?.name ?? draft.document?.name)?.trim().slice(0, 120) || untitledDrawing,
     features: activeFeatures(draft.document),
   };
 }

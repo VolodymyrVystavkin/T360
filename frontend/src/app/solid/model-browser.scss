@@ -36,7 +36,8 @@ ol {
 }
 
 .tree-row,
-.remove {
+.remove,
+.tree-action {
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -62,10 +63,52 @@ ol {
   min-inline-size: 0;
 }
 
-.tree-row[aria-current='true'] {
+.tree-row[aria-current='true'],
+.tree-row[aria-pressed='true'] {
   background: var(--brand-subtle);
   color: var(--brand-hover);
   font-weight: 600;
+}
+
+.part-name {
+  margin: var(--space-2) var(--space-3) var(--space-1);
+  color: var(--text);
+  font-size: 0.84rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.tree-row small {
+  display: block;
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+
+.sketch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-inline-start: var(--space-3);
+}
+
+.sketch-actions input {
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.tree-action {
+  min-block-size: var(--control-compact);
+  padding-inline: var(--space-2);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+@media (pointer: coarse) {
+  .tree-row,
+  .tree-action,
+  .remove {
+    min-block-size: 48px;
+  }
 }
 
 .current-mark {

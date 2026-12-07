@@ -221,6 +221,15 @@ h4 {
 a.ui-button.primary:hover {
   background: var(--brand-hover);
 }
+
+@media (pointer: coarse) {
+  .ui-button,
+  .mat-mdc-button-base,
+  .mat-mdc-menu-item {
+    min-inline-size: var(--touch-target);
+    min-block-size: var(--touch-target);
+  }
+}
 .cad-command-menu {
   @include mat.menu-overrides((
     container-color: var(--surface),

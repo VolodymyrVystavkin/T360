@@ -7,6 +7,7 @@ import { makeAnnotation } from '../dxf/annotations';
 import { emptySketch, newEntity, normalizeSketch, type Sketch } from '../dxf/model';
 import type { SolidFeature } from '../solid/model';
 import { normalizeDocumentSketch } from './model';
+import { partPayload, readPartFile, type PartProjectData, type ProjectData } from './project-payload';
 import { fromLegacyProject, toLegacyProject, type LegacyProjectData } from './release-one';
 import { CadDocumentStore } from './store';
 
@@ -75,7 +76,7 @@ function legacyProject(): LegacyProjectData {
   };
 }
 
-function savedProject(id: string, project_data = legacyProject()): Project {
+function savedProject(id: string, project_data: ProjectData = legacyProject()): Project {
   return { id, name: 'Assembly', description: '', revision: 1, updated_at: '2026-12-04', project_data };
 }
 
@@ -103,13 +104,13 @@ describe('shared CAD document', () => {
 
     expect(toLegacyProject(store.snapshot())).toEqual(data);
     expect(store.document()).toMatchObject({
-      schema_version: 1,
+      schema_version: 2,
       document_id: 'plate-sketch',
       active_sketch_id: 'plate-sketch',
       units: 'in',
     });
     expect(store.sketchFinished()).toBe(true);
-    expect(store.document()!.sketches[0].plane).toBe('XY');
+    expect(store.document()!.sketches[0].sketch.plane).toBe('XY');
     const projected = store.drawing()!.sketch;
     expect(Object.isFrozen(projected.entities[0].points[0])).toBe(true);
     expect(() => {
@@ -120,16 +121,31 @@ describe('shared CAD document', () => {
   });
 
   it('defaults old schema-1 document planes to XY and rejects unsupported plane attachments', () => {
-    const draft = fromLegacyProject(legacyProject());
-    const old = structuredClone(draft);
-    Reflect.deleteProperty(old.document!.sketches[0], 'plane');
-    store.load(old);
-    expect(store.document()!.sketches[0].plane).toBe('XY');
-    expect(toLegacyProject(store.snapshot()).sketch?.plane).toBe('XY');
+    const data = legacyProject();
+    const { edit_state, plane, ...geometry } = data.sketch!;
+    const old = {
+      document: {
+        schema_version: 1,
+        document_id: 'legacy-part',
+        name: data.drawing_name,
+        revision: 3,
+        units: 'in',
+        sketches: [geometry],
+        active_sketch_id: geometry.drawing_id,
+        features: data.features.map((recipe) => ({ sketch_id: geometry.drawing_id, recipe })),
+        parameters: {},
+      },
+      finishedSketchIds: [geometry.drawing_id],
+    };
+    storage.write('t360-cad-document', old);
+    expect(store.document()).toMatchObject({ schema_version: 2, document_id: 'legacy-part', revision: 3 });
+    expect(store.drawing()!.sketch).toMatchObject({ plane, edit_state });
+    expect(toLegacyProject(store.snapshot())).toEqual(data);
+    expect(storage.read('t360-cad-document')).toEqual(old);
 
-    const wrong = structuredClone(draft);
-    Reflect.set(wrong.document!.sketches[0], 'plane', 'XZ');
     const before = store.snapshot();
+    const wrong = structuredClone(before);
+    Reflect.set(wrong.document!.sketches[0].sketch, 'plane', 'XZ');
     expect(() => store.load(wrong)).toThrow('XY sketch plane');
     expect(store.snapshot()).toBe(before);
   });
@@ -142,17 +158,13 @@ describe('shared CAD document', () => {
     expect(store.features()).toEqual([]);
   });
 
-  it('serializes multiple sketches, feature ownership and parameters separately from the editing state', () => {
+  it('serializes part metadata, multiple sketches and their native editing states', () => {
     const draft = fromLegacyProject(legacyProject(), 'document-1');
     const document = draft.document!;
-    const other = normalizeDocumentSketch({
-      ...emptySketch(),
-      drawing_id: 'other-sketch',
-      units: 'mm',
-    });
+    const other = normalizeDocumentSketch({ ...emptySketch(), drawing_id: 'other-sketch', units: 'in' }, 'Other sketch', true);
     document.sketches.push(other);
     document.features.push({
-      sketch_id: other.drawing_id,
+      sketch_id: other.sketch.drawing_id,
       recipe: {
         id: 'other-extrusion',
         kind: 'extrude',
@@ -166,13 +178,185 @@ describe('shared CAD document', () => {
 
     const saved = JSON.parse(localStorage.getItem('t360-cad-document')!);
     expect(saved.document).toEqual(document);
-    expect(saved.document.sketches[0]).not.toHaveProperty('edit_state');
-    expect(saved.finishedSketchIds).toEqual(['plate-sketch']);
+    expect(saved).not.toHaveProperty('finishedSketchIds');
+    expect(saved.document.sketches.map(({ sketch }: { sketch: Sketch }) => sketch.edit_state))
+      .toEqual(['finished', 'editing']);
     const reopened = TestBed.runInInjectionContext(() => new CadDocumentStore());
     expect(reopened.document()).toEqual(document);
     expect(reopened.drawing()!.sketch.edit_state).toBe('finished');
     expect(reopened.features().map((feature) => feature.id)).toEqual(['plate-extrude', 'hole-cut']);
     expect(() => toLegacyProject(reopened.snapshot())).toThrow('one sketch');
+  });
+
+  it('creates and selects three independent sketches without rebuilding the part history', () => {
+    store.load(fromLegacyProject(legacyProject(), 'part'));
+    const original = store.getSketch('plate-sketch')!;
+    const history = store.partFeatures();
+    const second = store.createSketch()!;
+    const third = store.createSketch()!;
+    expect(new Set(['plate-sketch', second, third]).size).toBe(3);
+    expect(store.sketches().map(({ name }) => name)).toEqual(['Mounting plate', 'Sketch 1', 'Sketch 2']);
+    expect(store.sketches().map(({ sketch }) => sketch.units)).toEqual(['in', 'in', 'in']);
+
+    const selection = store.snapshot();
+    expect(store.selectSketch(second)).toBe(true);
+    expect(store.drawing()?.sketch.drawing_id).toBe(second);
+    expect(store.document()?.revision).toBe(selection.document?.revision);
+    expect(store.sketches()).toBe(selection.document?.sketches);
+    expect(store.partFeatures()).toBe(history);
+    expect(store.hasCurrentContent(selection)).toBe(true);
+    expect(store.selectSketch('missing')).toBe(false);
+
+    expect(store.editSketchById(second, (sketch) => {
+      sketch.entities.push({ ...newEntity('circle', [[20, 10]], 3), id: 'hole' });
+    }, selection)).toBe(true);
+    expect(store.getSketch('plate-sketch')).toBe(original);
+    expect(store.getSketch(second)?.sketch.entities).toMatchObject([{ id: 'hole', radius: 3 }]);
+    expect(store.getSketch(third)?.sketch.entities).toEqual([]);
+    expect(store.getSketch(second)?.sketch.revision).toBe(2);
+    expect(store.partFeatures()).toBe(history);
+    expect(store.editSketchById(second, () => { throw Error('stale edit ran'); }, selection)).toBe(false);
+  });
+
+  it('changes sketch names and visibility without changing geometry or part units', () => {
+    store.load(fromLegacyProject(legacyProject(), 'part'));
+    const original = store.getSketch('plate-sketch')!;
+    const before = store.document()!;
+    expect(store.renameSketch('plate-sketch', 'Base profile')).toBe(true);
+    expect(store.setSketchVisible('plate-sketch', false)).toBe(true);
+    const renamed = store.getSketch('plate-sketch')!;
+    expect(renamed).toMatchObject({ name: 'Base profile', visible: false });
+    expect(renamed.sketch).toBe(original.sketch);
+    expect(store.document()).toMatchObject({ document_id: 'part', name: before.name, units: 'in', revision: before.revision + 2 });
+    expect(store.partFeatures()).toBe(before.features);
+    expect(() => toLegacyProject(store.snapshot())).toThrow('visible sketch');
+  });
+
+  it('duplicates all native references while leaving dependent recipes on the source sketch', () => {
+    const data = legacyProject();
+    data.sketch!.gdt!.push(
+      { id: 'frame', kind: 'datum_frame', name: 'Fixture', datum_ids: ['datum-a'] },
+      { id: 'position', kind: 'feature_control', characteristic: 'position', entity_id: 'hole',
+        datum_frame_id: 'frame', tolerance: 0.1, zone: 'diametrical' },
+    );
+    store.load(fromLegacyProject(data));
+    const original = store.getSketch('plate-sketch')!;
+    const copyId = store.duplicateSketch('plate-sketch', 'Alternate profile')!;
+    const copy = store.getSketch(copyId)!;
+    expect(copy).toMatchObject({ name: 'Alternate profile', sketch: { drawing_id: copyId, revision: 1, edit_state: 'finished' } });
+    const [plate, circle] = copy.sketch.entities;
+    expect(plate.id).not.toBe('plate');
+    expect(circle.id).not.toBe('hole');
+    expect(circle.points).toEqual(original.sketch.entities[1].points);
+    const [dimension] = copy.sketch.annotations;
+    const [constraint] = copy.sketch.constraints!;
+    expect(dimension.id).not.toBe('diameter');
+    expect(dimension).toMatchObject({ refs: [circle.id], tolerance: data.sketch!.annotations[0].tolerance });
+    expect(constraint.id).not.toBe('drive-radius');
+    expect(constraint.refs).toEqual([{ entity_id: circle.id }]);
+    const [datum, designation, frame, control] = copy.sketch.gdt!;
+    expect(copy.sketch.gdt!.map(({ id }) => id).every((id) => !data.sketch!.gdt!.some((record) => record.id === id))).toBe(true);
+    expect(datum).toMatchObject({ entity_id: circle.id });
+    expect(designation).toMatchObject({ annotation_id: dimension.id });
+    expect(frame).toMatchObject({ datum_ids: [datum.id] });
+    expect(control).toMatchObject({ entity_id: circle.id, datum_frame_id: frame.id });
+    expect(store.getSketch('plate-sketch')).toBe(original);
+    expect(store.featuresForSketch(copyId)).toEqual([]);
+    expect(store.partFeatures()).toEqual(data.features.map((recipe) => ({ sketch_id: 'plate-sketch', recipe })));
+  });
+
+  it('keeps interleaved features ordered across sketches and protects their source geometry', () => {
+    store.load(fromLegacyProject(legacyProject()));
+    const [base, cut] = store.partFeatures();
+    const second = store.createSketch({ name: 'Hole sketch' })!;
+    const spare = store.createSketch({ name: 'Reference sketch' })!;
+    const ordered = [base, { ...cut, sketch_id: second }, {
+      sketch_id: 'plate-sketch',
+      recipe: { id: 'finish-edge', kind: 'fillet' as const, base_id: cut.recipe.id, edge_id: 'edge', size: 0.1 },
+    }];
+    expect(store.replacePartFeatures(ordered)).toBe(true);
+    expect(store.featuresForSketch(second)).toEqual([ordered[1]]);
+    expect(store.selectSketch(second)).toBe(true);
+    expect(store.editSketchById(second, (sketch) => { sketch.entities.push(newEntity('circle', [[3, 3]], 1)); })).toBe(true);
+    const before = store.snapshot();
+    expect(() => store.deleteSketch(second)).toThrow('used by features: hole-cut');
+    expect(() => store.deleteSketch('plate-sketch')).toThrow('used by features: plate-extrude, finish-edge');
+    expect(() => store.replaceFeatures([])).toThrow('ordered part history');
+    expect(() => store.replaceSketch({ name: 'Replacement', sketch: emptySketch() })).toThrow('Add a new sketch');
+    expect(store.snapshot()).toBe(before);
+    expect(store.selectSketch(spare)).toBe(true);
+    expect(store.deleteSketch(spare)).toBe(true);
+    expect(store.partFeatures()).toEqual(ordered);
+    expect(store.document()?.active_sketch_id).toBe('plate-sketch');
+    expect(store.getSketch(spare)).toBeUndefined();
+  });
+
+  it('rejects duplicate identities, invalid selections and broken ordered dependencies atomically', () => {
+    store.load(fromLegacyProject(legacyProject()));
+    const before = store.snapshot();
+    expect(() => store.createSketch({ name: 'Duplicate ID', sketch: store.drawing()!.sketch })).toThrow('Sketch IDs');
+    expect(() => store.editSketchById('plate-sketch', (sketch) => { sketch.entities.push(sketch.entities[0]); }))
+      .toThrow('Record IDs');
+    const invalid = structuredClone(before);
+    invalid.document!.active_sketch_id = 'missing';
+    expect(() => store.load(invalid)).toThrow('active sketch');
+    const [base, cut] = store.partFeatures();
+    expect(() => store.replacePartFeatures([base, base])).toThrow('feature IDs');
+    expect(() => store.replacePartFeatures([base, { ...cut, sketch_id: 'missing' }])).toThrow('source sketch');
+    expect(() => store.replacePartFeatures([cut, base])).toThrow('earlier feature');
+    expect(() => store.replacePartFeatures([base, {
+      sketch_id: 'plate-sketch',
+      recipe: { id: 'bad-union', kind: 'union', base_id: base.recipe.id, tool_id: base.recipe.id },
+    }])).toThrow('distinct earlier features');
+    expect(store.snapshot()).toBe(before);
+  });
+
+  it('inherits assigned part units and rejects mismatches without interpreting coordinates', () => {
+    expect(store.assignPartUnits('cm')).toBe(true);
+    const id = store.createSketch()!;
+    expect(store.getSketch(id)?.sketch.units).toBe('cm');
+    const before = store.snapshot();
+    const imported = emptySketch();
+    imported.entities = [newEntity('circle', [[10, 20]], 4)];
+    expect(() => store.createSketch({ name: 'Millimeter drawing', sketch: imported })).toThrow('Choose geometry in cm');
+    expect(() => store.editSketchById(id, (sketch) => { sketch.units = 'in'; })).toThrow('Choose geometry in cm');
+    expect(() => store.assignPartUnits('in')).toThrow('Part units');
+    expect(store.snapshot()).toBe(before);
+    expect(imported.entities[0].points).toEqual([[10, 20]]);
+  });
+
+  it('requires explicit unit assignment before adding to an unresolved legacy part', () => {
+    const sketch = { ...emptySketch(), units: null, entities: [newEntity('circle', [[3, 4]], 2)] };
+    store.load(fromLegacyProject({ drawing_name: 'Unresolved', features: [], sketch }));
+    expect(() => store.createSketch()).toThrow('Assign part units');
+    expect(store.assignPartUnits('in')).toBe(true);
+    const second = store.createSketch()!;
+    expect(store.getSketch(sketch.drawing_id)?.sketch.entities).toEqual(sketch.entities);
+    expect(store.getSketch(second)?.sketch.units).toBe('in');
+  });
+
+  it('parks complete multi-sketch drafts by project and invalidates old scopes', () => {
+    storage.useAccount('first');
+    storage.useProject('project-a');
+    const first = store.createSketch()!;
+    const second = store.createSketch()!;
+    const before = store.snapshot();
+
+    storage.useProject('project-b');
+    const other = store.createSketch()!;
+    expect(store.sketches().map(({ sketch }) => sketch.drawing_id)).toEqual([other]);
+    expect(store.restore(before)).toBe(false);
+    expect(store.editSketchById(first, () => { throw Error('cross-scope edit ran'); }, before)).toBe(false);
+
+    storage.useProject('project-a');
+    expect(store.sketches().map(({ sketch }) => sketch.drawing_id)).toEqual([first, second]);
+    expect(store.document()?.active_sketch_id).toBe(second);
+    expect(store.hasCurrentContent(before)).toBe(false);
+
+    storage.useAccount('second');
+    storage.useProject('project-a');
+    expect(store.sketches()).toEqual([]);
+    expect(store.partFeatures()).toEqual([]);
   });
 
   it('commits edits together and retains the old snapshot and storage on a rejected transaction', () => {
@@ -297,16 +481,16 @@ describe('shared CAD document', () => {
     storage.useAccount('engineer');
     const http = TestBed.inject(HttpTestingController);
     const projects = TestBed.inject(ProjectWorkspace);
-    const project: Project = {
+    const project = {
       id: 'project-1',
       name: 'Assembly',
       description: '',
       revision: 4,
       updated_at: '2026-12-04',
       project_data: legacyProject(),
-    };
+    } satisfies Project;
     const opening = projects.open(project.id);
-    http.expectOne({ method: 'GET', url: '/api/v1/projects/project-1' }).flush(project);
+    http.expectOne({ method: 'GET', url: '/api/v1/projects/project-1?payload_version=2' }).flush(project);
     await opening;
     expect(store.document()?.document_id).toBe(project.id);
     expect(projects.hasUnsavedWork()).toBe(false);
@@ -317,15 +501,17 @@ describe('shared CAD document', () => {
 
     const saving = projects.save();
     const save = http.expectOne({ method: 'PUT', url: '/api/v1/projects/project-1' });
-    const data: LegacyProjectData = save.request.body.project_data;
+    const data: PartProjectData = save.request.body.project_data;
     expect(save.request.body.revision).toBe(4);
-    expect(Object.keys(data).sort()).toEqual(['drawing_name', 'features', 'sketch']);
-    expect(data.sketch).toEqual({
+    expect(data.schema_version).toBe(2);
+    expect(data.document.sketches[0].sketch).toEqual({
       ...project.project_data.sketch,
       revision: 10,
       warnings: ['Reviewed DXF import'],
     });
-    expect(data.features).toEqual(project.project_data.features);
+    expect(data.document.features).toEqual(project.project_data.features.map((recipe) => ({
+      sketch_id: data.document.active_sketch_id, recipe,
+    })));
     save.flush({ ...project, revision: 5, project_data: data });
     await saving;
     expect(projects.hasUnsavedWork()).toBe(false);
@@ -372,7 +558,10 @@ describe('shared CAD document', () => {
 
     const creating = projects.create('Copied plate', 'From scratch', 'draft');
     const create = http.expectOne({ method: 'POST', url: projectsPath });
-    expect(create.request.body).toEqual({ name: 'Copied plate', description: 'From scratch', project_data: scratch });
+    expect(create.request.body).toMatchObject({ name: 'Copied plate', description: 'From scratch' });
+    const copy: PartProjectData = create.request.body.project_data;
+    expect(copy.document.sketches[0].sketch).toEqual(scratch.sketch);
+    expect(copy.document.document_id).not.toBe(store.document()?.document_id);
     store.editSketch((sketch) => { sketch.warnings.push('Scratch edit during creation'); });
     const saved = savedProject('copy', create.request.body.project_data);
     create.flush(saved);
@@ -388,7 +577,7 @@ describe('shared CAD document', () => {
     expect(store.drawing()?.sketch.warnings).toEqual(['Scratch edit during creation']);
     expect(studies.items()).toEqual([study]);
     const opening = projects.open(saved.id);
-    http.expectOne({ method: 'GET', url: projectsPath + '/copy' }).flush(saved);
+    http.expectOne({ method: 'GET', url: projectsPath + '/copy?payload_version=2' }).flush(saved);
     await opening;
     expect(projects.statusLabel()).toBe('Unsaved changes');
     expect(store.drawing()?.sketch.warnings).toEqual(['Edited in project']);
@@ -402,7 +591,7 @@ describe('shared CAD document', () => {
     const original = savedProject('assembly');
     const path = projectsPath + '/assembly';
     const opening = projects.open(original.id);
-    http.expectOne(path).flush(original);
+    http.expectOne({ method: 'GET', url: path + '?payload_version=2' }).flush(original);
     await opening;
     projects.editDetails({ name: 'Working assembly' });
     expect(projects.statusLabel()).toBe('Unsaved changes');
@@ -429,14 +618,14 @@ describe('shared CAD document', () => {
     projects.openScratch();
     const newer = { ...original, revision: 2, name: 'New server name' };
     const reopening = projects.open(original.id);
-    http.expectOne({ method: 'GET', url: path }).flush(newer);
+    http.expectOne({ method: 'GET', url: path + '?payload_version=2' }).flush(newer);
     await reopening;
     expect(projects.statusLabel()).toBe('Revision conflict');
     expect(projects.details()?.name).toBe('Working assembly');
     expect(store.drawing()?.sketch.warnings).toEqual(['Local change']);
 
     const reloading = projects.open(original.id, true);
-    http.expectOne({ method: 'GET', url: path }).flush(newer);
+    http.expectOne({ method: 'GET', url: path + '?payload_version=2' }).flush(newer);
     await reloading;
     expect(projects.details()?.name).toBe('New server name');
     expect(projects.active()?.revision).toBe(2);
@@ -451,7 +640,7 @@ describe('shared CAD document', () => {
     const original = savedProject('assembly');
     const path = projectsPath + '/assembly';
     const opening = projects.open(original.id);
-    http.expectOne(path).flush(original);
+    http.expectOne({ method: 'GET', url: path + '?payload_version=2' }).flush(original);
     await opening;
 
     projects.editDetails({ name: 'First edit' });
@@ -483,7 +672,7 @@ describe('shared CAD document', () => {
     store.load(fromLegacyProject(legacyProject()));
     studies.record({ kind: 'stack', name: 'Private study', input: {} });
     const opening = projects.open(saved.id);
-    http.expectOne(path).flush(saved);
+    http.expectOne({ method: 'GET', url: path + '?payload_version=2' }).flush(saved);
     await opening;
     projects.editDetails({ name: 'Private title' });
     const saving = projects.save();
@@ -504,25 +693,46 @@ describe('shared CAD document', () => {
     expect(store.drawing()).toBeNull();
   });
 
-  it('prevents sending document-only data to the single-sketch project API', async () => {
+  it('saves and reopens the complete part with metadata and ignores active selection for dirty state', async () => {
     storage.useAccount('engineer');
-    const http = TestBed.inject(HttpTestingController);
     const projects = TestBed.inject(ProjectWorkspace);
-    const opening = projects.open('project-1');
-    http.expectOne('/api/v1/projects/project-1').flush({
-      id: 'project-1',
-      name: 'Assembly',
-      description: '',
-      revision: 1,
-      updated_at: '2026-12-04',
-      project_data: legacyProject(),
-    });
+    const http = TestBed.inject(HttpTestingController);
+    const original = savedProject('project-1');
+    const path = projectsPath + '/project-1';
+    const opening = projects.open(original.id);
+    http.expectOne(path + '?payload_version=2').flush(original);
     await opening;
+    const second = store.createSketch({ name: 'Reference holes' })!;
+    const third = store.createSketch({ name: 'Construction' })!;
+    store.setSketchVisible(second, false);
     const draft = structuredClone(store.snapshot());
     draft.document!.parameters['thickness'] = { name: 'Thickness', value: 0.5, unit: 'in' };
     store.load(draft);
-    await expect(projects.save()).rejects.toThrow('one sketch');
-    http.expectNone({ method: 'PUT', url: '/api/v1/projects/project-1' });
-    expect(store.document()!.parameters['thickness'].value).toBe(0.5);
+    const saving = projects.save();
+    const write = http.expectOne({ method: 'PUT', url: path });
+    const data: PartProjectData = write.request.body.project_data;
+    expect(data).toEqual(partPayload(draft.document!));
+    expect(readPartFile(JSON.parse(JSON.stringify(data)))).toEqual(data);
+    expect(() => readPartFile({ ...data, schema_version: 3 })).toThrow('schema version 2');
+    expect(() => readPartFile({ ...data, document: { ...data.document, active_sketch_id: 'missing' } }))
+      .toThrow('active sketch');
+    const saved = { ...original, project_data: data, revision: 2 };
+    write.flush(saved);
+    await saving;
+    expect(projects.status()).toBe('saved');
+    expect(store.selectSketch(second)).toBe(true);
+    expect(projects.status()).toBe('saved');
+    projects.openScratch();
+    const reopening = projects.open(original.id, true);
+    http.expectOne(path + '?payload_version=2').flush(saved);
+    await reopening;
+    expect(store.document()).toEqual(draft.document);
+    expect(store.document()?.active_sketch_id).toBe(third);
+    expect(store.getSketch(second)?.visible).toBe(false);
+    expect(projects.studySource(store.sketches()[0].sketch)).toEqual({
+      document_id: original.id, sketch_id: store.sketches()[0].sketch.drawing_id,
+      sketch_revision: store.sketches()[0].sketch.revision,
+    });
+    expect(() => projects.studySource({ ...store.sketches()[0].sketch, revision: 73 })).toThrow('source sketch');
   });
 });

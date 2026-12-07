@@ -10,7 +10,7 @@
           <span class="muted">Geometry layer · drawing units</span>
         </div>
         <p class="muted provenance">
-          Drawing {{ d.extraction.drawing_id }} · revision {{ d.extraction.revision }} ·
+          {{ cad.analysisDrawing()?.name || 'Unavailable source sketch' }} · revision {{ d.extraction.revision }} ·
           {{ d.extraction.units || 'UNSPECIFIED UNITS' }}
         </p>
         <details class="help">
@@ -35,14 +35,14 @@
           </p>
         }
         <div class="toolbar">
-          <button mat-stroked-button type="button" (click)="refresh()" [disabled]="busy()">
+          <button mat-stroked-button type="button" (click)="refresh()" [disabled]="busy() || !cad.analysisDrawing()">
             @if (refreshing(); as operation) {
               <t360-inline-loader /> {{ operation.message }}
             } @else {
-              Refresh from current drawing
+              Refresh source sketch
             }
           </button>
-          <button mat-stroked-button type="button" (click)="openEditor.emit()">
+          <button mat-stroked-button type="button" [disabled]="!cad.analysisDrawing()" (click)="openEditor.emit(d.extraction.drawing_id)">
             Open Sketch
           </button>
         </div>
@@ -52,7 +52,7 @@
             <p>{{ warning }}</p>
           }
         </details>
-        <div class="scroll">
+        <div class="scroll" tabindex="0" role="region" aria-label="Scrollable CAD feature measurements">
           <table>
             <thead>
               <tr>

@@ -15,8 +15,8 @@ def main():
             resource.setrlimit(resource.RLIMIT_CPU, (20, 20))
             resource.setrlimit(resource.RLIMIT_AS, (3*1024**3, 3*1024**3))
         from app.measurements import GeometryError
-        from app.solid_kernel import build_preview, step_export, step_import
-        from app.solid_models import ModelRequest
+        from app.solid_kernel import FeatureReplayError, build_preview, step_export, step_import
+        from app.solid_models import solid_request
 
         data = json.load(sys.stdin)
         try:
@@ -24,12 +24,15 @@ def main():
             if operation == 'import':
                 result = step_import(base64.b64decode(data['step'])).model_dump()
             else:
-                model = ModelRequest.model_validate(data['model'])
+                model = solid_request.validate_python(data['model'])
                 result = (base64.b64encode(step_export(model)).decode('ascii') if operation == 'export'
                           else build_preview(model).model_dump())
             json.dump({'result': result}, output, allow_nan=False)
         except GeometryError as error:
-            json.dump({'error': {'code': error.code, 'message': str(error)}}, output)
+            detail = {'code': error.code, 'message': str(error)}
+            if isinstance(error, FeatureReplayError):
+                detail.update(feature_id=error.feature_id, sketch_id=error.sketch_id)
+            json.dump({'error': detail}, output)
         except (ArithmeticError, RuntimeError, ValueError, TypeError) as error:
             print(type(error).__name__, file=sys.stderr)
             json.dump({'error': {'code': 'kernel_rejected_geometry',

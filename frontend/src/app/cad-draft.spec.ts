@@ -87,6 +87,25 @@ describe('Persistent CAD draft integration', () => {
     service.merge(next); expect(service.draft()!.rows[0].plus).toBeNull();
   });
 
+  it('pins analysis and refresh to the source sketch when another sketch is selected', () => {
+    const first = { ...emptySketch(), drawing_id: 'drawing-1', entities: extraction().features[0].geometry };
+    documents.replaceSketch({ name: 'Base', sketch: first });
+    service.merge(extraction());
+    const second = documents.createSketch({ name: 'Second' })!;
+    expect(documents.drawing()?.sketch.drawing_id).toBe(second);
+    expect(service.analysisDrawing()?.name).toBe('Base');
+    expect(service.stale()).toBe(false);
+    expect(service.calculationInput().sketch.drawing_id).toBe(first.drawing_id);
+    const component = TestBed.createComponent(CadFeatures).componentInstance;
+    component.refresh();
+    const refresh = http.expectOne('/api/v1/analysis/import-drawing');
+    expect(refresh.request.body.drawing_id).toBe(first.drawing_id);
+    refresh.flush(extraction());
+    documents.editSketchById(first.drawing_id, (sketch) => { sketch.entities[0].points[1][0] = 23; });
+    expect(service.stale()).toBe(true);
+    expect(service.analysisDrawing()?.sketch.drawing_id).toBe(first.drawing_id);
+  });
+
   it('flags removed source references and excludes them from a refreshed stack', () => {
     service.merge(extraction()); service.draft()!.rows[0].selected = true;
     service.merge({...extraction(), features:[]});
