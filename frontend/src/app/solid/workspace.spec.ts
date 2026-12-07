@@ -3,6 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { CadDocumentStore } from '../cad-document/store';
+import { WorkspaceStorage } from '../core/workspace-storage';
 import type { SketchConstraint } from '../dxf/constraint-types';
 import { emptySketch, newEntity } from '../dxf/model';
 import { SketchEditor } from '../dxf/sketch-editor';
@@ -288,5 +289,64 @@ it('keeps the last solid after a failed sketch replay and allows sketch cancella
   await fixture.whenStable();
   inspect();
   http.expectNone('/api/v1/solids/model');
+  http.verify();
+});
+
+it('retains a preview across annotation-only edits and rebuilds for geometry or scope changes', async () => {
+  TestBed.configureTestingModule({
+    imports: [SolidWorkspace],
+    providers: [
+      provideHttpClient(), provideHttpClientTesting(),
+      { provide: SOLID_VIEWPORT_RENDERER, useValue: () => { throw new Error('No WebGL in jsdom'); } },
+    ],
+  });
+  const storage = TestBed.inject(WorkspaceStorage);
+  storage.useAccount('engineer');
+  storage.useProject('first-project');
+  const documents = TestBed.inject(CadDocumentStore);
+  const sketch = { ...emptySketch(), edit_state: 'finished' as const, entities: [
+    { ...newEntity('polyline', [[0, 0], [40, 0], [40, 30], [0, 30]]), closed: true },
+  ] };
+  const id = sketch.entities[0].id;
+  documents.replaceSketch({ name: 'Plate', sketch }, documents.snapshot(),
+    [{ id: 'pad', kind: 'extrude', boundary_id: id, depth: 10, hole_ids: [] }]);
+  const http = TestBed.inject(HttpTestingController);
+  const inspect = () => http.expectOne('/api/v1/geometry/inspect').flush({ features: [], warnings: [] });
+  const first = TestBed.createComponent(SolidWorkspace);
+  first.detectChanges();
+  inspect();
+  const replay = http.expectOne('/api/v1/solids/model');
+  const original = solidResult(replay.request.body);
+  replay.flush(original);
+  first.destroy();
+
+  documents.editSketchById(sketch.drawing_id, (draft) => {
+    draft.gdt = [{ id: 'datum-a', kind: 'datum', entity_id: id, label: 'A' }];
+  });
+  const second = TestBed.createComponent(SolidWorkspace);
+  second.detectChanges();
+  inspect();
+  http.expectNone('/api/v1/solids/model');
+  expect(second.componentInstance.model()).toEqual(original);
+  expect(original.source_sketches?.[0].revision).toBeLessThan(documents.getSketch(sketch.drawing_id)!.sketch.revision);
+
+  documents.editSketchById(sketch.drawing_id, (draft) => { draft.entities[0].points[1][0] = 50; });
+  second.detectChanges();
+  inspect();
+  const changed = http.expectOne('/api/v1/solids/model');
+  expect(changed.request.body.sketches[0]).toMatchObject({
+    revision: documents.getSketch(sketch.drawing_id)!.sketch.revision, gdt: [{ id: 'datum-a' }],
+  });
+  changed.flush(solidResult(changed.request.body, 15_000));
+  second.destroy();
+
+  const sameGeometry = documents.snapshot();
+  storage.useProject('other-project');
+  documents.load(sameGeometry);
+  const third = TestBed.createComponent(SolidWorkspace);
+  third.detectChanges();
+  inspect();
+  const independent = http.expectOne('/api/v1/solids/model');
+  independent.flush(solidResult(independent.request.body, 15_000));
   http.verify();
 });

@@ -559,6 +559,17 @@ The kernel and Chromium fixtures reproduced **60,000 → 56,858.407346 → 68,85
 
 **Implementation files.** Project persistence spans `backend/app/accounts/projects.py`, `frontend/src/app/accounts/projects.ts`, `projects-page.ts`, `projects.html` and the new `frontend/src/app/cad-document/project-payload.ts`. The modeling contract, worker and replay are in `backend/app/solid_models.py`, `solid_api.py`, `solid_worker.py` and `solid_kernel.py`. The browser builds versioned requests in the new `frontend/src/app/solid/part-model.ts`. The model browser, viewport and sketch session changes are in `frontend/src/app/solid/` and `frontend/src/app/dxf/`. Source links are in `cad-draft.service.ts`, `cad-features.ts`, `gdt/workspace.ts` and `ui/reports.ts`. The radial correction lives in `backend/app/constraints.py`. The new `tests/browser/multi-sketch.mjs` complements the existing single-sketch and responsive regressions. No existing files were removed in this increment.
 
+### STEP-07.9 — Functional hardening
+
+- [x] **GD&T authoring.** Select a source sketch, edit its staged records, then apply or cancel. Verify exact revision, scope, ownership, safe removal, historical studies and preview reuse across routes. [Annotation tests](frontend/src/app/gdt/workspace.spec.ts) [Preview tests](frontend/src/app/solid/workspace.spec.ts) [Browser workflow](tests/browser/step-07-hardening.mjs)
+- [x] **Legacy upgrade.** Open a stored unversioned project with driven geometry, annotations, GD&T, an extrusion and a saved study. Verify that reads preserve the stored row. Upgrade with an explicit save, add a second sketch and verify reopen, exact replay, conflicts and account isolation. [Legacy fixture](tests/fixtures/step-07-legacy-project.json) [Account tests](tests/backend/test_accounts.py) [Browser workflow](tests/browser/step-07-hardening.mjs)
+- [x] **Dashboard and deferred recovery.** Reproduce a lazy request for the missing asset on the baseline image. Verify the static response headers, manual Retry and protected navigation on the fixed image. [Nginx rules](frontend/nginx.conf) [Lazy recovery browser test](tests/browser/lazy-recovery.mjs)
+- [x] **Integration.** Run the frontend suite and production build, PostgreSQL-backed pytest, Compose and HTTP smoke, and both existing CAD browser regressions. The independent hardening tests pass. The external deployment event that caused the missing chunk remains unconfirmed. [Results and evidence](docs/testing/regression-baseline.md#step-079-functional-hardening)
+
+STEP-07.9 closes the Step 7 functional gate. Step 8 is ready for owner review as a separate task.
+
+The implementation changes are in `frontend/src/app/gdt/workspace.ts` and `workspace.html`, `frontend/src/app/solid/part-model.ts`, `part-preview.ts` and `workspace.ts`, and the recovery paths in `frontend/nginx.conf`, `frontend/src/app/app.ts`, `workbench.ts` and `workbench.html`. Regression coverage was added to the GD&T and 3D workspace specs, `tests/backend/test_accounts.py`, and the two hardening browser entry points. The browser and PostgreSQL tests share `tests/fixtures/step-07-legacy-project.json`.
+
 ## Public resources named in the assignment
 
 - Enventive public feature descriptions: https://enventive.com/enventive-concept-tolerance-analysis-software/

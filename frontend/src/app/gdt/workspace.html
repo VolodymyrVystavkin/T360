@@ -1,9 +1,9 @@
 <main>
   <header>
     <h1>Dimensions &amp; GD&amp;T</h1>
-    @if (sketches().length > 1) {
+    @if (sketches().length) {
       <label>Source sketch
-        <select [ngModel]="sketchId()" (ngModelChange)="chooseSketch($event)" [disabled]="busy()">
+        <select [ngModel]="sketchId()" (ngModelChange)="chooseSketch($event)" [disabled]="busy() || annotationEditOpen()">
           @for (entry of sketches(); track entry.sketch.drawing_id) {
             <option [value]="entry.sketch.drawing_id">{{ entry.name }}</option>
           }
@@ -11,13 +11,28 @@
       </label>
     }
     @if (sketch()?.entities?.length) {
-      <button class="ui-button" type="button" (click)="openSketch.emit(sketchId())">Open Sketch</button>
+      <button class="ui-button" type="button" [disabled]="annotationEditOpen()" (click)="openSketch.emit(sketchId())">Open Sketch</button>
+    }
+    @if (annotationEditOpen()) {
+      <div class="actions" role="group" aria-label="Annotation edit">
+        <button class="ui-button primary" type="button" (click)="applyAnnotations()"
+          [disabled]="busy() || !canEdit() || !hasAnnotationChanges() || !!editing()">Apply annotations</button>
+        <button class="ui-button" type="button" (click)="cancelAnnotations()">Cancel annotation edits</button>
+      </div>
+    } @else if (sketch()?.entities?.length) {
+      <button class="ui-button" type="button" [disabled]="busy()" (click)="beginAnnotations()">Edit annotations</button>
     }
   </header>
   <t360-loading-overlay [operation]="annotationLoading()" [compact]="true" />
+  @if (annotationEditOpen() && !canEdit()) {
+    <p class="error" role="alert">The sketch or project changed. Cancel this annotation edit and start again.</p>
+  }
+  @if (notice()) {
+    <p role="status">{{ notice() }}</p>
+  }
   @if (!sketch()?.entities?.length) {
     <ui-state icon="dimension" title="No sketch geometry yet" text="Create or import a sketch to attach datums and tolerances to its geometry.">
-      <button class="ui-button primary state-action" type="button" (click)="openSketch.emit(sketchId() || undefined)">Open Sketch</button>
+      <button class="ui-button primary state-action" type="button" [disabled]="annotationEditOpen()" (click)="openSketch.emit(sketchId() || undefined)">Open Sketch</button>
     </ui-state>
   } @else {
     <div class="layout" [attr.aria-busy]="busy() ? 'true' : null">
@@ -32,7 +47,7 @@
           }
         </ul>
         <h3>Engineering annotations</h3>
-        <ul>
+        <ul aria-label="Engineering annotations">
           @for (record of records(); track record.id) {
             <li class="record">
               <strong>{{ describe(record) }}</strong>
@@ -40,7 +55,7 @@
                 <small>Datum frame {{ record.datum_frame_id }}</small>
               }
               <div class="actions">
-                <button type="button" (click)="showSource(record)">Show source</button>
+                <button type="button" [disabled]="annotationEditOpen()" (click)="showSource(record)">Show source</button>
                 @if (canEdit()) {
                   <button type="button" [disabled]="busy()" (click)="edit(record)">Edit</button>
                   <button type="button" [disabled]="busy()" (click)="remove(record.id)">
@@ -53,7 +68,7 @@
             <li>No engineering annotations yet.</li>
           }
         </ul>
-        <button type="button" (click)="validate()" [disabled]="busy()">
+        <button type="button" (click)="validate()" [disabled]="busy() || (annotationEditOpen() && !canEdit())">
           Validate annotation structure
         </button>
         @if (report(); as review) {
@@ -69,8 +84,10 @@
       </section>
       <section>
         <h2>{{ editing() ? 'Edit annotation' : 'Add annotation' }}</h2>
-        @if (!canEdit()) {
-          <p>Choose Edit Sketch to change annotation records.</p>
+        @if (!annotationEditOpen()) {
+          <p>Select a source sketch and choose Edit annotations to add or update records.</p>
+        } @else if (canEdit()) {
+          <p>Stage records here, then apply the changes to this sketch or cancel the edit.</p>
         }
         <form (ngSubmit)="save()" #recordForm="ngForm">
           <fieldset [disabled]="busy() || !canEdit()">
@@ -188,10 +205,10 @@
             }
             <div class="actions">
               <button type="submit" [disabled]="recordForm.invalid || busy()">
-                {{ editing() ? 'Save changes' : 'Add record' }}
+                {{ editing() ? 'Update record' : 'Add record' }}
               </button>
               @if (editing()) {
-                <button type="button" (click)="editing.set('')">Cancel edit</button>
+                <button type="button" (click)="cancelRecordEdit()">Cancel record edit</button>
               }
             </div>
           </fieldset>

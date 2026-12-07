@@ -1,4 +1,5 @@
 import type { CadDocument, DocumentFeature } from '../cad-document/model';
+import { xyWorkPlane } from '../cad-document/work-plane';
 import type { Sketch } from '../dxf/model';
 
 export interface PartModelRequest {
@@ -30,6 +31,11 @@ export function partModelRequest(document: CadDocument | null, display?: string)
 export function modelingSignature(request: PartModelRequest | null): string | undefined {
   if (!request) return undefined;
   const { document_id, units, sketches, features, display_id } = request;
-  return JSON.stringify([document_id, units, sketches.map(({ drawing_id, revision }) => [drawing_id, revision]),
-    features, display_id]);
+  // Engineering and lifecycle revisions remain in the request. Replay depends on exact
+  // sketch geometry and profile eligibility, including line layers used for closed loops.
+  const geometry = sketches.map((sketch) => [sketch.drawing_id, sketch.plane ?? xyWorkPlane, sketch.units,
+    sketch.entities.map(({ id, type, layer, points, radius, start_angle, end_angle, closed, construction, feature_role }) =>
+      [id, type, layer, points, radius, start_angle, end_angle, closed, construction ?? false, feature_role ?? null]),
+  ]);
+  return JSON.stringify([document_id, units, geometry, features, display_id]);
 }

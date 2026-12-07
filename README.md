@@ -60,9 +60,13 @@ Run the browser regression for CAD layout, driven sketches, project creation and
 ```bash
 node tests/browser/sketch-regeneration.mjs http://localhost:8080 http://localhost:8025
 node tests/browser/multi-sketch.mjs http://localhost:8080 http://localhost:8025
+node tests/browser/step-07-hardening.mjs http://localhost:8080 http://localhost:8025
+node tests/browser/lazy-recovery.mjs http://localhost:8080 http://localhost:8025
 ```
 
 The multi-sketch run checks cross-sketch holes, driving dimensions, failed rebuilds, save and reopen, and native JSON, DXF and STEP exchange. Supply a fourth argument ending in `.png` to capture the verified 1440 × 900 workspace.
+
+The hardening run verifies GD&T authoring and upgrades a legacy project with a historical study. Use `gdt` or `legacy` after the Mailpit URL to run one workflow. The lazy recovery run exercises missing bundles against the production Nginx configuration.
 
 Run the responsive review on the same disposable stack. It renders the requested desktop and touch viewports in Chromium and saves original PNGs and measured layout data. Run with `before` against the baseline build and `after` against the current build.
 

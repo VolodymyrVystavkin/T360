@@ -102,3 +102,43 @@ Verified 2026-12-07 with Node 22.22.0, npm 10.9.4, Python 3.13, PostgreSQL 18 an
 Volume assertions used relative tolerance `1e-8` and absolute tolerance `1e-5 mm³`. Chromium exposed free-center drift during a diameter-only solve. The fix preserves unconstrained centers and arc angles for radial-only solves, and the browser regression checks the saved hole center. [Kernel fixtures](../../tests/backend/test_solids.py) [Solver fixtures](../../tests/backend/test_constraints.py)
 
 STEP-07 covers world XY, one part unit and one displayed feature result. Other work planes, arbitrary topology rebinding and full multi-body management remain outside this release. Chromium used emulation and software WebGL. Physical devices, other browser engines and external CAD viewers were outside this verification. [Project compatibility and rollback](../accounts.md#project-compatibility-and-rollback)
+
+## STEP-07.9 functional hardening
+
+Verified on 2026-12-07 with Node 22.22.0, npm 10.9.4, Python 3.13, PostgreSQL 18, and Chrome 158 using SwiftShader. Compose used a separate project with a temporary PostgreSQL mount, loopback bindings and Mailpit. The test accounts and projects were isolated from existing application data.
+
+### Confirmed GD&T and legacy behavior
+
+The GD&T workspace originally gated authoring on the committed sketch's `edit_state`. CAD's `SketchEditSession` changed only a local draft, and leaving CAD destroyed that session. The GD&T page therefore still read the finished committed sketch on entry. The new annotation operation pins the source and committed revision, stages validated records only, and applies or cancels the operation independently of sketch geometry editing. Cross-sketch links, canceled changes, stale responses, and attempted removal of a referenced datum were verified. Annotation publication advances the source revision, so earlier live tolerance references require refresh while historical studies retain their saved snapshots. Exactly matching modeling inputs reused the existing preview. [GD&T workspace](../../frontend/src/app/gdt/workspace.ts) [Guide](../cad-workspaces.md#author-engineering-annotations) [GD&T browser workflow](../../tests/browser/step-07-hardening.mjs)
+
+The new legacy fixture contained two native entities, stable drawing and record IDs, width and height constraints, a fixed vertex, reference dimensions, four GD&T records, and a 10 mm extrusion. A historical geometry study used the original Ø6 mm gage. PostgreSQL assertions verified identical legacy JSONB, project revision and update timestamp after reads. Chromium verified explicit upgrade, a second sketch, both sketches after refresh, exact 12,000 → 15,000 mm³ replay, GD&T and study preservation, rejection of legacy overwrites, optimistic conflicts and account isolation. [Fixture](../../tests/fixtures/step-07-legacy-project.json) [Backend integration](../../tests/backend/test_accounts.py) [Legacy browser workflow](../../tests/browser/step-07-hardening.mjs)
+
+### Dashboard and deferred chunk recovery
+
+The unchanged Nginx 1.30.6 build returned identical HTML and the same ETag for `/dashboard`, `/index.html`, and the reported, absent `/chunk-KMWI33YQ.js`. Chromium failed the Workbench import when its request was routed to that real missing asset. The visible Retry action recovered the authenticated Dashboard. The external request and deployment logs were unavailable. An old tab referencing a bundle from a prior deployment is a plausible trigger. The experiment confirms the local SPA fallback defect, while the external trigger remains unconfirmed.
+
+| Request | Before | After |
+| --- | --- | --- |
+| `/dashboard` and `/index.html` | `200`, `text/html`, no `Cache-Control` | `200`, `text/html`, `Cache-Control: no-cache` |
+| Current hashed entry JavaScript | `200`, JavaScript MIME type, no `Cache-Control` | `200`, JavaScript MIME type, `Cache-Control: public, max-age=31536000, immutable` |
+| `/chunk-KMWI33YQ.js` | `200`, `text/html`, full SPA entry body, no `Cache-Control` | `404`, `text/html`, standard Nginx error body, `Cache-Control: no-store` |
+
+The test repeated the Dashboard failure against the fixed build and verified a single user-triggered reload followed by login-backed CAD, Dashboard, GD&T and Reports navigation. A separate deferred Reports failure displayed the draft-loss warning. Navigating away from the error retained the scratch sketch. Retry explicitly loaded the page again. The image copies one production build and the checked-in Actions workflow builds images. External rollout timing and previous-asset retention were outside the test. [Nginx rules](../../frontend/nginx.conf) [Browser reproduction](../../tests/browser/lazy-recovery.mjs)
+
+### Regression results
+
+| Check | Result |
+| --- | --- |
+| `npm test` | 247 tests passed across 32 files. |
+| `npm run build` | Passed without budget warnings. The initial bundle was 355.82 kB. |
+| `.venv/bin/python -m pytest -q` with `T360_TEST_DATABASE_URL` | 189 passed. The existing 92 dependency deprecation warnings were reported. |
+| Isolated Compose and `python3 tests/smoke.py http://localhost:18410` | Both images built, services became healthy, and routing, assets, API health and protected analysis passed. |
+| `node tests/browser/sketch-regeneration.mjs` | Passed the original exact 12,000 → 15,000 mm³ regeneration, layout/pointer checks, saved revisions and legacy single-sketch workflow. |
+| `node tests/browser/multi-sketch.mjs` | Passed independent sketch editing, duplication, safe deletion, failed rebuild and correction, Cancel, persistence, exact selected STEP, selected DXF, independent DXF import, part JSON and renderer identity. |
+| `node tests/browser/step-07-hardening.mjs` | Passed finished-sketch GD&T authoring and the end-to-end legacy upgrade. |
+| `node tests/browser/lazy-recovery.mjs` | Passed on the fixed build. The `baseline` variant reproduced and measured the original bad HTTP response. |
+| Responsive Chromium | 230 rendered page and viewport combinations across the existing ten sizes, with zero layout findings and zero browser errors. |
+
+Kernel fixtures reconfirmed the base plate **60,000 mm³**, the Ø20 through-hole **56,858.407346 mm³**, the widened plate **68,858.407346 mm³**, the enlarged hole **64,931.416529 mm³**, union **18,000 mm³**, intersection **6,000 mm³**, subtraction **56,000 mm³**, and original sketch edit **12,000 → 15,000 mm³**. Comparisons retained the existing relative `1e-8` and absolute `1e-5 mm³` tolerances where used by the analytic fixtures. GD&T coverage is structural. Physical conformance and behavior at the external deployment remain outside this verification. [Solid fixtures](../../tests/backend/test_solids.py)
+
+Repeated Chromium runs on one temporary database reached the normal signup limit and returned HTTP `429 rate_limited`. The complete combined hardening run passed on a fresh disposable stack using the same authentication policy.

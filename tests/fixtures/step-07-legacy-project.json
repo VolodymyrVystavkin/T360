@@ -1,0 +1,37 @@
+{
+  "drawing_name": "Legacy plate profile",
+  "sketch": {
+    "drawing_id": "legacy-driven-plate",
+    "revision": 7,
+    "schema_version": 1,
+    "plane": "XY",
+    "edit_state": "finished",
+    "units": "mm",
+    "entities": [
+      { "id": "plate-outline", "type": "polyline", "layer": "Geometry", "revision": 3, "closed": true, "points": [[0, 0], [40, 0], [40, 30], [0, 30]] },
+      { "id": "gage-circle", "type": "circle", "layer": "Geometry", "revision": 2, "radius": 3, "points": [[20, 15]] }
+    ],
+    "annotations": [
+      { "id": "plate-width", "type": "horizontal", "refs": ["plate-outline"], "measured_value": 40, "units": "mm", "revision": 4 },
+      { "id": "gage-diameter", "type": "diameter", "refs": ["gage-circle"], "measured_value": 6, "units": "mm", "revision": 3 }
+    ],
+    "constraints": [
+      { "id": "plate:rectangle-0", "kind": "horizontal", "refs": [{ "entity_id": "plate-outline", "vertex": 0 }, { "entity_id": "plate-outline", "vertex": 1 }] },
+      { "id": "plate:rectangle-1", "kind": "vertical", "refs": [{ "entity_id": "plate-outline", "vertex": 1 }, { "entity_id": "plate-outline", "vertex": 2 }] },
+      { "id": "plate:rectangle-2", "kind": "horizontal", "refs": [{ "entity_id": "plate-outline", "vertex": 2 }, { "entity_id": "plate-outline", "vertex": 3 }] },
+      { "id": "plate:rectangle-3", "kind": "vertical", "refs": [{ "entity_id": "plate-outline", "vertex": 3 }, { "entity_id": "plate-outline", "vertex": 0 }] },
+      { "id": "plate:rectangle-base", "kind": "fixed", "refs": [{ "entity_id": "plate-outline", "vertex": 0 }], "anchor": [0, 0] },
+      { "id": "plate:rectangle-width", "kind": "horizontal_distance", "label": "Width", "value": 40, "refs": [{ "entity_id": "plate-outline", "vertex": 0 }, { "entity_id": "plate-outline", "vertex": 1 }] },
+      { "id": "plate:rectangle-height", "kind": "vertical_distance", "label": "Height", "value": 30, "refs": [{ "entity_id": "plate-outline", "vertex": 0 }, { "entity_id": "plate-outline", "vertex": 3 }] }
+    ],
+    "gdt": [
+      { "id": "legacy-datum", "kind": "datum", "entity_id": "plate-outline", "label": "A" },
+      { "id": "legacy-frame", "kind": "datum_frame", "name": "Assembly", "datum_ids": ["legacy-datum"] },
+      { "id": "legacy-position", "kind": "feature_control", "entity_id": "gage-circle", "characteristic": "position", "tolerance": 0.25, "zone": "diametrical", "modifier": "MMC", "datum_frame_id": "legacy-frame" },
+      { "id": "legacy-basic", "kind": "dimension_designation", "annotation_id": "plate-width", "designation": "basic" }
+    ]
+  },
+  "features": [
+    { "id": "legacy-extrusion", "kind": "extrude", "boundary_id": "plate-outline", "depth": 10, "hole_ids": [] }
+  ]
+}

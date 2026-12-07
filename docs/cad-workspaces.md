@@ -58,7 +58,13 @@ Use **Display** in the viewport to toggle the grid, axes, origin, XYZ indicator,
 
 STEP export regenerates the exact selected solid. STEP import opens supported solids up to 5 MB for inspection and kernel measurements. Imported STEP carries geometry, with feature history, material annotations and semantic PMI outside this workflow.
 
-In **Dimensions & GD&T**, choose the source sketch. Add datum symbols, ordered datum reference frames, feature control frames and basic or reference dimension designations. Records use stable geometry and dimension links within that sketch. Validation covers reference integrity, unique datum labels and supported record combinations. The report lists deferred checks, including datum simulation, bonus tolerance and profile conformance. [ASME Y14.5 overview](https://www.asme.org/codes-standards/find-codes-standards/dimensioning-and-tolerancing)
+### Author engineering annotations
+
+In **Dimensions & GD&T**, choose a **Source sketch** and select **Edit annotations**. This works with finished sketches. Add datum identifiers, ordered datum reference frames, feature control frames and basic or reference dimension designations. **Add record**, **Update record** and **Remove** validate and stage the record set for the selected sketch. Remove dependent feature controls and datum frames before removing the records they reference.
+
+Use **Apply annotations** to commit the staged records to the working part or **Cancel annotation edits** to discard them. The source stays fixed during the edit. Leaving the workspace discards the staged records. Use **Save Project** in CAD or Projects to keep applied records across reloads. Annotation-only changes advance the sketch revision for engineering references. A solid preview can be reused when its modeling inputs are still identical. Historical studies retain the source revision saved with the study.
+
+Validation covers reference integrity, unique datum labels and supported record combinations. Datum simulation, bonus tolerance and physical profile conformance are outside these structural checks. [ASME Y14.5 overview](https://www.asme.org/codes-standards/find-codes-standards/dimensioning-and-tolerancing)
 
 ## Versioned API
 

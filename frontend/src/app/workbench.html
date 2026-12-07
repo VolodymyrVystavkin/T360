@@ -1,3 +1,9 @@
+<ng-template #workspaceLoadError let-title>
+  <ui-state kind="error" [title]="title" text="Retry reloads the page and clears unsaved work in this tab.">
+    <button mat-stroked-button type="button" (click)="retryWorkspace()">Try again</button>
+  </ui-state>
+</ng-template>
+
 @if (verified()) {
   <div
     class="workspace-shell"
@@ -47,15 +53,21 @@
             <personal-projects (navigate)="switchWorkspace($event)" (openSketch)="openCadSketch()" />
           }
           @placeholder { <t360-deferred-loader message="Opening projects…" variant="inline" /> }
-          @error { <p role="alert">Could not open Projects. Refresh the page to try again.</p> }
+          @error {
+            <ng-container *ngTemplateOutlet="workspaceLoadError; context: { $implicit: 'Could not open Projects' }" />
+          }
         } @else if (workspace === 'profile') {
           @defer (on immediate) { <account-profile /> }
           @placeholder { <t360-deferred-loader message="Opening your profile…" variant="inline" /> }
-          @error { <p role="alert">Could not open your profile. Refresh the page to try again.</p> }
+          @error {
+            <ng-container *ngTemplateOutlet="workspaceLoadError; context: { $implicit: 'Could not open your profile' }" />
+          }
         } @else {
           @defer (on immediate) { <account-settings [status]="authStatus" (signedOut)="exitWorkbench()" /> }
           @placeholder { <t360-deferred-loader message="Opening account settings…" variant="inline" /> }
-          @error { <p role="alert">Could not open account settings. Refresh the page to try again.</p> }
+          @error {
+            <ng-container *ngTemplateOutlet="workspaceLoadError; context: { $implicit: 'Could not open account settings' }" />
+          }
         }
       }
     } @else {
@@ -74,9 +86,7 @@
       } @placeholder {
         <t360-deferred-loader message="Opening the CAD workspace…" variant="wireframe" />
       } @error {
-        <ui-state kind="error" title="Could not open the CAD workspace" text="Reload this page to try again.">
-          <button mat-stroked-button type="button" (click)="retryWorkspace()">Try again</button>
-        </ui-state>
+        <ng-container *ngTemplateOutlet="workspaceLoadError; context: { $implicit: 'Could not open the CAD workspace' }" />
       }
     } @else if (workspace === 'reports') {
       @defer (on immediate) {
@@ -87,7 +97,7 @@
       } @placeholder {
         <t360-deferred-loader message="Opening engineering reports…" />
       } @error {
-        <p role="alert">Could not open engineering reports. Refresh the page to try again.</p>
+        <ng-container *ngTemplateOutlet="workspaceLoadError; context: { $implicit: 'Could not open engineering reports' }" />
       }
     } @else if (workspace === 'dimensions') {
       @defer (on immediate) {
@@ -95,7 +105,7 @@
       } @placeholder {
         <t360-deferred-loader message="Opening dimensions and GD&amp;T…" variant="sketch" />
       } @error {
-        <p role="alert">Could not open dimensions and GD&amp;T. Refresh the page to try again.</p>
+        <ng-container *ngTemplateOutlet="workspaceLoadError; context: { $implicit: 'Could not open Dimensions & GD&T' }" />
       }
     } @else {
         <main>

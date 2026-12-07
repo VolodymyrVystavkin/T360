@@ -44,6 +44,7 @@ import {
   ModelResult, Operation, Pick, PickMode, SolidFeature, isImportedStep, modelDocumentId, operations,
 } from './model';
 import { modelingSignature, partModelRequest, type PartModelRequest } from './part-model';
+import { PartPreviewCache } from './part-preview';
 import { SolidProperties } from './solid-properties';
 import { SolidViewport } from './viewport';
 import { ViewportDisplay } from './viewport-display';
@@ -91,6 +92,7 @@ export class SolidWorkspace {
   private http = inject(HttpClient);
   private destroy = inject(DestroyRef);
   private readonly documents = inject(CadDocumentStore);
+  private readonly previewCache = inject(PartPreviewCache);
   private readonly cad = inject(CadDraftService);
   private readonly sketchEdit = inject(SketchEditSession);
   private readonly scope = this.documents.snapshot().scope;
@@ -152,7 +154,7 @@ export class SolidWorkspace {
     const mode = this.workspaceState.mode();
     return mode === 'feature-configuration' || mode === 'feature-preview';
   });
-  private readonly displayFeatureId = signal<string | undefined>(undefined);
+  private readonly displayFeatureId = signal(this.previewCache.current()?.result.display_id);
   private readonly currentRequest = computed(() => partModelRequest(this.document(), this.displayFeatureId()));
   private readonly currentSignature = computed(() => modelingSignature(this.currentRequest()));
   private readonly renderedSignature = signal<string | undefined>(undefined);
@@ -645,11 +647,14 @@ export class SolidWorkspace {
     const shownId = modelDocumentId(this.model());
     if (shownId && shownId !== this.document()?.document_id) this.display(null);
     if (!request) {
+      this.previewCache.clear();
       if (!isImportedStep(this.model())) this.display(null);
       if (this.partFeatures().length) this.regenerationError.set('Assign part units before rebuilding the solid.');
       return;
     }
-    this.build(this.partFeatures(), request.display_id);
+    const cached = this.previewCache.current();
+    if (cached && cached.signature === signature) this.acceptModel(request, cached.result);
+    else this.build(this.partFeatures(), request.display_id);
   }
 
   protected retryRegeneration() {
@@ -831,6 +836,7 @@ export class SolidWorkspace {
 
   private acceptModel(request: PartModelRequest, result: ModelResult) {
     const signature = modelingSignature(request);
+    if (signature) this.previewCache.remember(signature, result);
     this.attemptedSignature = signature;
     this.renderedSignature.set(signature);
     this.displayFeatureId.set(result.display_id);
@@ -868,6 +874,7 @@ export class SolidWorkspace {
     if (remaining.length) this.build(remaining, undefined, true);
     else {
       if (!this.documents.replacePartFeatures([])) return;
+      this.previewCache.clear();
       if (!this.fromProfile) this.operation = 'extrude';
       this.display(null);
       this.displayFeatureId.set(undefined);

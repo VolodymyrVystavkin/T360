@@ -1,14 +1,16 @@
 import { HttpClient } from '@angular/common/http';
-import { Component, DestroyRef, computed, inject, output, signal } from '@angular/core';
+import { Component, DestroyRef, computed, inject, linkedSignal, output, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { finalize } from 'rxjs';
+import { Subject, finalize, takeUntil } from 'rxjs';
 import { CadDraftService } from '../cad-draft.service';
-import { CadDocumentStore } from '../cad-document/store';
+import { CadDocumentStore, sameJsonValue, type CadDocumentVersion } from '../cad-document/store';
 import { downloadText } from '../core/download';
 import { newId } from '../core/id';
+import { WorkspaceStorage } from '../core/workspace-storage';
 import { annotationText } from '../dxf/annotations';
 import { cadError } from '../dxf/geometry-api';
+import type { Sketch } from '../dxf/model';
 import { LoadingOverlay } from '../loading/loading-overlay';
 import { LoadingService } from '../loading/loading.service';
 import { UiState } from '../ui/state';
@@ -19,6 +21,12 @@ import {
   EngineeringAnnotation,
   characteristics,
 } from './model';
+
+interface AnnotationEdit {
+  base: CadDocumentVersion;
+  sketch: Sketch;
+  records: EngineeringAnnotation[];
+}
 
 @Component({
   selector: 'annotation-workspace',
@@ -31,14 +39,18 @@ export class AnnotationWorkspace {
   private http = inject(HttpClient);
   private destroy = inject(DestroyRef);
   private readonly documents = inject(CadDocumentStore);
+  private readonly scope = inject(WorkspaceStorage).scope;
+  private readonly cancelValidation = new Subject<void>();
   readonly annotationLoading = inject(LoadingService).visible('annotations');
   openSketch = output<string | undefined>();
   readonly sketches = this.documents.sketches;
-  private readonly selection = signal<string | null>(null);
+  private readonly selection = linkedSignal((): string | null => { this.scope(); return null; });
+  private readonly transaction = linkedSignal((): AnnotationEdit | null => { this.scope(); return null; });
   readonly sketchId = computed(() => this.selection() ?? this.documents.document()?.active_sketch_id ?? '');
   readonly source = computed(() => this.documents.getSketch(this.sketchId()));
   sketch = computed(() => this.source()?.sketch);
-  records = computed(() => this.sketch()?.gdt ?? []);
+  readonly annotationEditOpen = computed(() => !!this.transaction());
+  readonly records = computed(() => this.transaction()?.records ?? this.sketch()?.gdt ?? []);
   entities = computed(
     () =>
       this.sketch()?.entities.filter((e) => !e.construction && e.feature_role !== 'reference') ??
@@ -46,7 +58,14 @@ export class AnnotationWorkspace {
   );
   datums = computed(() => this.records().filter((item) => item.kind === 'datum'));
   frames = computed(() => this.records().filter((item) => item.kind === 'datum_frame'));
-  canEdit = computed(() => this.sketch()?.edit_state === 'editing');
+  readonly canEdit = computed(() => {
+    const edit = this.transaction();
+    return !!edit && edit.sketch === this.sketch() && this.documents.hasCurrentContent(edit.base);
+  });
+  readonly hasAnnotationChanges = computed(() => {
+    const edit = this.transaction();
+    return !!edit && !sameJsonValue(edit.records, edit.sketch.gdt ?? []);
+  });
   types = characteristics;
   kinds = Object.keys(characteristics) as Characteristic[];
   annotationText = annotationText;
@@ -79,17 +98,73 @@ export class AnnotationWorkspace {
   }
   busy = signal(false);
   error = signal('');
-  report = signal<AnnotationReport | null>(null);
+  notice = signal('');
+  private readonly validation = signal<AnnotationReport | null>(null);
+  report = computed(() => {
+    const sketch = this.sketch();
+    const report = this.validation();
+    return sketch && report && report.drawing_id === sketch.drawing_id && report.revision === sketch.revision ? report : null;
+  });
   editing = signal('');
 
   chooseSketch(id: string) {
-    if (this.busy() || !this.documents.getSketch(id) || id === this.sketchId()) return;
+    if (this.annotationEditOpen() || this.busy() || !this.documents.getSketch(id) || id === this.sketchId()) return;
     this.selection.set(id);
-    this.editing.set('');
+    this.validation.set(null);
     this.error.set('');
-    this.report.set(null);
+    this.notice.set('');
+    this.resetForm();
+  }
+
+  beginAnnotations() {
+    const sketch = this.sketch();
+    if (!sketch?.entities.length || this.busy() || this.annotationEditOpen()) return;
+    this.selection.set(sketch.drawing_id);
+    this.transaction.set({ base: this.documents.snapshot(), sketch, records: sketch.gdt ?? [] });
+    this.validation.set(null);
+    this.error.set('');
+    this.notice.set('');
+    this.resetForm();
+  }
+
+  applyAnnotations() {
+    const edit = this.transaction();
+    if (!edit || !this.canEdit() || this.busy() || this.editing() || !this.hasAnnotationChanges()) return;
+    const report = this.report();
+    try {
+      const applied = this.documents.editSketchById(edit.sketch.drawing_id, (sketch) => {
+        sketch.gdt = structuredClone(edit.records);
+      }, edit.base);
+      if (!applied) return;
+      this.transaction.set(null);
+      this.resetForm();
+      if (report) this.validation.set({ ...report, revision: this.sketch()!.revision });
+      this.error.set('');
+      this.notice.set('Annotations applied to the working part. Use Save Project to keep them in the saved project.');
+    } catch (error) {
+      this.error.set(error instanceof Error ? error.message : 'Could not apply the annotations.');
+    }
+  }
+
+  cancelAnnotations() {
+    this.cancelValidation.next();
+    this.transaction.set(null);
+    this.validation.set(null);
+    this.error.set('');
+    this.notice.set('Annotation edits canceled.');
+    this.resetForm();
+  }
+
+  private resetForm(kind: EngineeringAnnotation['kind'] = 'datum') {
+    this.kind = kind;
+    this.editing.set('');
     this.entity = this.annotationId = this.frameId = this.datumLabel = this.frameName = '';
     this.precedence = ['', '', ''];
+    this.characteristic = 'position';
+    this.tolerance = null;
+    this.zone = 'linear';
+    this.modifier = '';
+    this.designation = 'basic';
   }
 
   describe(record: EngineeringAnnotation) {
@@ -115,10 +190,15 @@ export class AnnotationWorkspace {
     return record.designation === 'basic' ? 'Basic dimension' : 'Reference dimension';
   }
   chooseKind(kind: EngineeringAnnotation['kind']) {
-    this.kind = kind;
-    this.editing.set('');
+    this.resetForm(kind);
+  }
+  cancelRecordEdit() {
+    this.resetForm(this.kind);
+    this.error.set('');
   }
   edit(record: EngineeringAnnotation) {
+    if (!this.canEdit() || this.busy() || !this.records().includes(record)) return;
+    this.error.set('');
     this.kind = record.kind;
     this.editing.set(record.id);
     if (record.kind === 'datum') {
@@ -184,15 +264,19 @@ export class AnnotationWorkspace {
     );
   }
   remove(id: string) {
+    if (!this.canEdit() || this.busy() || !this.records().some((record) => record.id === id)) return;
     this.validate(
       this.records().filter((item) => item.id !== id),
       true,
     );
   }
-  validate(records = this.records(), persist = false) {
-    const sketch = this.sketch();
-    if (!sketch || this.busy() || (persist && !this.canEdit())) return;
-    const version = this.documents.snapshot();
+  validate(records = this.records(), stage = false) {
+    const edit = this.transaction();
+    const sketch = edit?.sketch ?? this.sketch();
+    if (!sketch || this.busy() || ((stage || edit) && !this.canEdit())) return;
+    const version = edit?.base ?? this.documents.snapshot();
+    const isCurrent = () => this.transaction() === edit && this.sketch() === sketch &&
+      this.documents.hasCurrentContent(version);
     this.busy.set(true);
     this.error.set('');
     this.http
@@ -200,24 +284,29 @@ export class AnnotationWorkspace {
         sketch,
         gdt: records,
       })
-      .pipe(takeUntilDestroyed(this.destroy), finalize(() => this.busy.set(false)))
+      .pipe(takeUntil(this.cancelValidation), takeUntilDestroyed(this.destroy), finalize(() => this.busy.set(false)))
       .subscribe({
         next: (report) => {
-          if (!this.documents.hasCurrentContent(version) || sketch.drawing_id !== this.sketchId()) return;
-          if (persist) {
-            if (!this.documents.editSketchById(sketch.drawing_id, (draft) => { draft.gdt = report.annotations; }, version)) return;
-            this.editing.set('');
-            this.report.set({ ...report, revision: this.sketch()!.revision });
-          } else this.report.set(report);
+          if (!isCurrent()) return;
+          if (report.drawing_id !== sketch.drawing_id || report.revision !== sketch.revision ||
+              !sameJsonValue(records, report.annotations)) {
+            this.error.set('Validation returned different annotation data. Try validating the current sketch again.');
+            return;
+          }
+          if (stage && edit) {
+            this.transaction.set({ ...edit, records: report.annotations });
+            this.resetForm(this.kind);
+          }
+          this.validation.set(report);
         },
         error: (error) => {
-          this.error.set(cadError(error, 'Could not validate engineering annotations.'));
+          if (isCurrent()) this.error.set(cadError(error, 'Could not validate engineering annotations.'));
         },
       });
   }
   showSource(record: EngineeringAnnotation) {
     const sketch = this.sketch();
-    if (!sketch || !this.records().includes(record)) return;
+    if (!sketch || this.annotationEditOpen() || !this.records().includes(record)) return;
     const annotation =
       record.kind === 'dimension_designation'
         ? this.sketch()?.annotations.find((a) => a.id === record.annotation_id)

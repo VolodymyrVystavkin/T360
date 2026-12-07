@@ -7,7 +7,7 @@ import { UiState } from './ui/state';
 import { WorkbenchHeader } from './workbench-header';
 import { CadDraftService } from './cad-draft.service';
 import { CadFeatures } from './cad-features';
-import { DecimalPipe, DOCUMENT } from '@angular/common';
+import { DecimalPipe, DOCUMENT, NgTemplateOutlet } from '@angular/common';
 import { FormsModule, NgForm } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -51,6 +51,7 @@ const accountPages = ['projects', 'profile', 'settings/account'];
     AccountSettingsPage,
     ProjectsPage,
     DecimalPipe,
+    NgTemplateOutlet,
     FormsModule,
     MatButtonModule,
     MatFormFieldModule,

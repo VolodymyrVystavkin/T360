@@ -30,6 +30,9 @@ import { UiPreferences } from './ui/preferences';
       <div class="navigation-error" role="alert">
         <t360-brand-logo [size]="24" variant="mark" aria-hidden="true" />
         <span>T360 could not finish opening this page.</span>
+        @if (session.account()) {
+          <span>Retry reloads the page and clears unsaved work in this tab.</span>
+        }
         <button class="ui-button" type="button" (click)="retryNavigation()">Try again</button>
       </div>
     }
@@ -113,6 +116,7 @@ export class App {
         event instanceof NavigationError ||
         event instanceof NavigationSkipped
       ) {
+        if (event instanceof NavigationError) this.navigationFailed.set(event.url);
         const operation = this.workspaceNavigation(event.id);
         this.finishNavigationLoading(operation, event);
         if (operation) this.enteringWorkspace = undefined;
@@ -167,7 +171,6 @@ export class App {
     if (!operation) return;
     if (event instanceof NavigationError) {
       operation.fail(event.error);
-      this.navigationFailed.set(event.url);
     } else if (event instanceof NavigationCancel) {
       operation.cancel();
     } else {
