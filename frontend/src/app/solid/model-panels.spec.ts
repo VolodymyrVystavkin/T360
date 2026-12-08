@@ -34,6 +34,26 @@ const result: ModelResult = {
 };
 
 describe('3D workspace panels', () => {
+  it('exposes each principal Origin plane through a distinct accessible button', () => {
+    const fixture = TestBed.createComponent(SolidModelBrowser);
+    const selected = vi.fn();
+    fixture.componentInstance.originPlaneSelected.subscribe(selected);
+    fixture.componentRef.setInput('previewPlane', 'XZ');
+    fixture.detectChanges();
+
+    const root: HTMLElement = fixture.nativeElement;
+    const origin = root.querySelector<HTMLDetailsElement>('details')!;
+    origin.open = true;
+    const choices = Array.from(origin.querySelectorAll('button'));
+    expect(choices.map((button) => button.textContent?.trim())).toEqual(['XY Plane', 'XZ Plane', 'YZ Plane']);
+    expect(choices.map((button) => button.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false']);
+    choices.forEach((button) => button.click());
+    expect(selected.mock.calls).toEqual([['XY'], ['XZ'], ['YZ']]);
+    fixture.componentRef.setInput('canChoosePlane', false);
+    fixture.detectChanges();
+    expect(choices.every((button) => button.disabled)).toBe(true);
+  });
+
   it('keeps history ordered, identifies the displayed solid and emits only real browser actions', () => {
     const fixture = TestBed.createComponent(SolidModelBrowser);
     const browser = fixture.componentInstance;

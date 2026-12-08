@@ -173,11 +173,12 @@ describe('Unified sketch edit session', () => {
     const documents = TestBed.inject(CadDocumentStore);
     const session = TestBed.inject(SketchEditSession);
     const transactions = TestBed.inject(SketchTransactions);
+    expect(documents.assignPartUnits('cm')).toBe(true);
     const first = documents.createSketch()!;
     const before = documents.snapshot();
-    const draft = session.beginNewSketch()!;
+    const draft = session.beginNewSketch({ plane: 'XZ' })!;
     expect(draft).not.toBe(first);
-    expect(transactions.working().sketch.drawing_id).toBe(draft);
+    expect(transactions.working().sketch).toMatchObject({ drawing_id: draft, plane: 'XZ', units: 'cm' });
     const line = newEntity('line', [[0, 0], [10, 0]]);
     expect(transactions.geometry({ add: [line] })).toBe(true);
     expect(documents.snapshot()).toBe(before);
@@ -185,12 +186,16 @@ describe('Unified sketch edit session', () => {
     expect(documents.snapshot()).toBe(before);
     expect(documents.getSketch(draft)).toBeUndefined();
 
-    const saved = session.beginNewSketch()!;
+    const saved = session.beginNewSketch({ plane: 'YZ' })!;
     expect(saved).not.toBe(draft);
     expect(transactions.geometry({ add: [line] })).toBe(true);
+    expect(transactions.undo()).toBe(true);
+    expect(transactions.working().sketch).toMatchObject({ plane: 'YZ', entities: [] });
+    expect(transactions.redo()).toBe(true);
+    expect(transactions.working().sketch).toMatchObject({ plane: 'YZ', entities: [line] });
     expect(session.finish()).toBe(true);
     expect(documents.sketches().map(({ sketch }) => sketch.drawing_id)).toEqual([first, saved]);
-    expect(documents.getSketch(saved)?.sketch).toMatchObject({ edit_state: 'finished', entities: [line] });
+    expect(documents.getSketch(saved)?.sketch).toMatchObject({ plane: 'YZ', units: 'cm', edit_state: 'finished', entities: [line] });
     expect(documents.getSketch(first)).toBe(before.document?.sketches[0]);
     expect(documents.partFeatures()).toEqual([]);
   });

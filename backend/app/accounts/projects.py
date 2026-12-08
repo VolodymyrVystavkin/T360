@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 from sqlalchemy import select
 
 from app.cad_analysis import Calculation, calculate
-from app.dxf.models import Sketch, StrictModel, UNITS
+from app.dxf.models import StrictModel, UNITS, XYSketch
 from app.geometry_api import study
 from app.geometry_study import GeometryStudyRequest
 from app.solid_models import (
@@ -31,7 +31,7 @@ Kind = Literal['geometry', 'cad_stack', 'stack']
 
 class LegacyProjectData(StrictModel):
     drawing_name: Title = 'Untitled drawing'
-    sketch: Sketch | None = None
+    sketch: XYSketch | None = None
     features: list[SolidFeature] = Field(default_factory=list, max_length=MAX_PART_FEATURES)
 
     @model_validator(mode='after')
@@ -77,8 +77,14 @@ class CadDocument(StrictModel):
 
 
 class PartProjectData(StrictModel):
-    schema_version: Literal[2]
+    schema_version: Literal[2, 3]
     document: CadDocument
+
+    @model_validator(mode='after')
+    def work_plane_version(self):
+        if self.schema_version == 2 and any(entry.sketch.plane != 'XY' for entry in self.document.sketches):
+            raise ValueError('XZ and YZ sketches require project payload version 3')
+        return self
 
 
 ProjectData = LegacyProjectData | PartProjectData
@@ -183,7 +189,17 @@ def bounded_document(data):
 
 def project_payload_conflict():
     return error(409, 'project_payload_version_conflict',
-                 'Open this multi-sketch project in a T360 version that supports part documents.')
+                 'Open this project in a T360 version that supports its saved format.')
+
+
+def project_payload_version(data: ProjectData) -> int:
+    return data.schema_version if isinstance(data, PartProjectData) else 1
+
+
+def project_sketch_planes(data: ProjectData):
+    if isinstance(data, PartProjectData):
+        return {entry.sketch.drawing_id: entry.sketch.plane for entry in data.document.sketches}
+    return {data.sketch.drawing_id: data.sketch.plane} if data.sketch is not None else {}
 
 
 def stored_project_data(project):
@@ -218,10 +234,10 @@ def create_project(body: CreateProject, db: Database, current: CurrentUser):
 
 
 @router.get('/{project_id}', response_model=SavedProject)
-def read_project(project_id: UUID, db: Database, current: CurrentUser, payload_version: Literal['1', '2'] = '1'):
+def read_project(project_id: UUID, db: Database, current: CurrentUser, payload_version: Literal['1', '2', '3'] = '1'):
     project = owned_project(db, current.user.id, project_id)
     data = stored_project_data(project)
-    if isinstance(data, PartProjectData) and payload_version != '2':
+    if int(payload_version) < project_payload_version(data):
         raise project_payload_conflict()
     return SavedProject(**ProjectSummary.model_validate(project).model_dump(), project_data=data)
 
@@ -230,8 +246,13 @@ def read_project(project_id: UUID, db: Database, current: CurrentUser, payload_v
 def save_project(project_id: UUID, body: SaveProject, db: Database, current: CurrentUser):
     project = owned_project(db, current.user.id, project_id, lock=True)
     require_revision(project, body.revision)
-    if 'schema_version' in project.project_data and isinstance(body.project_data, LegacyProjectData):
+    previous = stored_project_data(project)
+    if project_payload_version(body.project_data) < project_payload_version(previous):
         raise project_payload_conflict()
+    saved_planes = project_sketch_planes(previous)
+    for sketch_id, plane in project_sketch_planes(body.project_data).items():
+        if sketch_id in saved_planes and plane != saved_planes[sketch_id]:
+            raise error(422, 'sketch_plane_changed', 'Create a new sketch to use a different work plane.')
     data = bounded_document(body.project_data.model_dump(mode='json'))
     if (project.project_data, project.name, project.description) != (data, body.name, body.description):
         project.name, project.description, project.project_data = body.name, body.description, data

@@ -25,6 +25,7 @@ export function sketchViewportHarness() {
   ]);
   return {
     get pixelsPerUnit() { return zoom; },
+    gridStep: 1,
     detach,
     attachSketch: vi.fn((_input: SketchInput) => detach),
     drawActiveSketch: vi.fn((_drawing: SketchDrawing | undefined) => {}),

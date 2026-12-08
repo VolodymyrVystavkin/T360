@@ -190,7 +190,7 @@ describe('polyline and arc editor operations', () => {
     const origin = new Vector3();
     const graphics = new NativeSketchGraphics();
     const previews = new SketchPreviews(graphics, origin);
-    const render = () => previews.show(viewport.drawSketchPreview.mock.lastCall?.[0], 'mm', origin);
+    const render = () => previews.show(viewport.drawSketchPreview.mock.lastCall?.[0], 'XY', 'mm', origin);
     const input = viewport.attachSketch.mock.calls[0][0];
     editor.setTool('polyline');
     input.click({ point: [104, 392] });

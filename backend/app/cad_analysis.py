@@ -86,6 +86,7 @@ def extract(sketch: Sketch) -> Extraction:
         warnings.append(f'{excluded} construction entities or entities outside the Geometry layer excluded from tolerance analysis.')
 
     def add(key, entities, measurement, value, annotation=None):
+        # Fingerprint local geometry. A saved study separately pins its exact sketch and plane.
         geometry = [e.model_dump() for e in entities]
         status = 'Missing tolerance'
         if annotation:

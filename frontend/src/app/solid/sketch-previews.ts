@@ -1,4 +1,5 @@
 import type { Group, Vector3 } from 'three';
+import type { WorkPlane } from '../cad-document/work-plane';
 import type { Measurement } from '../dxf/geometry-api';
 import {
   createArc,
@@ -44,22 +45,24 @@ export interface SketchPreview {
 export class SketchPreviews {
   private previous?: SketchPreview;
   private readonly origin: Vector3;
+  private plane?: WorkPlane;
   private units?: string | null;
 
   constructor(private readonly graphics: NativeSketchGraphics, origin: Vector3) {
     this.origin = origin.clone();
   }
 
-  show(preview: SketchPreview | undefined, units: string | null, origin: Vector3) {
-    if (preview === this.previous && units === this.units && this.origin.equals(origin)) return;
+  show(preview: SketchPreview | undefined, plane: WorkPlane, units: string | null, origin: Vector3) {
+    if (preview === this.previous && plane === this.plane && units === this.units && this.origin.equals(origin)) return;
     this.previous = preview;
+    this.plane = plane;
     this.units = units;
     this.origin.copy(origin);
     const { previews, snaps, theme } = this.graphics;
     clearGraphics(previews);
     clearGraphics(snaps);
     if (!preview) return;
-    const strokes = new SketchStrokes(units, origin);
+    const strokes = new SketchStrokes(plane, units, origin);
     const highlight = { color: theme.selected, width: 1.6, dashed: true };
     const { measurement, selectionWindow, trimPreview, draft, snap } = preview;
     if (measurement?.path.length) {

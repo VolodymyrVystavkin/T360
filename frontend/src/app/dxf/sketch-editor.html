@@ -31,7 +31,7 @@
       }
     </span>
     <div class="status-values">
-      <span>XY · {{ finished ? 'Finished' : 'Editing' }}</span>
+      <span>{{ sketch.plane }} · {{ finished ? 'Finished' : 'Editing' }}</span>
       @if (constraintResult; as solved) {
         <span>{{ constraintStatusLabels[solved.status] }}</span>
       }
@@ -283,7 +283,7 @@
     }
     <label class="check"><input type="checkbox" [(ngModel)]="snap" /> Geometry snapping</label
     ><label class="check"
-      ><input type="checkbox" [(ngModel)]="gridSnap" /> Include 1-unit grid snaps</label
+      ><input type="checkbox" [(ngModel)]="gridSnap" /> Snap to the sketch grid</label
     ><label class="check"
       ><input type="checkbox" [(ngModel)]="orthogonal" /> Orthogonal lines / polylines</label
     ><label

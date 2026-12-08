@@ -50,6 +50,11 @@ export class GeometryPanel {
   clear = output<void>();
   roleChanged = output<{ id: string; role: FeatureRole | null }>();
   labels = measurementLabels;
+  algorithmLabel(algorithm: string) {
+    if (algorithm === 'absolute-x-projection') return 'absolute local U projection';
+    if (algorithm === 'analytic-y-extents') return 'analytic local V extents';
+    return algorithm;
+  }
   featureLabels = featureLabels;
   vertexLabels = vertexLabels;
   sides: BoundarySide[] = ['left', 'right', 'bottom', 'top'];

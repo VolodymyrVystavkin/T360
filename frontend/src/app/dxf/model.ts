@@ -1,5 +1,5 @@
 import { newId } from '../core/id';
-import { xyWorkPlane, type WorkPlane } from '../cad-document/work-plane';
+import { isWorkPlane, xyWorkPlane, type WorkPlane } from '../cad-document/work-plane';
 import type { SketchConstraint } from './constraint-types';
 import type { EngineeringAnnotation } from '../gdt/model';
 export type Point = [number, number];
@@ -74,7 +74,7 @@ export interface Sketch {
   drawing_id: string;
   revision: number;
   schema_version: 1;
-  plane?: WorkPlane;
+  plane: WorkPlane;
   edit_state?: 'editing' | 'finished';
   units: string | null;
   entities: Entity[];
@@ -102,8 +102,8 @@ export const defaultStyle = (): AnnotationStyle => ({
 export function normalizeSketch(input: Partial<Sketch> & Pick<Sketch, 'entities'>): Sketch {
   if (input.schema_version !== undefined && input.schema_version !== 1)
     throw new Error('Unsupported native sketch schema version.');
-  if (input.plane !== undefined && input.plane !== xyWorkPlane)
-    throw new Error('Only the XY sketch plane is supported.');
+  const plane = Object.hasOwn(input, 'plane') ? input.plane : xyWorkPlane;
+  if (!isWorkPlane(plane)) throw new Error('Choose a supported sketch plane (XY, XZ or YZ).');
   if (input.edit_state !== undefined && !['editing', 'finished'].includes(input.edit_state))
     throw new Error('Unsupported sketch edit state.');
   return {
@@ -117,7 +117,7 @@ export function normalizeSketch(input: Partial<Sketch> & Pick<Sketch, 'entities'
     drawing_id: input.drawing_id || newId(),
     revision: input.revision || 1,
     schema_version: 1,
-    plane: xyWorkPlane,
+    plane,
     edit_state: input.edit_state ?? 'editing',
     units: input.units || null,
     warnings: input.warnings || [],
@@ -135,8 +135,8 @@ export function normalizeSketch(input: Partial<Sketch> & Pick<Sketch, 'entities'
     ],
   };
 }
-export function emptySketch(): Sketch {
-  return normalizeSketch({ units: 'mm', entities: [] });
+export function emptySketch(plane: WorkPlane = xyWorkPlane, units: Sketch['units'] = 'mm'): Sketch {
+  return normalizeSketch({ plane, units, entities: [] });
 }
 export const newEntity = (type: Entity['type'], points: Point[], radius = 1): Entity => ({
   id: newId(),

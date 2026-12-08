@@ -7,14 +7,17 @@ import {
   PointsMaterial,
   Vector3,
   type Material,
+  type Matrix4,
   type Object3D,
 } from 'three';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import type { DocumentSketch } from '../cad-document/model';
+import type { WorkPlane } from '../cad-document/work-plane';
 import { type Entity, millimetersPerUnit, type Point, type Sketch } from '../dxf/model';
 import { cadTheme } from '../ui/canvas-theme';
+import { createPlaneTransform } from './work-plane-three';
 
 export interface SketchDrawing {
   sketch: Sketch;
@@ -76,14 +79,15 @@ export function clearGraphics(group: Group) {
 /** Builds one screen-width stroke mesh per style, with all coordinates local to the scene origin. */
 export class SketchStrokes {
   private readonly batches = new Map<string, StrokeBatch>();
-  private readonly scale: number;
+  private readonly toScene: Matrix4;
+  private readonly vertex = new Vector3();
 
-  constructor(units: string | null, private readonly origin: Vector3) {
-    this.scale = sketchMillimeters(units);
+  constructor(plane: WorkPlane, units: string | null, origin: Vector3) {
+    this.toScene = createPlaneTransform(plane, origin, sketchMillimeters(units));
   }
 
-  private xyz([x, y]: Point) {
-    return [x * this.scale - this.origin.x, y * this.scale - this.origin.y, -this.origin.z];
+  private xyz([u, v]: Point) {
+    return this.vertex.set(u, v, 0).applyMatrix4(this.toScene).toArray();
   }
 
   path(points: readonly Point[], style: Stroke) {
@@ -189,7 +193,7 @@ export class NativeSketchGraphics {
       render.selected = selected;
       clearGraphics(render.group);
       const hidden = new Set(sketch.hidden_layers);
-      const strokes = new SketchStrokes(sketch.units, origin);
+      const strokes = new SketchStrokes(sketch.plane, sketch.units, origin);
       for (const entity of sketch.entities) {
         if (hidden.has(entity.layer)) continue;
         const reference = entity.construction || entity.feature_role === 'reference';
@@ -213,7 +217,8 @@ export class NativeSketchGraphics {
     const { sketch } = drawing;
     const hidden = new Set(sketch.hidden_layers);
     const selected = new Set([drawing.selected, ...drawing.selectionIds, ...(drawing.highlightedIds ?? [])]);
-    const [active, construction, selection] = groups.map(() => new SketchStrokes(sketch.units, origin));
+    const [active, construction, selection] = [this.active, this.construction, this.selection]
+      .map(() => new SketchStrokes(sketch.plane, sketch.units, origin));
     const points: Point[] = drawing.start ? [drawing.start] : [];
     for (const entity of sketch.entities) {
       if (hidden.has(entity.layer) && !drawing.highlightedIds?.includes(entity.id)) continue;

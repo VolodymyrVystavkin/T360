@@ -54,6 +54,13 @@ function radial(entity: Entity, angle: number): Point {
   ];
 }
 
+/** The endpoints and cardinal extrema of an exact circle or arc, in sketch coordinates. */
+export function radialBoundsPoints(entity: Entity): Point[] {
+  const angles = [0, 90, 180, 270].filter((angle) => onArc(entity, angle));
+  if (entity.type === 'arc') angles.push(entity.start_angle, entity.end_angle);
+  return angles.map((angle) => radial(entity, angle));
+}
+
 type Primitive = { id: string; segment: Segment } | { id: string; radial: Entity };
 function circularIntersections(a: Entity, b: Entity): Point[] {
   const [ax, ay] = a.points[0],
@@ -104,9 +111,7 @@ export function entitiesInWindow(
   return entities
     .filter((entity) => {
       if (entity.type === 'circle' || entity.type === 'arc') {
-        const angles = [0, 90, 180, 270].filter((angle) => onArc(entity, angle));
-        if (entity.type === 'arc') angles.push(entity.start_angle, entity.end_angle);
-        const points = angles.map((angle) => radial(entity, angle));
+        const points = radialBoundsPoints(entity);
         if (points.every(contains)) return true;
         return (
           crossing &&

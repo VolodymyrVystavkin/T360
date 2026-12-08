@@ -8,12 +8,15 @@ import {
   OrthographicCamera,
   PerspectiveCamera,
   Vector3,
+  type Matrix4,
 } from 'three';
+import { worldToLocal, xyWorkPlane, type WorkPlane } from '../cad-document/work-plane';
 import {
   defaultViewportDisplay,
   isGridSpacing,
   ViewportDisplayOptions,
 } from './viewport-display-settings';
+import { createPlaneTransform, createScenePlane } from './work-plane-three';
 
 interface ReferenceColors {
   gridMinor: string;
@@ -29,16 +32,16 @@ interface IndexRange {
 }
 
 interface GridWindow {
-  minX: number;
-  maxX: number;
-  minY: number;
-  maxY: number;
+  minU: number;
+  maxU: number;
+  minV: number;
+  maxV: number;
 }
 
 interface GridLayer {
   spacing: number;
-  x: IndexRange | null;
-  y: IndexRange | null;
+  u: IndexRange | null;
+  v: IndexRange | null;
 }
 
 const maxLinesPerDirection = 160;
@@ -75,8 +78,8 @@ function visibleIndices(min: number, max: number, spacing: number): IndexRange |
 function gridLayer(bounds: GridWindow, spacing: number): GridLayer {
   return {
     spacing,
-    x: visibleIndices(bounds.minX, bounds.maxX, spacing),
-    y: visibleIndices(bounds.minY, bounds.maxY, spacing),
+    u: visibleIndices(bounds.minU, bounds.maxU, spacing),
+    v: visibleIndices(bounds.minV, bounds.maxV, spacing),
   };
 }
 
@@ -106,8 +109,8 @@ function gridScale(pixelsPerMinor: number) {
 }
 
 /**
- * Display-only geometry. Solid meshes are rebased around the model center for precision;
- * known engineering coordinates are converted to the same local origin only for rendering.
+ * Display-only geometry. Grid vertices are placed in the drawing frame and rebased around
+ * the model center for rendering. The axes use the engineering world in every view.
  */
 export class EngineeringReferences {
   readonly group = new Group();
@@ -117,6 +120,7 @@ export class EngineeringReferences {
   private readonly axes;
   private readonly forward = new Vector3();
   private readonly focus = new Vector3();
+  private readonly gridVertex = new Vector3();
   private readonly referenceOrigin = new Vector3();
   private lastGrid = '';
   private axisLength = 0;
@@ -144,6 +148,7 @@ export class EngineeringReferences {
     renderOrigin: Vector3,
     viewportHeight: number,
     settings: ViewportDisplayOptions,
+    gridPlane: WorkPlane = xyWorkPlane,
   ) {
     const perspective = camera instanceof PerspectiveCamera;
     const targetDistance = camera.position.distanceTo(target);
@@ -155,11 +160,13 @@ export class EngineeringReferences {
     this.updateAxes(renderOrigin, spanAtTarget, settings.showAxes);
 
     this.forward.set(0, 0, -1).applyQuaternion(camera.quaternion);
-    const tilt = Math.abs(this.forward.z);
-    const eyeHeight = camera.position.z + renderOrigin.z;
-    const groundDistance = tilt > 0.025 ? -eyeHeight / this.forward.z : 0;
-    const meetsGround = groundDistance > camera.near && groundDistance <= camera.far;
-    const span = perspective && meetsGround ? groundDistance * perspectiveScale : spanAtTarget;
+    const plane = createScenePlane(gridPlane, renderOrigin);
+    const facing = plane.normal.dot(this.forward);
+    const tilt = Math.abs(facing);
+    const eyeHeight = plane.distanceToPoint(camera.position);
+    const planeDistance = tilt > 0.025 ? -eyeHeight / facing : 0;
+    const meetsPlane = planeDistance > camera.near && planeDistance <= camera.far;
+    const span = perspective && meetsPlane ? planeDistance * perspectiveScale : spanAtTarget;
     const edgeOn = tilt < 1e-6 && (!perspective || Math.abs(eyeHeight) < span * 1e-6);
     this.minor.lines.visible = this.major.lines.visible =
       settings.showGrid && !edgeOn && isGridSpacing(span);
@@ -182,25 +189,26 @@ export class EngineeringReferences {
     if (!this.minor.lines.visible) return;
 
     // Overscan the view while keeping the displayed subset bounded at shallow angles.
-    this.focus.copy(meetsGround ? camera.position : target);
-    if (meetsGround) this.focus.addScaledVector(this.forward, groundDistance);
-    this.focus.add(renderOrigin);
+    this.focus.copy(meetsPlane ? camera.position : target);
+    if (meetsPlane) this.focus.addScaledVector(this.forward, planeDistance);
+    const [u, v] = worldToLocal(gridPlane, this.focus.add(renderOrigin).toArray());
     const aspect = perspective
       ? camera.aspect
       : (camera.right - camera.left) / (camera.top - camera.bottom);
     const halfSpan = (span * Math.max(1, aspect)) / Math.max(0.25, tilt);
     const step = Math.min(halfSpan, Math.max(spacing.minor, spacing.major));
     const bounds = {
-      minX: Math.floor((this.focus.x - halfSpan) / step) * step,
-      maxX: Math.ceil((this.focus.x + halfSpan) / step) * step,
-      minY: Math.floor((this.focus.y - halfSpan) / step) * step,
-      maxY: Math.ceil((this.focus.y + halfSpan) / step) * step,
+      minU: Math.floor((u - halfSpan) / step) * step,
+      maxU: Math.ceil((u + halfSpan) / step) * step,
+      minV: Math.floor((v - halfSpan) / step) * step,
+      maxV: Math.ceil((v + halfSpan) / step) * step,
     };
     const signature = [
-      bounds.minX,
-      bounds.maxX,
-      bounds.minY,
-      bounds.maxY,
+      gridPlane,
+      bounds.minU,
+      bounds.maxU,
+      bounds.minV,
+      bounds.maxV,
       renderOrigin.x,
       renderOrigin.y,
       renderOrigin.z,
@@ -210,9 +218,10 @@ export class EngineeringReferences {
     if (signature === this.lastGrid) return;
     this.lastGrid = signature;
 
+    const transform = createPlaneTransform(gridPlane, renderOrigin);
     const majorGrid = gridLayer(bounds, spacing.major);
-    this.writeGrid(this.major, bounds, renderOrigin, majorGrid);
-    this.writeGrid(this.minor, bounds, renderOrigin, gridLayer(bounds, spacing.minor), majorGrid);
+    this.writeGrid(this.major, bounds, transform, majorGrid);
+    this.writeGrid(this.minor, bounds, transform, gridLayer(bounds, spacing.minor), majorGrid);
   }
 
   private updateAxes(renderOrigin: Vector3, span: number, visible: boolean) {
@@ -234,30 +243,30 @@ export class EngineeringReferences {
   private writeGrid(
     mesh: ReturnType<typeof makeLines>,
     bounds: GridWindow,
-    origin: Vector3,
-    { x, y, spacing }: GridLayer,
+    transform: Matrix4,
+    { u, v, spacing }: GridLayer,
     major?: GridLayer,
   ) {
     let next = 0;
-    const startX = bounds.minX - origin.x;
-    const endX = bounds.maxX - origin.x;
-    const startY = bounds.minY - origin.y;
-    const endY = bounds.maxY - origin.y;
-    const z = -origin.z;
-    if (x && Number.isFinite(startY) && Number.isFinite(endY)) {
-      for (let index = x.first; index <= x.last; index++) {
+    const { minU, maxU, minV, maxV } = bounds;
+    const write = (u: number, v: number) => {
+      const { x, y, z } = this.gridVertex.set(u, v, 0).applyMatrix4(transform);
+      mesh.positions.setXYZ(next++, x, y, z);
+    };
+    if (u && Number.isFinite(minV) && Number.isFinite(maxV)) {
+      for (let index = u.first; index <= u.last; index++) {
         const coordinate = index * spacing;
-        if (major?.x && sharesMajorLine(coordinate, major.spacing)) continue;
-        mesh.positions.setXYZ(next++, coordinate - origin.x, startY, z);
-        mesh.positions.setXYZ(next++, coordinate - origin.x, endY, z);
+        if (major?.u && sharesMajorLine(coordinate, major.spacing)) continue;
+        write(coordinate, minV);
+        write(coordinate, maxV);
       }
     }
-    if (y && Number.isFinite(startX) && Number.isFinite(endX)) {
-      for (let index = y.first; index <= y.last; index++) {
+    if (v && Number.isFinite(minU) && Number.isFinite(maxU)) {
+      for (let index = v.first; index <= v.last; index++) {
         const coordinate = index * spacing;
-        if (major?.y && sharesMajorLine(coordinate, major.spacing)) continue;
-        mesh.positions.setXYZ(next++, startX, coordinate - origin.y, z);
-        mesh.positions.setXYZ(next++, endX, coordinate - origin.y, z);
+        if (major?.v && sharesMajorLine(coordinate, major.spacing)) continue;
+        write(minU, coordinate);
+        write(maxU, coordinate);
       }
     }
     mesh.positions.needsUpdate = true;

@@ -44,20 +44,25 @@
       }
       @if (workspaceState.mode() === 'select-sketch-plane') {
         <section
+          #planePicker
           class="sketch-plane-picker"
           aria-label="Select a sketch plane"
           (keydown.escape)="returnToModel()"
         >
-          <h2>Select a sketch plane</h2>
-          <button
-            class="ui-button primary"
-            type="button"
-            #xyPlane
-            (click)="choosePlane()"
-          >
-            XY Plane
-          </button>
+          <h2>{{ pendingDxfImport() ? 'Select the DXF destination plane' : 'Select a sketch plane' }}</h2>
+          @if (pendingDxfImport(); as pending) {
+            <p>{{ pending.file.name }} · drawing coordinates become sketch-local coordinates.</p>
+          }
+          @for (plane of workPlanes; track plane) {
+            <button class="ui-button" [class.primary]="editableSketchPlanes.includes(plane)" type="button"
+              [disabled]="busy() || (!!pendingDxfImport() && !editableSketchPlanes.includes(plane))"
+              [attr.aria-pressed]="workspaceState.previewPlane() === plane"
+              (click)="choosePlane(plane)">{{ plane }} Plane</button>
+          }
           <button class="ui-button" type="button" (click)="returnToModel()">Cancel</button>
+          @if (workspaceState.previewPlane(); as plane) {
+            <p role="status">{{ plane }} plane preview. @if (canStartSketch()) { Choose XY to start a sketch. }</p>
+          }
         </section>
       }
     </div>
@@ -73,6 +78,8 @@
           [selection]="selection()"
           [display]="displayOptions()"
           [interaction]="viewportInteraction()"
+          [sketchPlane]="workspaceState.sketchPlane() ?? 'XY'"
+          [previewPlane]="workspaceState.previewPlane()"
           [pointerBlocked]="
             modelVisible() ? modelPending() : !sketchEditor() || !!sketchEditor()?.drawingPending()
           "
@@ -81,7 +88,7 @@
           [committedSketches]="sketches()"
           [activeSketchId]="activeSketchId()"
           (selected)="pick($event)"
-          (planeSelected)="choosePlane()"
+          (planeSelected)="choosePlane($event)"
         >
           <div class="sketch-hud" [hidden]="modelVisible()">
             <ng-container [ngTemplateOutlet]="sketchEditor()?.viewportHud()" />
@@ -125,12 +132,16 @@
         [activeSketchId]="activeSketchId()"
         [features]="partFeatures()"
         [canStart]="canStartSketch()"
+        [canChoosePlane]="modelVisible() && !busy() && !modelPending()"
+        [editablePlanes]="editableSketchPlanes"
+        [previewPlane]="workspaceState.previewPlane()"
         [model]="model()"
         [busy]="busy() || workspaceState.mode() === 'select-sketch-plane' || !modelVisible()"
         (featureSelected)="build(partFeatures(), $event)"
         (removeLastFeature)="removeLast()"
         (sketchSelected)="selectSketch($event)"
         (startSketch)="selectSketchPlane()"
+        (originPlaneSelected)="chooseOriginPlane($event)"
         (editSketch)="editSketch($event)"
         (renameSketch)="renameSketch($event)"
         (sketchVisibilityChanged)="setSketchVisibility($event)"
@@ -341,6 +352,8 @@
         <p role="status"><t360-inline-loader /> {{ task.message }}</p>
       } @else if (message()) {
         <p role="status">{{ message() }}</p>
+      } @else if (workspaceState.previewPlane()) {
+        <p class="view-navigation-hint">Select a plane or cancel</p>
       } @else {
         <p class="view-navigation-hint">Drag to orbit · Right drag to pan · Scroll to zoom</p>
       }

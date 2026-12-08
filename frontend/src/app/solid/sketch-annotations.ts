@@ -1,4 +1,5 @@
 import type { Vector3 } from 'three';
+import type { WorkPlane } from '../cad-document/work-plane';
 import { annotationText } from '../dxf/annotations';
 import { constraintLabels } from '../dxf/constraint-types';
 import { dimensionPaths } from '../dxf/dimension-paths';
@@ -14,6 +15,7 @@ export interface SketchMark {
   id: string;
   kind: MarkKind;
   position: Point;
+  plane: WorkPlane;
   units: string | null;
   cells: string[];
   color: string;
@@ -23,7 +25,7 @@ export interface SketchMark {
   title?: string;
 }
 
-type MarkSketch = Pick<Sketch, 'drawing_id' | 'entities' | 'units' | 'hidden_layers' |
+type MarkSketch = Pick<Sketch, 'drawing_id' | 'entities' | 'plane' | 'units' | 'hidden_layers' |
   'annotations' | 'constraints' | 'gdt'>;
 
 function arrow(start: Point, tip: Point, length: number): Point[] {
@@ -101,7 +103,7 @@ export class SketchAnnotations {
     const hidden = new Set(sketch.hidden_layers);
     const entities = new Map(sketch.entities.map((entity) => [entity.id, entity]));
     const zoom = Math.max(1e-9, this.scale * sketchMillimeters(sketch.units));
-    const strokes = new SketchStrokes(sketch.units, this.origin);
+    const strokes = new SketchStrokes(sketch.plane, sketch.units, this.origin);
     const ids = new Map(sketch.gdt?.flatMap((record) => record.kind === 'dimension_designation'
       ? [[record.annotation_id, record.designation] as const] : []));
     if (!hidden.has(ANNOTATION_LAYER)) {
@@ -126,7 +128,7 @@ export class SketchAnnotations {
         this.marks.push({
           id: sketch.drawing_id + ':dimension:' + annotation.id,
           annotationId: active ? annotation.id : undefined,
-          kind: 'dimension', position: annotation.placement.position, units: sketch.units,
+          kind: 'dimension', position: annotation.placement.position, plane: sketch.plane, units: sketch.units,
           cells: [designation === 'reference' ? '(' + text + ')' : text],
           boxed: selected || designation === 'basic',
           fontSize: clamp(annotation.style.text_height * zoom, 11, 60), color,
@@ -134,13 +136,13 @@ export class SketchAnnotations {
       }
       strokes.draw(dimensions, 16);
 
-      const leaders = new SketchStrokes(sketch.units, this.origin);
+      const leaders = new SketchStrokes(sketch.plane, sketch.units, this.origin);
       for (const mark of engineeringMarks(sketch)) {
         const position: Point = [mark.anchor[0] + 19 / zoom, mark.anchor[1] + (16 + 24 * mark.level) / zoom];
         leaders.path([mark.anchor, position], { color: theme.dimension, width: 1.2 });
         this.marks.push({
           id: sketch.drawing_id + ':gdt:' + mark.id, kind: 'engineering', position,
-          units: sketch.units, cells: mark.cells, color: theme.dimension, fontSize: 13, boxed: true,
+          plane: sketch.plane, units: sketch.units, cells: mark.cells, color: theme.dimension, fontSize: 13, boxed: true,
         });
       }
       leaders.draw(engineering, 16);
@@ -161,7 +163,7 @@ export class SketchAnnotations {
       const title = [...names].join(' · ');
       this.marks.push({
         id: sketch.drawing_id + ':constraint:' + key, kind: 'constraint',
-        position: [point[0] + 9 / zoom, point[1] - 11 / zoom], units: sketch.units,
+        position: [point[0] + 9 / zoom, point[1] - 11 / zoom], plane: sketch.plane, units: sketch.units,
         cells: [[...names].slice(0, 2).join(' · ') + (names.size > 2 ? ' …' : '')],
         color: theme.worldZ, fontSize: 11, boxed: true, title,
       });

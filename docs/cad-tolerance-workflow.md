@@ -40,6 +40,10 @@ Sketches have stable IDs and advance their revisions when committed content chan
 
 Source buttons open the referenced sketch and highlight the exact revision when it is available. Refresh a changed source and review its measurements before calculation. Saving a geometry or CAD stack study attaches the saved project revision, document ID, sketch ID and sketch revision to the existing signed mappings or measurement recipe. Previously saved study inputs and results remain available as snapshots.
 
+Measure width and height along the source sketch’s local U and V axes. On XZ these run along world +X and +Z. On YZ they run along +Y and +Z. A circle with a 20 mm diameter supplies the same 20 mm diameter on every plane. The feature signature identifies the local geometry, measurement, specification and units. The viewport projects its witnesses through the source sketch’s frame. Solid extents use world X, Y and Z in millimeters. [Coordinate contract](work-plane-coordinate-system.md)
+
+A CAD stack uses one source sketch. Switching the active CAD sketch keeps the stack pinned to its source. Saving a v3 study validates the submitted sketch, including its plane, against the saved sketch in the selected project. Substituting XZ for a YZ source with the same ID and revision fails validation. Historical studies retain their original inputs and results across project upgrades. [Project validation](../backend/app/accounts/projects.py)
+
 Supported length units are mm, cm, m, in and ft. Pint converts to the selected result units. Assign a unit to an unresolved legacy sketch before analysis. Assignment retains the coordinate numbers. Mixed angular and length stacks and incompatible units are rejected. Converted values must meet the engine's numeric limits.
 
 ## API and verification

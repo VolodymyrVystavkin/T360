@@ -37,7 +37,7 @@
   } @else {
     <div class="layout" [attr.aria-busy]="busy() ? 'true' : null">
       <section>
-        <h2>{{ source()?.name }}</h2>
+        <h2>{{ source()?.name }} · {{ sketch()?.plane }} plane</h2>
         <h3>Associative dimensions</h3>
         <ul>
           @for (dimension of sketch()?.annotations; track dimension.id) {

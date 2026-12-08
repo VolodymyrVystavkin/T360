@@ -1,7 +1,7 @@
 import { computed, inject, Injectable, signal } from '@angular/core';
 import { Subject } from 'rxjs';
 import type { CadDocument } from '../cad-document/model';
-import { CadDocumentStore, sameJsonValue, type CadDocumentState, type CadDocumentVersion } from '../cad-document/store';
+import { CadDocumentStore, sameJsonValue, type CadDocumentState, type CadDocumentVersion, type NewSketchOptions } from '../cad-document/store';
 import type { Sketch } from './model';
 
 interface SketchDraft {
@@ -13,6 +13,7 @@ interface SketchDraft {
 export interface SketchEditCandidate {
   readonly document: CadDocument;
   readonly sketchId: string;
+  readonly isCurrent: () => boolean;
   readonly commit: () => boolean;
 }
 
@@ -23,6 +24,10 @@ export class SketchEditSession {
   private readonly draft = signal<SketchDraft | null>(null);
   private readonly stopped = new Subject<void>();
   readonly ended = this.stopped.asObservable();
+  private started = 0;
+  get generation() {
+    return this.started;
+  }
   readonly current = computed(() => {
     const draft = this.draft();
     return draft?.base.scope === this.documents.snapshot().scope ? draft : null;
@@ -31,6 +36,11 @@ export class SketchEditSession {
   get hasChanges() {
     const draft = this.current();
     return !!draft && draft.working.document()?.revision !== draft.base.document?.revision;
+  }
+
+  hasCurrentBase() {
+    const draft = this.current();
+    return !!draft && this.documents.hasCurrentContent(draft.base);
   }
 
   matchesCommitted() {
@@ -53,22 +63,18 @@ export class SketchEditSession {
   /** Keep the current editor's one-sketch and legacy route entry behavior. */
   begin() {
     if (this.current()) return;
-    this.cancel();
     const base = this.documents.snapshot();
     const part = base.document;
     const sketchId = part && part.sketches.length > 1 ? part.active_sketch_id ?? undefined : undefined;
-    this.draft.set({ base, working: this.documents.stage(base), sketchId });
+    this.start({ base, working: this.documents.stage(base), sketchId });
   }
 
-  beginNewSketch(name?: string, sketch?: Sketch): string | null {
+  beginNewSketch(options: NewSketchOptions = {}): string | null {
     if (this.current()) return null;
     const base = this.documents.snapshot();
     const working = this.documents.stage(base);
-    const sketchId = working.createSketch({ name, sketch });
-    if (sketchId) {
-      this.cancel();
-      this.draft.set({ base, working, sketchId });
-    }
+    const sketchId = working.createSketch(options);
+    if (sketchId) this.start({ base, working, sketchId });
     return sketchId;
   }
 
@@ -78,9 +84,14 @@ export class SketchEditSession {
     const working = this.documents.stage(base);
     if (!working.selectSketch(sketchId) ||
         !working.editSketchById(sketchId, (sketch) => { sketch.edit_state = 'editing'; })) return false;
-    this.cancel();
-    this.draft.set({ base, working, sketchId });
+    this.start({ base, working, sketchId });
     return true;
+  }
+
+  private start(draft: SketchDraft) {
+    this.cancel();
+    this.started++;
+    this.draft.set(draft);
   }
 
   finish(): boolean {
@@ -102,11 +113,12 @@ export class SketchEditSession {
     const staged = candidate.snapshot();
     const document = this.documents.projectSketchEdit(sketchId, staged, base);
     if (!document) return null;
+    const isCurrent = () => draft === this.current() && working.snapshot() === version &&
+      this.documents.hasCurrentContent(base);
     return {
-      document, sketchId,
+      document, sketchId, isCurrent,
       commit: () => {
-        if (draft !== this.current() || working.snapshot() !== version ||
-            !this.documents.commitSketchEdit(sketchId, staged, base)) return false;
+        if (!isCurrent() || !this.documents.commitSketchEdit(sketchId, staged, base)) return false;
         this.cancel();
         return true;
       },

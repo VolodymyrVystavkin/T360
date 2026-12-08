@@ -1,12 +1,18 @@
 <p class="part-name">{{ partName() }}</p>
 <details>
   <summary><ui-icon name="grid" /> Origin</summary>
-  <p class="empty">XY Plane</p>
+  @for (plane of workPlanes; track plane) {
+    <button type="button" class="tree-row" [disabled]="!canChoosePlane()"
+      [attr.aria-pressed]="previewPlane() === plane" (click)="originPlaneSelected.emit(plane)">
+      <ui-icon name="grid" /><span>{{ plane }} Plane</span>
+    </button>
+  }
 </details>
 <details open>
   <summary><ui-icon name="cad" /> Sketches</summary>
   @for (entry of sketches(); track entry.sketch.drawing_id) {
-    <button type="button" class="tree-row" [disabled]="busy()" [attr.aria-pressed]="entry.sketch.drawing_id === activeSketchId()"
+    <button type="button" class="tree-row" [disabled]="busy()" [attr.data-sketch-id]="entry.sketch.drawing_id"
+      [attr.aria-pressed]="entry.sketch.drawing_id === activeSketchId()"
       (click)="renaming.set(null); sketchSelected.emit(entry.sketch.drawing_id)">
       <ui-icon [name]="entry.visible ? 'cad' : 'hidden'" />
       <span>{{ entry.name }}</span>
@@ -17,6 +23,10 @@
   <button type="button" class="tree-action" [disabled]="busy() || !canStart()" (click)="startSketch.emit()">New sketch</button>
   @if (selected(); as entry) {
     @let id = entry.sketch.drawing_id;
+    @let canEdit = editablePlanes().includes(entry.sketch.plane);
+    @if (!canEdit) {
+      <p class="empty">{{ entry.sketch.plane }} plane · Editing requires plane-aware CAD support.</p>
+    }
     @if (renaming() === id) {
       <div class="sketch-actions">
         <input #name [value]="entry.name" maxlength="120" aria-label="Sketch name" (keydown.enter)="applyName(id, name.value)" />
@@ -25,7 +35,7 @@
       </div>
     } @else {
       <div class="sketch-actions" role="group" [attr.aria-label]="entry.name + ' actions'">
-        <button type="button" class="tree-action" [disabled]="busy()" (click)="editSketch.emit(id)">Edit</button>
+        <button type="button" class="tree-action" [disabled]="busy() || !canEdit" (click)="editSketch.emit(id)">Edit</button>
         <button type="button" class="tree-action" [disabled]="busy()" (click)="renaming.set(id)">Rename</button>
         <button type="button" class="tree-action" [disabled]="busy()" (click)="sketchVisibilityChanged.emit({ id, visible: !entry.visible })">
           {{ entry.visible ? 'Hide' : 'Show' }}

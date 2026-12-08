@@ -355,7 +355,7 @@ if (suite !== 'gdt') {
     await openCad(browser);
     await model.exact(12_000);
     await browser.check('second sketch survived reload', () =>
-      document.querySelectorAll('t360-model-browser button.tree-row[aria-pressed]').length === 2);
+      document.querySelectorAll('t360-model-browser button[data-sketch-id]').length === 2);
     await browser.click('t360-model-browser', 'Legacy plate profile');
     await browser.click(modelPane, 'Edit Sketch');
     await cadMode(browser, 'sketch');

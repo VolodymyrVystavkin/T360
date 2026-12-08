@@ -106,6 +106,23 @@ describe('Persistent CAD draft integration', () => {
     expect(service.analysisDrawing()?.sketch.drawing_id).toBe(first.drawing_id);
   });
 
+  it('pins non-XY provenance and flags a different plane with the same sketch ID and revision', () => {
+    const first = { ...emptySketch('XZ'), drawing_id: 'drawing-1', entities: extraction().features[0].geometry };
+    documents.replaceSketch({ name: 'Upright', sketch: first });
+    service.extract(first).subscribe((result) => service.merge(result));
+    http.expectOne('/api/v1/analysis/import-drawing').flush(extraction());
+    const second = documents.createSketch({ name: 'Side', plane: 'YZ' })!;
+    expect(documents.document()?.active_sketch_id).toBe(second);
+    expect(service.draft()?.extraction.plane).toBe('XZ');
+    expect(service.calculationInput().sketch.plane).toBe('XZ');
+    expect(service.stale()).toBe(false);
+
+    const document = structuredClone(documents.document()!);
+    document.sketches[0].sketch.plane = 'XY';
+    documents.load({ document });
+    expect(service.stale()).toBe(true);
+  });
+
   it('flags removed source references and excludes them from a refreshed stack', () => {
     service.merge(extraction()); service.draft()!.rows[0].selected = true;
     service.merge({...extraction(), features:[]});

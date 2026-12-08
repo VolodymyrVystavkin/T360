@@ -74,7 +74,7 @@ def test_empty_dxf_reports_no_drawing_entities():
     assert 'no drawing entities' in result['warnings'][0]
 
 
-def test_xy_legacy_defaults_construction_round_trip_and_unsupported_plane():
+def test_legacy_defaults_and_construction_round_trip():
     legacy = {'units': 'mm', 'entities': [
         {'id': 'construction-axis', 'type': 'line', 'points': [[0, 0], [25, 0]],
          'layer': 'Geometry', 'construction': True},
@@ -89,8 +89,63 @@ def test_xy_legacy_defaults_construction_round_trip_and_unsupported_plane():
     assert restored['entities'][0]['construction'] is True
     assert restored['entities'][0]['id'] == 'construction-axis'
     assert restored['entities'][0]['revision'] == 1
-    legacy['plane'] = 'XZ'
+    legacy['plane'] = 'offset'
     assert client.post('/api/v1/drawings/export-dxf', json=legacy).status_code == 422
+
+
+@pytest.mark.parametrize('plane', ['XY', 'XZ', 'YZ'])
+def test_principal_plane_dxf_exports_local_geometry_dimensions_and_units(plane):
+    from app.dxf.models import Sketch
+    sketch = Sketch.model_validate({'plane': plane, 'units': 'mm', 'drawing_id': 'native-sheet',
+        'entities': [
+            {'id': 'shape', 'type': 'polyline', 'closed': True,
+             'points': [[0, 0], [100, 0], [100, 40], [0, 40]]},
+            {'id': 'gage', 'type': 'circle', 'points': [[28, 18]], 'radius': 10, 'revision': 6},
+        ], 'annotations': [{
+            'id': 'gage-dim', 'type': 'diameter', 'refs': ['gage'], 'units': 'mm', 'measured_value': 20,
+            'placement': {'position': [52, 22], 'manual': True}, 'tolerance': {'plus': .10, 'minus': .05},
+            'updated_at': '2026-01-01T00:00:00Z',
+        }]})
+    exported = client.post('/api/v1/drawings/export-dxf', json=sketch.model_dump(mode='json'))
+    assert exported.status_code == 200, exported.text[:300]
+    document = ezdxf.read(io.StringIO(exported.text))
+    assert document.units == 4
+    assert not document.audit().has_errors
+    model = document.modelspace()
+    assert tuple(model.query('CIRCLE')[0].dxf.center) == (28, 18, 0)
+    assert tuple(model.query('LWPOLYLINE')[0].dxf.extrusion) == (0, 0, 1)
+    assert list(model.query('LWPOLYLINE')[0].vertices()) == [(0, 0), (100, 0), (100, 40), (0, 40)]
+    restored = client.post('/api/v1/drawings/import-dxf', content=exported.text).json()
+    assert restored['plane'] == 'XY' and restored['units'] == 'mm'
+    assert restored['drawing_id'] != sketch.drawing_id
+    assert [(e['id'], e['revision']) for e in restored['entities']] == [('shape', 1), ('gage', 6)]
+    annotation, = restored['annotations']
+    assert annotation['id'] == 'gage-dim' and annotation['refs'] == ['gage']
+    assert annotation['placement'] == {'position': [52, 22], 'manual': True, 'collision': False}
+    assert annotation['measured_value'] == 20 and annotation['tolerance'] == {'plus': .10, 'minus': .05}
+
+
+def test_nonplanar_geometry_is_reported_and_never_flattened_into_local_coordinates():
+    doc = ezdxf.new()
+    doc.units = 0
+    model = doc.modelspace()
+    model.add_line((0, 0), (5, 3))
+    model.add_line((0, 0, 4), (8, 8, 4))
+    model.add_circle((30, 40), 5, dxfattribs={'extrusion': (0, 1, 0)})
+    model.add_line((5, 5), (8, 8), dxfattribs={'thickness': 1})
+    model.add_circle((30, 40), 5, dxfattribs={'thickness': 2})
+    model.add_lwpolyline([(0, 0), (4, 5)], dxfattribs={'const_width': 2})
+    model.add_polyline2d([(0, 0), (3, 5)], dxfattribs={'default_start_width': 1})
+    output = io.StringIO()
+    doc.write(output)
+    result = client.post('/api/v1/drawings/import-dxf', content=output.getvalue()).json()
+    assert result['units'] is None
+    assert [entity['points'] for entity in result['entities']] == [[[0, 0], [5, 3]]]
+    assert {entry['entity_or_reason']: entry['count'] for entry in result['import_report']['unsupported']} == {
+        'LINE non-XY plane': 1, 'CIRCLE non-XY plane': 1,
+        'LINE nonzero thickness': 1, 'CIRCLE nonzero thickness': 1,
+        'LWPOLYLINE bulges/widths': 1, 'POLYLINE nonplanar/bulges/widths': 1,
+    }
 
 
 def test_export_rejects_degenerate_lines_and_zero_sweep_arcs():

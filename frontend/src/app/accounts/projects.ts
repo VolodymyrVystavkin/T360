@@ -3,7 +3,7 @@ import { computed, Injectable, inject, linkedSignal } from '@angular/core';
 import { StudyDrafts, WorkspaceStorage } from '../core/workspace-storage';
 import { CadDocumentStore, sameJsonValue } from '../cad-document/store';
 import { emptyPart, type CadDocument } from '../cad-document/model';
-import { partPayload, projectDocument, type ProjectData } from '../cad-document/project-payload';
+import { partPayload, projectDocument, type PartProjectData, type ProjectData } from '../cad-document/project-payload';
 import { newId } from '../core/id';
 import type { Sketch } from '../dxf/model';
 import { AccountSession, errorMessage } from './session';
@@ -46,6 +46,13 @@ const statusLabels: Record<ProjectStatus, string> = {
 };
 
 const savedData = (project: Project) => projectDocument(project.project_data, project.id);
+function rejectsPlaneCapability(failure: unknown): boolean {
+  if (!(failure instanceof HttpErrorResponse) || failure.status !== 422) return false;
+  const detail = failure.error?.detail;
+  if (detail?.code !== 'invalid_input' || !Array.isArray(detail.fields)) return false;
+  return detail.fields.some((issue: { code?: string; field?: string[] } | null) =>
+    issue?.code === 'literal_error' && issue.field?.length === 1 && issue.field[0] === 'payload_version');
+}
 const samePart = (a: CadDocument | null, b: CadDocument) =>
   !!a && sameJsonValue({
     ...a, name: a.name.trim(), active_sketch_id: b.active_sketch_id,
@@ -97,17 +104,21 @@ export class ProjectWorkspace {
   });
   readonly statusLabel = computed(() => statusLabels[this.status()]);
   readonly canCreateFromDraft = computed(() => !!this.documents.document() || !!this.drafts.items().length);
+  readonly partEnvelopeVersion = computed(() => {
+    const data = this.active()?.project_data;
+    return data && 'schema_version' in data ? data.schema_version : 2;
+  });
 
   async create(name: string, description: string, source: ProjectSource) {
     const copyDraft = source === 'draft';
     const draft = copyDraft ? this.documents.document() : null;
     // A copied part keeps its native geometry IDs and has its own document identity.
-    const data = draft ? partPayload({ ...draft, document_id: newId() }) : undefined;
+    const data = draft ? partPayload({ ...draft, document_id: newId() }, this.partEnvelopeVersion()) : undefined;
     return this.createProject(name, description, data, copyDraft);
   }
 
-  async importPart(document: CadDocument) {
-    return this.createProject(document.name, '', partPayload(document));
+  async importPart(part: PartProjectData) {
+    return this.createProject(part.document.name, '', part);
   }
 
   private async createProject(name: string, description: string, project_data?: ProjectData, copyDraft = false) {
@@ -120,20 +131,24 @@ export class ProjectWorkspace {
       true,
     );
     if (this.storage.scope() !== scope) return false;
+    const document = savedData(project);
     this.storage.useProject(project.id);
-    this.loadSavedDocument(project);
+    this.loadSavedDocument(project, document);
     if (copyDraft) this.drafts.replace(studies);
     return true;
   }
 
   async open(id: string, reload = false) {
     const scope = this.storage.scope();
-    const project = await this.session.request<Project>(
-      'GET',
-      `${projectsPath}/${id}?payload_version=2`,
-      undefined,
-      true,
-    );
+    const path = `${projectsPath}/${id}`;
+    let project: Project;
+    try {
+      project = await this.session.request<Project>('GET', `${path}?payload_version=3`, undefined, true);
+    } catch (error) {
+      if (this.storage.scope() !== scope) return false;
+      if (!rejectsPlaneCapability(error)) throw error;
+      project = await this.session.request<Project>('GET', `${path}?payload_version=2`, undefined, true);
+    }
     if (this.storage.scope() !== scope) return false;
     const document = savedData(project);
     this.storage.useProject(project.id);
@@ -184,7 +199,7 @@ export class ProjectWorkspace {
           name,
           description,
           revision: project.revision,
-          project_data: partPayload(this.documents.document() ?? emptyPart('mm', project.id, name)),
+          project_data: partPayload(this.documents.document() ?? emptyPart('mm', project.id, name), this.partEnvelopeVersion()),
         },
         true,
       );

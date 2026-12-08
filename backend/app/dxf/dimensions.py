@@ -4,10 +4,8 @@ import math
 import uuid
 from datetime import datetime, timezone
 from ezdxf.colors import rgb2int
-try:
-    from .models import Annotation, Entity, Sketch, Tolerance, ANNOTATION_LAYER, measured, linear_points, angle_geometry
-except ImportError:  # Separate bounded worker entry point.
-    from models import Annotation, Entity, Sketch, Tolerance, ANNOTATION_LAYER, measured, linear_points, angle_geometry
+
+from .models import Annotation, Entity, Sketch, Tolerance, ANNOTATION_LAYER, measured, linear_points, angle_geometry
 
 APPID = 'T360_ANNOTATIONS_V1'
 

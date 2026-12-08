@@ -2,11 +2,13 @@ import { normalizeSketch, type Sketch } from '../dxf/model';
 import type { SolidFeature } from '../solid/model';
 import {
   activeSketch,
+  hasNonXYSketches,
   loadCadDocument,
   untitledDrawing,
   type CadDocument,
   type CadDocumentDraft,
 } from './model';
+import { xyWorkPlane } from './work-plane';
 
 export { untitledDrawing } from './model';
 
@@ -17,14 +19,14 @@ export interface SingleSketchDrawing {
 
 export interface LegacyProjectData {
   drawing_name: string;
-  sketch: Sketch | null;
+  sketch: (Omit<Sketch, 'plane'> & Partial<Pick<Sketch, 'plane'>>) | null;
   features: SolidFeature[];
 }
 
 export interface LegacyBrowserDraft {
   document: (Omit<CadDocument, 'schema_version' | 'sketches'> & {
     schema_version: 1;
-    sketches: Omit<Sketch, 'edit_state'>[];
+    sketches: NonNullable<LegacyProjectData['sketch']>[];
   }) | null;
   finishedSketchIds: string[];
 }
@@ -57,13 +59,14 @@ export function readBrowserDraft(draft: CadDocumentDraft | LegacyBrowserDraft): 
     sketches: document.sketches.map((sketch, index) => ({
       name: index === 0 ? document.name : `Sketch ${index + 1}`,
       visible: true,
-      sketch: { ...sketch, edit_state: finished.has(sketch.drawing_id) ? 'finished' : 'editing' },
+      sketch: normalizeSketch({ ...sketch, edit_state: finished.has(sketch.drawing_id) ? 'finished' : 'editing' }),
     })),
   });
 }
 
 export function fromLegacyProject(data: LegacyProjectData, documentId?: string): CadDocumentDraft {
   const sketch = data.sketch ? normalizeSketch(data.sketch) : null;
+  if (sketch && sketch.plane !== xyWorkPlane) throw new Error('Legacy projects support XY sketches. Use a version 3 part.');
   const id = documentId ?? sketch?.drawing_id;
   if (!id) return { document: null };
   const document = loadCadDocument({
@@ -92,12 +95,12 @@ export function activeFeatures(document: CadDocument | null): SolidFeature[] {
 
 export function fitsLegacyProject(document: CadDocument | null): boolean {
   return !document || (document.sketches.length <= 1 && !Object.keys(document.parameters).length &&
-    document.sketches.every((entry) => entry.visible));
+    !hasNonXYSketches(document) && document.sketches.every((entry) => entry.visible));
 }
 
 export function toLegacyProject(draft: CadDocumentDraft): LegacyProjectData {
   if (!fitsLegacyProject(draft.document)) {
-    throw new Error('This release can save projects with one sketch, visible sketch geometry, and no document parameters.');
+    throw new Error('The legacy project format supports one visible XY sketch and no document parameters.');
   }
   const drawing = singleSketchDrawing(draft);
   return {

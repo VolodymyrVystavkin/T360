@@ -5,12 +5,9 @@ import sys
 import uuid
 from collections import Counter
 import ezdxf
-try:
-    from .dimensions import put_metadata, get_metadata, write_dimensions, read_dimensions
-    from .models import ANNOTATION_LAYER
-except ImportError:
-    from dimensions import put_metadata, get_metadata, write_dimensions, read_dimensions
-    from models import ANNOTATION_LAYER
+
+from .dimensions import put_metadata, get_metadata, write_dimensions, read_dimensions
+from .models import ANNOTATION_LAYER
 
 UNIT_CODES = {'mm': 4, 'cm': 5, 'm': 6, 'in': 1, 'ft': 2}
 
@@ -78,6 +75,9 @@ def read_dxf(text):
         if elevated or tuple(source.dxf.get('extrusion', (0, 0, 1)) if source.dxf.is_supported('extrusion') else (0, 0, 1)) != (0, 0, 1):
             skipped[f'{kind} non-XY plane'] += 1
             continue
+        if source.dxf.is_supported('thickness') and source.dxf.get('thickness', 0):
+            skipped[f'{kind} nonzero thickness'] += 1
+            continue
         if kind == 'LINE':
             if source.dxf.start.z or source.dxf.end.z:
                 skipped['LINE non-XY plane'] += 1
@@ -91,12 +91,13 @@ def read_dxf(text):
             if kind == 'ARC':
                 item.update(start_angle=source.dxf.start_angle, end_angle=source.dxf.end_angle)
         elif kind == 'POLYLINE':
-            if not source.is_2d_polyline or any(v.dxf.location.z or v.dxf.bulge or v.dxf.start_width or v.dxf.end_width for v in source.vertices):
+            if (not source.is_2d_polyline or source.dxf.default_start_width or source.dxf.default_end_width
+                    or any(v.dxf.location.z or v.dxf.bulge or v.dxf.start_width or v.dxf.end_width for v in source.vertices)):
                 skipped['POLYLINE nonplanar/bulges/widths'] += 1
                 continue
             item.update(type='polyline', points=[list(v.dxf.location)[:2] for v in source.vertices], closed=source.is_closed)
         elif kind == 'LWPOLYLINE':
-            if any(p[2] or p[3] or p[4] for p in source.get_points()):
+            if source.dxf.const_width or any(p[2] or p[3] or p[4] for p in source.get_points()):
                 skipped['LWPOLYLINE bulges/widths'] += 1
                 continue
             item.update(type='polyline', points=[list(p) for p in source.get_points('xy')], closed=source.closed)

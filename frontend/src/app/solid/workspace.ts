@@ -21,13 +21,15 @@ import {
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { MatSidenavModule } from '@angular/material/sidenav';
-import { catchError, finalize, map, of, throwError, type Observable } from 'rxjs';
-import { CadDocumentStore } from '../cad-document/store';
+import { catchError, finalize, map, of, Subject, takeUntil, throwError, type Observable } from 'rxjs';
+import { CadDocumentStore, type CadDocumentVersion } from '../cad-document/store';
 import { CadDraftService } from '../cad-draft.service';
 import { checkCadDocument, type CadDocument, type DocumentFeature } from '../cad-document/model';
+import { principalWorkPlanes, xyWorkPlane, type WorkPlane } from '../cad-document/work-plane';
 import { ProjectWorkspace } from '../accounts/projects';
 import { newId } from '../core/id';
 import { downloadBlob } from '../core/download';
+import { dxfImportMessage, dxfImportName, localDxfExport, placeLocalDxf } from '../dxf/dxf-exchange';
 import { SketchEditor } from '../dxf/sketch-editor';
 import { GeometryInspection, SketchFeature, cadError } from '../dxf/geometry-api';
 import { Point, type Sketch } from '../dxf/model';
@@ -54,7 +56,17 @@ import { CadWorkspaceState, type CadWorkspaceEntry } from './workspace-state';
 const projectOperations: Operation[] = ['extrude', 'revolve'];
 const booleanOperations: Operation[] = ['union', 'subtract', 'intersect'];
 const compactWorkspace = '(max-width: 1100px)';
+declare const T360_VERIFY_WORK_PLANE_SKETCHES: boolean;
 type CadPanel = 'browser' | 'properties';
+interface ModelOperationContext {
+  version: CadDocumentVersion;
+  sketchSession: number;
+}
+
+interface PendingDxfImport {
+  file: File;
+  context: ModelOperationContext;
+}
 
 const modelMessages: Record<Operation, string> = {
   extrude: 'Extruding the sketch and tessellating the solid…',
@@ -119,6 +131,12 @@ export class SolidWorkspace {
     this.document()?.active_sketch_id ?? null);
   protected readonly canStartSketch = computed(() => this.sketches().length < 32 &&
     (!this.sketches().length || !!this.document()?.units));
+  protected readonly workPlanes = principalWorkPlanes;
+  // The isolated browser build exercises principal-plane authoring before the release gate.
+  protected readonly editableSketchPlanes: readonly WorkPlane[] =
+    typeof T360_VERIFY_WORK_PLANE_SKETCHES !== 'undefined' && T360_VERIFY_WORK_PLANE_SKETCHES
+      ? principalWorkPlanes : [xyWorkPlane];
+  private readonly supportsSelectedPlane = computed(() => this.editableSketchPlanes.includes(this.sketch()?.plane ?? xyWorkPlane));
   readonly entry = input<CadWorkspaceEntry>({ mode: 'model' });
   readonly analyze = output<void>();
   protected readonly workspaceState = new CadWorkspaceState(this.entry);
@@ -143,9 +161,11 @@ export class SolidWorkspace {
   private readonly viewport = viewChild(SolidViewport);
   private readonly ribbon = viewChild(CadRibbon);
   protected readonly sketchEditor = viewChild<SketchEditor>('sketchEditor');
-  private readonly xyPlane = viewChild<ElementRef<HTMLButtonElement>>('xyPlane');
+  private readonly planePicker = viewChild<ElementRef<HTMLElement>>('planePicker');
   private readonly fileInput = viewChild<ElementRef<HTMLInputElement>>('stepInput');
   private readonly dxfInput = viewChild<ElementRef<HTMLInputElement>>('dxfInput');
+  protected readonly pendingDxfImport = signal<PendingDxfImport | null>(null);
+  private readonly cancelDxfImport = new Subject<void>();
   private readonly featureEditor = viewChild<ElementRef<HTMLFormElement>>('featureEditor');
   protected readonly mode = signal<PickMode>('solid');
   selection = signal<Pick | null>(null);
@@ -154,7 +174,12 @@ export class SolidWorkspace {
     const mode = this.workspaceState.mode();
     return mode === 'feature-configuration' || mode === 'feature-preview';
   });
-  private readonly displayFeatureId = signal(this.previewCache.current()?.result.display_id);
+  private readonly documentId = computed(() => this.document()?.document_id);
+  private readonly displayFeatureId = linkedSignal(() => {
+    const id = this.documentId();
+    const cached = untracked(this.previewCache.current)?.result;
+    return cached && cached.document_id === id ? cached.display_id : undefined;
+  });
   private readonly currentRequest = computed(() => partModelRequest(this.document(), this.displayFeatureId()));
   private readonly currentSignature = computed(() => modelingSignature(this.currentRequest()));
   private readonly renderedSignature = signal<string | undefined>(undefined);
@@ -187,11 +212,12 @@ export class SolidWorkspace {
     return this.operation === 'fillet' || this.operation === 'chamfer';
   }
   get operationOptions() {
-    return [
+    const options = [
       ...projectOperations,
       ...(this.features().length ? (['hole', 'fillet', 'chamfer'] as const) : []),
       ...(this.features().length > 1 ? booleanOperations : []),
     ];
+    return this.supportsSelectedPlane() ? options : options.filter((kind) => !projectOperations.includes(kind) && kind !== 'hole');
   }
   profileId = '';
   baseId = '';
@@ -213,7 +239,7 @@ export class SolidWorkspace {
   body = computed(() => this.model()?.features.find((f) => f.id === this.model()?.display_id));
   private readonly modelCurrent = computed(() => {
     const signature = this.currentSignature();
-    return !!signature && signature === this.renderedSignature() && !isImportedStep(this.model());
+    return !!signature && signature === this.renderedSignature() && this.model()?.schema_version === 2;
   });
   selectedFace = computed(() =>
     this.selection()?.kind === 'face'
@@ -227,6 +253,8 @@ export class SolidWorkspace {
   );
 
   private readonly idle = computed(() => !this.busy() && this.workspaceState.mode() !== 'select-sketch-plane');
+  private readonly canExportStep = computed(() => this.idle() && this.modelCurrent() &&
+    this.modelVisible() && !this.sketchEdit.current());
   protected readonly ribbonActions = computed<readonly CadRibbonCommand[]>(() =>
     this.project.active() ? [{
       id: 'save-project',
@@ -245,7 +273,7 @@ export class SolidWorkspace {
     const model = this.model();
     const idle = this.idle();
     const canBuild = idle && !!this.document()?.units && features.length < 30;
-    const canProject = canBuild && !!this.profiles().length;
+    const canProject = canBuild && this.supportsSelectedPlane() && !!this.profiles().length;
     const canModify = canBuild && !!features.length;
     const viewport = this.viewport();
     const canNavigate = !!viewport && !viewport.unavailable() && !this.modelPending();
@@ -283,7 +311,7 @@ export class SolidWorkspace {
             label: 'Start 2D Sketch',
             icon: 'plus',
             group: 'Sketch',
-            tooltip: 'Start an independent sketch on the XY plane.',
+            tooltip: 'Choose a work plane for an independent sketch.',
             enabled: idle && this.canStartSketch(),
             action: () => this.selectSketchPlane(),
           },
@@ -294,7 +322,7 @@ export class SolidWorkspace {
             group: 'Sketch',
             tooltip: 'Open the current sketch for editing.',
             visible: !!sketch,
-            enabled: idle && !!sketch,
+            enabled: idle && !!sketch && this.editableSketchPlanes.includes(sketch.plane),
             action: () => this.editSketch(),
           },
           featureCommand(
@@ -308,7 +336,7 @@ export class SolidWorkspace {
             'revolve',
             'Features',
             'arc',
-            'Revolve a closed sketch profile around an XY axis.',
+            'Revolve a closed profile around an axis in its sketch plane.',
             canProject,
           ),
           {
@@ -317,7 +345,7 @@ export class SolidWorkspace {
               'Features',
               'circle',
               'Cut a through hole using a sketch circle.',
-              canModify && !!this.circles().length,
+              canModify && this.supportsSelectedPlane() && !!this.circles().length,
             ),
             label: 'Hole',
             menu: 'Modify',
@@ -426,7 +454,7 @@ export class SolidWorkspace {
             icon: 'import',
             group: 'Interchange',
             menu: 'DXF files',
-            tooltip: 'Open the DXF as a new independent sketch.',
+            tooltip: 'Choose a planar DXF and place it on a sketch plane.',
             enabled: idle && this.canStartSketch(),
             action: () => this.dxfInput()?.nativeElement.click(),
           },
@@ -436,7 +464,7 @@ export class SolidWorkspace {
             icon: 'export',
             group: 'Interchange',
             menu: 'DXF files',
-            tooltip: 'Export the selected sketch using its drawing units.',
+            tooltip: 'Export the selected sketch in its local coordinates and drawing units.',
             enabled: idle && !!sketch?.units,
             action: () => this.exportSketchDxf(),
           },
@@ -457,7 +485,7 @@ export class SolidWorkspace {
             group: 'Interchange',
             menu: 'STEP files',
             tooltip: 'Export the displayed T360 feature as STEP.',
-            enabled: idle && this.modelCurrent(),
+            enabled: this.canExportStep(),
             action: () => this.exportStep(),
           },
         ],
@@ -470,6 +498,7 @@ export class SolidWorkspace {
     effect(() => {
       const entry = this.entry();
       untracked(() => {
+        this.clearDxfImport();
         if (entry.mode !== 'sketch') {
           this.sketchEdit.cancel();
           return;
@@ -480,7 +509,7 @@ export class SolidWorkspace {
           this.returnToModel();
           this.error.set('The source sketch is unavailable in this project. Select a sketch in the Model Browser.');
         } else if (id) this.editSketch(id);
-        else this.openNewSketch();
+        else this.openNewSketch(xyWorkPlane);
       });
     });
     let activeDraft: ReturnType<SketchEditSession['current']> = null;
@@ -508,21 +537,41 @@ export class SolidWorkspace {
 
   protected selectSketchPlane() {
     if (!this.idle() || !this.canStartSketch()) return;
+    this.showPlanePicker();
+  }
+
+  protected choosePlane(plane: WorkPlane) {
+    if (this.workspaceState.mode() !== 'select-sketch-plane' || this.busy() || this.modelPending()) return;
+    const pending = this.pendingDxfImport();
+    if (this.editableSketchPlanes.includes(plane) && this.canStartSketch()) {
+      if (pending) this.loadDxf(pending, plane);
+      else this.openNewSketch(plane);
+    } else if (!pending) this.workspaceState.selectSketchPlane(plane);
+  }
+
+  protected chooseOriginPlane(plane: WorkPlane) {
+    if (!this.modelVisible() || this.busy() || this.modelPending()) return;
+    this.showPlanePicker();
+    this.choosePlane(plane);
+  }
+
+  private showPlanePicker(preview?: WorkPlane) {
     this.activePanel.set(null);
-    this.workspaceState.selectSketchPlane();
-    afterNextRender(() => this.xyPlane()?.nativeElement.focus(), { injector: this.injector });
+    this.workspaceState.selectSketchPlane(preview);
+    afterNextRender(() => {
+      const picker = this.planePicker()?.nativeElement;
+      (picker?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]') ??
+        picker?.querySelector<HTMLButtonElement>('button:not(:disabled)'))?.focus();
+    }, { injector: this.injector });
   }
 
-  protected choosePlane() {
-    if (this.workspaceState.mode() === 'select-sketch-plane') this.openNewSketch();
-  }
-
-  private openNewSketch(name?: string, sketch?: Sketch) {
+  private openNewSketch(plane: WorkPlane, name?: string, sketch?: Sketch) {
     this.error.set('');
     try {
-      if (!this.sketchEdit.beginNewSketch(name, sketch)) return;
+      if (!this.editableSketchPlanes.includes(plane)) throw new Error(`Editing ${plane} sketches requires plane-aware CAD support.`);
+      if (!this.sketchEdit.beginNewSketch({ name, sketch, plane })) return;
       this.activePanel.set(null);
-      this.workspaceState.openSketch();
+      this.workspaceState.openSketch(plane);
     } catch (error) {
       this.returnToModel();
       this.error.set(error instanceof Error ? error.message : 'Could not start this sketch.');
@@ -530,9 +579,16 @@ export class SolidWorkspace {
   }
 
   protected editSketch(id = this.document()?.active_sketch_id) {
-    if (!id || this.busy() || !this.sketchEdit.beginEditSketch(id)) return;
+    if (!id || this.busy()) return;
+    const sketch = this.documents.getSketch(id)?.sketch;
+    if (!sketch) return;
+    if (!this.editableSketchPlanes.includes(sketch.plane)) {
+      this.showPlanePicker(sketch.plane);
+      return;
+    }
+    if (!this.sketchEdit.beginEditSketch(id)) return;
     this.activePanel.set(null);
-    this.workspaceState.openSketch();
+    this.workspaceState.openSketch(sketch.plane);
   }
 
   protected selectSketch(id: string) {
@@ -589,6 +645,7 @@ export class SolidWorkspace {
   }
 
   protected returnToModel() {
+    this.clearDxfImport();
     this.sketchEdit.cancel();
     this.activePanel.set(null);
     this.workspaceState.openModel();
@@ -622,7 +679,7 @@ export class SolidWorkspace {
     this.profileId = '';
     this.circleId = this.circles().at(0)?.id ?? '';
     this.inspectedSketch = undefined;
-    if (!sketch?.entities.length) return () => {};
+    if (!sketch?.entities.length || !this.editableSketchPlanes.includes(sketch.plane)) return () => {};
     const inspection = this.http.post<GeometryInspection>('/api/v1/geometry/inspect', sketch).subscribe({
       next: (report) => {
         if (this.sketch() !== sketch || this.documents.snapshot().scope !== this.scope) return;
@@ -650,6 +707,10 @@ export class SolidWorkspace {
       this.previewCache.clear();
       if (!isImportedStep(this.model())) this.display(null);
       if (this.partFeatures().length) this.regenerationError.set('Assign part units before rebuilding the solid.');
+      return;
+    }
+    if (this.modelCurrent()) {
+      this.regenerationError.set('');
       return;
     }
     const cached = this.previewCache.current();
@@ -697,8 +758,12 @@ export class SolidWorkspace {
   }
   add() {
     if (!this.modelVisible() || this.busy()) return;
-    const id = newId(),
-      kind = this.operation;
+    const kind = this.operation;
+    if (!this.supportsSelectedPlane() && (projectOperations.includes(kind) || kind === 'hole')) {
+      this.error.set('Select an XY sketch to create this feature.');
+      return;
+    }
+    const id = newId();
     let feature: SolidFeature;
     if (kind === 'extrude') {
       if (!this.hasSelectedProfile() || !this.depth || this.depth <= 0) {
@@ -755,8 +820,9 @@ export class SolidWorkspace {
   }
 
   build(features: readonly DocumentFeature[], display?: string, save = false, added?: Operation) {
-    const version = this.documents.snapshot();
-    if (!version.document || !features.length || this.busy()) return;
+    const context = this.modelOperationContext();
+    const { version } = context;
+    if (!version.document || !features.length || this.busy() || !this.modelOperationCurrent(context)) return;
     const proposed = save ? {
       ...version.document, revision: version.document.revision + 1, features: structuredClone([...features]),
     } : version.document;
@@ -786,10 +852,12 @@ export class SolidWorkspace {
       finalize(() => { if (added) this.workspaceState.finishPreview(); }),
     ).subscribe({
       next: (result) => {
-        if (!this.documents.hasCurrentContent(version) ||
+        if (!this.modelOperationCurrent(context) ||
             (save && !this.documents.replacePartFeatures(proposed.features, version))) {
-          this.stopWaiting('The part changed during the build. Try again with the current history.');
-          // An unchanged modeling signature can still belong to a newer metadata snapshot.
+          this.busy.set(false);
+          if (this.documents.snapshot().scope === this.scope) {
+            this.message.set('The part changed during the build. Try again with the current history.');
+          }
           this.attemptedSignature = undefined;
           return;
         }
@@ -797,7 +865,7 @@ export class SolidWorkspace {
         this.acceptModel(request, result);
       },
       error: (error) => {
-        if (this.documents.hasCurrentContent(version)) {
+        if (this.modelOperationCurrent(context)) {
           (save ? this.error : this.regenerationError).set(error.message);
         } else {
           this.attemptedSignature = undefined;
@@ -852,6 +920,15 @@ export class SolidWorkspace {
     this.edgeId = '';
     this.busy.set(false);
   }
+
+  private modelOperationContext(): ModelOperationContext {
+    return { version: this.documents.snapshot(), sketchSession: this.sketchEdit.generation };
+  }
+
+  private modelOperationCurrent({ version, sketchSession }: ModelOperationContext) {
+    return version.scope === this.scope && this.documents.hasCurrentContent(version) &&
+      this.modelVisible() && !this.sketchEdit.current() && this.sketchEdit.generation === sketchSession;
+  }
   async saveProject() {
     if (!this.project.active() || this.project.saving()) return;
     try {
@@ -886,35 +963,75 @@ export class SolidWorkspace {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
     input.value = '';
-    if (!file || this.busy() || !this.canStartSketch()) return;
+    const context = this.modelOperationContext();
+    if (!file || !this.idle() || !this.canStartSketch() || !this.modelOperationCurrent(context)) return;
     if (!/\.dxf$/i.test(file.name) || file.size > 5 * 1024 * 1024) {
       this.error.set('Choose an ASCII DXF file up to 5 MiB.');
       return;
     }
-    const version = this.documents.snapshot();
-    this.busy.set(true);
     this.error.set('');
+    this.pendingDxfImport.set({ file, context });
+    this.showPlanePicker();
+  }
+
+  private clearDxfImport() {
+    if (!this.pendingDxfImport()) return;
+    this.pendingDxfImport.set(null);
+    this.cancelDxfImport.next();
+  }
+
+  private closeDxfPicker() {
+    if (this.workspaceState.mode() === 'select-sketch-plane' && !this.sketchEdit.current()) this.returnToModel();
+    else this.clearDxfImport();
+  }
+
+  private loadDxf({ file, context }: PendingDxfImport, plane: WorkPlane) {
+    if (!this.modelOperationCurrent(context)) {
+      this.closeDxfPicker();
+      this.error.set('The part changed. Select the DXF file again.');
+      return;
+    }
+    this.busy.set(true);
     this.http.post<Sketch>('/api/v1/drawings/import-dxf', file, {
       headers: { 'Content-Type': 'application/dxf' },
     }).pipe(
       trackLoading(this.loading, {
         scope: 'solid', type: 'dxf-import', variant: 'sketch',
         message: 'Importing DXF as a separate sketch…', blocking: true,
-      }, () => this.stopWaiting('Stopped waiting for the DXF import.')),
+      }, () => {
+        this.returnToModel();
+        this.stopWaiting('Stopped waiting for the DXF import.');
+      }),
+      takeUntil(this.cancelDxfImport),
       takeUntilDestroyed(this.destroy),
+      finalize(() => this.busy.set(false)),
     ).subscribe({
       next: (sketch) => {
-        this.busy.set(false);
-        if (!this.documents.hasCurrentContent(version)) return;
-        this.openNewSketch(file.name.replace(/\.dxf$/i, '').trim().slice(0, 120) || 'DXF sketch', sketch);
+        if (!this.modelOperationCurrent(context)) {
+          this.closeDxfPicker();
+          return;
+        }
+        try {
+          const placed = placeLocalDxf(sketch, plane, context.version.document?.units);
+          this.pendingDxfImport.set(null);
+          this.openNewSketch(plane, dxfImportName(file), placed);
+          this.message.set(dxfImportMessage(placed));
+        } catch (error) {
+          this.returnToModel();
+          this.error.set(error instanceof Error ? error.message : 'Could not place the DXF drawing.');
+        }
       },
-      error: (error) => this.onError(error, 'Could not import the DXF sketch.'),
+      error: (error) => {
+        if (this.modelOperationCurrent(context)) this.onError(error, 'Could not import the DXF sketch.');
+        this.closeDxfPicker();
+      },
     });
   }
 
   protected exportSketchDxf() {
+    const context = this.modelOperationContext();
     const drawing = this.documents.drawing();
-    if (!drawing?.sketch.units || this.busy()) return;
+    if (!drawing?.sketch.units || !this.idle() || !this.modelOperationCurrent(context)) return;
     this.busy.set(true);
     this.error.set('');
     this.http.post('/api/v1/drawings/export-dxf', drawing.sketch, { responseType: 'blob' }).pipe(
@@ -925,11 +1042,14 @@ export class SolidWorkspace {
     ).subscribe({
       next: (blob) => {
         this.busy.set(false);
-        if (this.documents.snapshot().scope !== this.scope) return;
+        if (!this.modelOperationCurrent(context) || this.sketch() !== drawing.sketch) return;
         downloadBlob(blob, drawing.name + '.dxf');
-        this.message.set('DXF exported from ' + drawing.name + '.');
+        this.message.set(localDxfExport);
       },
-      error: (error) => this.onError(error, 'Could not export the selected sketch.'),
+      error: (error) => {
+        this.busy.set(false);
+        if (this.modelOperationCurrent(context)) this.onError(error, 'Could not export the selected sketch.');
+      },
     });
   }
 
@@ -958,7 +1078,8 @@ export class SolidWorkspace {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
     input.value = '';
-    if (!file || this.busy()) return;
+    const context = this.modelOperationContext();
+    if (!file || this.busy() || !this.modelOperationCurrent(context)) return;
     this.busy.set(true);
     this.error.set('');
     this.http
@@ -979,14 +1100,22 @@ export class SolidWorkspace {
       )
       .subscribe({
         next: (result) => {
+          if (!this.modelOperationCurrent(context)) {
+            this.busy.set(false);
+            return;
+          }
           this.display(result);
           this.message.set('STEP solid loaded in millimeters.');
         },
-        error: (error) => this.onError(error, 'Could not open the STEP file.'),
+        error: (error) => {
+          this.busy.set(false);
+          if (this.modelOperationCurrent(context)) this.onError(error, 'Could not open the STEP file.');
+        },
       });
   }
   exportStep() {
-    if (this.busy() || !this.modelCurrent() || !this.features().length) return;
+    const context = this.modelOperationContext();
+    if (!this.canExportStep() || !this.modelOperationCurrent(context)) return;
     const request = this.currentRequest();
     if (!request) return;
     this.busy.set(true);
@@ -1004,11 +1133,15 @@ export class SolidWorkspace {
       )
       .subscribe({
         next: (blob) => {
-          downloadBlob(blob, 't360-model.step');
           this.busy.set(false);
+          if (!this.modelOperationCurrent(context) || !this.modelCurrent()) return;
+          downloadBlob(blob, 't360-model.step');
           this.message.set('STEP exported.');
         },
-        error: (error) => this.onError(error, 'Could not write the STEP file.'),
+        error: (error) => {
+          this.busy.set(false);
+          if (this.modelOperationCurrent(context)) this.onError(error, 'Could not write the STEP file.');
+        },
       });
   }
   private stopWaiting(message: string) {

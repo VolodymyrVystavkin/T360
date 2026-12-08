@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, TypeAdapter, model_validator
 
-from app.dxf.models import Point, Sketch, StrictModel, UNITS
+from app.dxf.models import Point, Sketch, StrictModel, UNITS, XYSketch
 
 Identifier = Annotated[str, Field(min_length=1, max_length=100)]
 Vector = tuple[float, float, float]
@@ -33,7 +33,7 @@ class Revolution(FeatureBase):
     @model_validator(mode='after')
     def finite_axis(self):
         if self.axis[0] == self.axis[1] or any(abs(v) > 1e9 for p in self.axis for v in p):
-            raise ValueError('Choose two distinct XY points within the drawing limits for the revolve axis')
+            raise ValueError('Choose two distinct sketch-local points within the drawing limits for the revolve axis')
         return self
 
 
@@ -100,7 +100,7 @@ def validate_owned_features(features, sketch_ids, display_id=None):
 
 
 class ModelRequest(StrictModel):
-    sketch: Sketch
+    sketch: XYSketch
     features: list[SolidFeature] = Field(min_length=1, max_length=MAX_PART_FEATURES)
     display_id: Identifier | None = None
 

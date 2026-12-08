@@ -10,7 +10,7 @@
           <span class="muted">Geometry layer · drawing units</span>
         </div>
         <p class="muted provenance">
-          {{ cad.analysisDrawing()?.name || 'Unavailable source sketch' }} · revision {{ d.extraction.revision }} ·
+          {{ cad.analysisDrawing()?.name || 'Unavailable source sketch' }} · {{ d.extraction.plane ?? 'XY' }} plane · revision {{ d.extraction.revision }} ·
           {{ d.extraction.units || 'UNSPECIFIED UNITS' }}
         </p>
         <details class="help">
@@ -21,7 +21,8 @@
           </p>
           <p>
             Choose a measurement row for each feature. Radius, diameter, perimeter and projected
-            dimensions have different engineering meanings. Geometry alone supplies no manufacturing
+            dimensions have different engineering meanings. Width and height use sketch-local U and V.
+            Geometry alone supplies no manufacturing
             tolerance. Tolerance fields use the drawing units.
           </p>
         </details>

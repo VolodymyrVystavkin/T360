@@ -454,7 +454,7 @@ describe('T360 application routing', () => {
     } satisfies Project;
     const url = `${projectsPath}/${saved.id}`;
     const open = TestBed.inject(ProjectWorkspace).open(saved.id);
-    (await nextRequest(url + '?payload_version=2')).flush(saved);
+    (await nextRequest(url + '?payload_version=3')).flush(saved);
     await open;
     await fixture.whenStable();
     const openSketch = () => button(root.querySelector('workbench-header')!, 'Open Sketch').click();
@@ -549,7 +549,7 @@ describe('T360 application routing', () => {
       return control;
     });
     open.click();
-    (await nextRequest(projectsPath + '/saved-plate?payload_version=2')).flush(saved);
+    (await nextRequest(projectsPath + '/saved-plate?payload_version=3')).flush(saved);
     (await nextRequest(studyUrl)).flush([]);
     await fixture.whenStable();
     expect(router.url).toBe('/projects');

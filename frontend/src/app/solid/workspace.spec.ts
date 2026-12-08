@@ -7,6 +7,7 @@ import { WorkspaceStorage } from '../core/workspace-storage';
 import type { SketchConstraint } from '../dxf/constraint-types';
 import { emptySketch, newEntity } from '../dxf/model';
 import { SketchEditor } from '../dxf/sketch-editor';
+import { SketchEditSession } from '../dxf/sketch-edit-session';
 import { LoadingService } from '../loading/loading.service';
 import { ModelResult, type SolidFeature } from './model';
 import type { PartModelRequest } from './part-model';
@@ -70,6 +71,90 @@ describe('3D workspace loading', () => {
     expect(loading()).toBeNull();
     http.verify();
   });
+
+  it('ignores a delayed STEP import after a new sketch is opened and canceled', async () => {
+    TestBed.configureTestingModule({
+      imports: [SolidWorkspace],
+      providers: [provideHttpClient(), provideHttpClientTesting(),
+        { provide: SOLID_VIEWPORT_RENDERER, useValue: () => { throw new Error('No WebGL in jsdom'); } }],
+    });
+    const storage = TestBed.inject(WorkspaceStorage);
+    storage.useAccount('import-scope');
+    const documents = TestBed.inject(CadDocumentStore);
+    const fixture = TestBed.createComponent(SolidWorkspace);
+    const workspace = fixture.componentInstance;
+    const http = TestBed.inject(HttpTestingController);
+    fixture.detectChanges();
+    const base = documents.snapshot();
+    const file = new File(['STEP data'], 'pending.step');
+    workspace.importStep({ target: { files: [file] } } as unknown as Event);
+    const request = http.expectOne('/api/v1/solids/import-step');
+    expect(workspace.busy()).toBe(true);
+
+    fixture.componentRef.setInput('entry', { mode: 'sketch' });
+    await fixture.whenStable();
+    expect(fixture.nativeElement.querySelector('main').dataset.mode).toBe('sketch');
+    const editor: SketchEditor = fixture.debugElement.query(By.directive(SketchEditor)).componentInstance;
+    editor.cancelSketch();
+    await fixture.whenStable();
+    expect(fixture.nativeElement.querySelector('main').dataset.mode).toBe('model');
+    expect(documents.snapshot()).toBe(base);
+    request.flush({
+      drawing_id: null, revision: null, kernel: 'Open CASCADE', unit: 'mm',
+      features: [], display_id: 'obsolete-step', tessellation_tolerance: 0.1, faces: [], edges: [],
+    });
+    expect(workspace.model()).toBeNull();
+    expect(workspace.busy()).toBe(false);
+    http.verify();
+  });
+});
+
+it('requires an explicit DXF plane, cancels an upload, and preserves first-drawing unspecified units', async () => {
+  TestBed.configureTestingModule({
+    imports: [SolidWorkspace],
+    providers: [provideHttpClient(), provideHttpClientTesting(),
+      { provide: SOLID_VIEWPORT_RENDERER, useValue: () => { throw new Error('No WebGL in jsdom'); } }],
+  });
+  TestBed.inject(WorkspaceStorage).useAccount('dxf-scope');
+  const documents = TestBed.inject(CadDocumentStore);
+  const fixture = TestBed.createComponent(SolidWorkspace);
+  const http = TestBed.inject(HttpTestingController);
+  const root: HTMLElement = fixture.nativeElement;
+  fixture.detectChanges();
+  const input = root.querySelector<HTMLInputElement>('.model-pane input[accept=".dxf"]')!;
+  Object.defineProperty(input, 'files', { value: [new File(['DXF'], 'planar.dxf')] });
+  const choose = () => {
+    input.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect(root.querySelector('.sketch-plane-picker h2')?.textContent).toContain('DXF destination');
+    http.expectNone('/api/v1/drawings/import-dxf');
+    const picker = root.querySelector('.sketch-plane-picker')!;
+    const buttons = picker.querySelectorAll<HTMLButtonElement>('button');
+    expect(buttons[1].disabled && buttons[2].disabled).toBe(true);
+    buttons[0].click();
+    fixture.detectChanges();
+    return http.expectOne('/api/v1/drawings/import-dxf');
+  };
+
+  const pending = choose();
+  root.querySelector<HTMLButtonElement>('.sketch-plane-picker button:last-of-type')!.click();
+  expect(pending.cancelled).toBe(true);
+  expect(documents.document()).toBeNull();
+  const imported = choose();
+  const sketch = emptySketch('XY', null);
+  const circle = newEntity('circle', [[5, 10]], 3);
+  imported.flush({ ...sketch, entities: [circle] });
+  await fixture.whenStable();
+  expect(documents.document()).toBeNull();
+  root.querySelector<HTMLButtonElement>('.sketch-pane [data-command="finish"]')!.click();
+  await fixture.whenStable();
+  const review = http.expectOne('/api/v1/geometry/inspect');
+  review.flush({ features: [], warnings: [] });
+  expect(documents.document()?.units).toBeNull();
+  expect(documents.drawing()?.sketch).toMatchObject({
+    units: null, edit_state: 'finished', entities: [circle], drawing_id: sketch.drawing_id,
+  });
+  http.verify();
 });
 
 it('opens the existing feature form from the Model ribbon and sends its ordered recipe and source', async () => {
@@ -181,6 +266,69 @@ it('commits feature recipes only after a successful build of the current documen
   http.verify();
 });
 
+it('rejects a late preview after either project or account changes with identical saved revisions', () => {
+  TestBed.configureTestingModule({
+    imports: [SolidWorkspace],
+    providers: [provideHttpClient(), provideHttpClientTesting()],
+  });
+  const storage = TestBed.inject(WorkspaceStorage);
+  const documents = TestBed.inject(CadDocumentStore);
+  const http = TestBed.inject(HttpTestingController);
+  storage.useAccount('preview-owner');
+  storage.useProject('original-project');
+  const sketch = emptySketch();
+  documents.replaceSketch({ name: 'Shared sketch', sketch });
+  const base = documents.snapshot();
+  const recipe: SolidFeature = { id: 'pad', kind: 'extrude', boundary_id: 'outline', depth: 3, hole_ids: [] };
+  const features = [{ sketch_id: sketch.drawing_id, recipe }];
+  for (const changeScope of [() => storage.useProject('other-project'), () => storage.useAccount('other-owner')]) {
+    const fixture = TestBed.createComponent(SolidWorkspace);
+    const workspace = fixture.componentInstance;
+    workspace.build(features, recipe.id, true);
+    const pending = http.expectOne('/api/v1/solids/model');
+    expect(workspace.busy()).toBe(true);
+    changeScope();
+    documents.load(base);
+    expect(documents.document()?.revision).toBe(base.document?.revision);
+    pending.flush(solidResult(pending.request.body));
+    expect(documents.partFeatures()).toEqual([]);
+    expect(workspace.model()).toBeNull();
+    expect(workspace.busy()).toBe(false);
+    fixture.destroy();
+  }
+  http.verify();
+});
+
+it('defaults a new document to its final feature even when the previous document shares feature IDs', () => {
+  TestBed.configureTestingModule({
+    imports: [SolidWorkspace],
+    providers: [provideHttpClient(), provideHttpClientTesting(),
+      { provide: SOLID_VIEWPORT_RENDERER, useValue: () => { throw new Error('No WebGL in jsdom'); } }],
+  });
+  TestBed.inject(WorkspaceStorage).useAccount('display-scope');
+  const documents = TestBed.inject(CadDocumentStore);
+  const http = TestBed.inject(HttpTestingController);
+  documents.replaceSketch({ name: 'Shared sketch', sketch: emptySketch() }, documents.snapshot(),
+    ['first', 'last'].map((id) => ({ id, kind: 'extrude', boundary_id: 'outline', depth: 3, hole_ids: [] })));
+  const fixture = TestBed.createComponent(SolidWorkspace);
+  const workspace = fixture.componentInstance;
+  fixture.detectChanges();
+  const opening = http.expectOne('/api/v1/solids/model');
+  expect(opening.request.body.display_id).toBe('last');
+  opening.flush(solidResult(opening.request.body));
+  workspace.build(workspace.partFeatures(), 'first');
+  const first = http.expectOne('/api/v1/solids/model');
+  first.flush(solidResult(first.request.body));
+  expect(workspace.model()?.display_id).toBe('first');
+
+  documents.load({ document: { ...documents.document()!, document_id: 'new-part' } });
+  fixture.detectChanges();
+  const independent = http.expectOne('/api/v1/solids/model');
+  expect(independent.request.body.display_id).toBe('last');
+  independent.flush(solidResult(independent.request.body));
+  http.verify();
+});
+
 it('keeps the last solid after a failed sketch replay and allows sketch cancellation and retry', async () => {
   localStorage.clear();
   await TestBed.configureTestingModule({
@@ -253,6 +401,8 @@ it('keeps the last solid after a failed sketch replay and allows sketch cancella
   expect(mode()).toBe('sketch');
   expect(documents.snapshot()).toBe(committed);
   expect(workspace.model()).toEqual(lastGood);
+  workspace.exportStep();
+  http.expectNone('/api/v1/solids/export-step');
   expect(root.querySelector('.sketch-pane [role="alert"]')?.textContent).toContain('Extrude 1 (Driven plate)');
   command('cancel').click();
   await fixture.whenStable();
@@ -269,13 +419,36 @@ it('keeps the last solid after a failed sketch replay and allows sketch cancella
   expect(documents.drawing()?.sketch.entities[0].points[1]).toEqual([50, 0]);
   expect(workspace.model()).toEqual(regenerated);
   const updated = documents.snapshot();
+  workspace.exportStep();
+  const staleExport = http.expectOne('/api/v1/solids/export-step');
+  documents.load(updated);
+  staleExport.flush(new Blob(['obsolete STEP']));
+  expect(workspace.message()).not.toBe('STEP exported.');
+  expect(workspace.busy()).toBe(false);
+  await fixture.whenStable();
+  inspect();
 
   const canceled = await propose(52, 50);
   command('cancel').click();
   await fixture.whenStable();
   expect(canceled.cancelled).toBe(true);
-  expect(documents.snapshot()).toBe(updated);
+  expect(documents.snapshot().document).toEqual(updated.document);
   expect(workspace.model()).toEqual(regenerated);
+
+  const delayed = await propose(53, 50);
+  const working = fixture.debugElement.injector.get(SketchEditSession).current()!.working;
+  const staged = working.snapshot();
+  working.editSketchById(sketch.drawing_id, (draft) => { draft.entities[0].points[1][0] = 51; });
+  working.restore(staged);
+  delayed.flush({ detail: { code: 'invalid_boundary', feature_id: feature.id, sketch_id: sketch.drawing_id,
+    message: 'Error from an older edit.' } }, { status: 422, statusText: 'Invalid profile' });
+  await fixture.whenStable();
+  const failure = root.querySelector('.sketch-pane [role="alert"]')?.textContent;
+  expect(failure).toContain('changed during validation');
+  expect(failure).not.toContain('older edit');
+  expect(workspace.model()).toEqual(regenerated);
+  command('cancel').click();
+  await fixture.whenStable();
 
   command('start-sketch').click();
   fixture.detectChanges();
@@ -290,6 +463,52 @@ it('keeps the last solid after a failed sketch replay and allows sketch cancella
   inspect();
   http.expectNone('/api/v1/solids/model');
   http.verify();
+});
+
+it('uses a stored non-XY plane for a camera-only entry and stages only the chosen XY sketch', async () => {
+  TestBed.configureTestingModule({
+    imports: [SolidWorkspace],
+    providers: [
+      provideHttpClient(), provideHttpClientTesting(),
+      { provide: SOLID_VIEWPORT_RENDERER, useValue: () => { throw new Error('No WebGL in jsdom'); } },
+    ],
+  });
+  TestBed.inject(WorkspaceStorage).useAccount('plane-selection-test');
+  const documents = TestBed.inject(CadDocumentStore);
+  documents.assignPartUnits('cm');
+  const side = documents.createSketch({ plane: 'YZ' })!;
+  const committed = documents.snapshot();
+  const fixture = TestBed.createComponent(SolidWorkspace);
+  fixture.componentRef.setInput('entry', { mode: 'sketch', sketchId: side });
+  fixture.detectChanges();
+  await fixture.whenStable();
+  const root = fixture.nativeElement as HTMLElement;
+  const mode = () => root.querySelector('main')?.dataset['mode'];
+  const picker = () => root.querySelector<HTMLElement>('.sketch-plane-picker')!;
+  const chosen = () => picker().querySelector('[aria-pressed="true"]')?.textContent?.trim();
+  expect(mode()).toBe('select-sketch-plane');
+  expect(chosen()).toBe('YZ Plane');
+  expect(documents.snapshot()).toBe(committed);
+  expect(root.querySelector('t360-sketch-editor')).toBeNull();
+
+  const origin = root.querySelector<HTMLDetailsElement>('t360-model-browser details')!;
+  origin.open = true;
+  origin.querySelectorAll('button')[1].click();
+  fixture.detectChanges();
+  expect(chosen()).toBe('XZ Plane');
+  expect(documents.snapshot()).toBe(committed);
+
+  picker().querySelector<HTMLButtonElement>('.primary')!.click();
+  await fixture.whenStable();
+  expect(mode()).toBe('sketch');
+  expect(root.querySelector('solid-viewport .canvas')?.getAttribute('aria-label')).toBe('XY sketch viewport');
+  expect(documents.snapshot()).toBe(committed);
+  root.querySelector<HTMLButtonElement>('[data-command="finish"]')!.click();
+  await fixture.whenStable();
+  expect(mode()).toBe('model');
+  expect(documents.sketches().map(({ sketch }) => [sketch.plane, sketch.units])).toEqual([['YZ', 'cm'], ['XY', 'cm']]);
+  expect(documents.getSketch(side)?.sketch).toBe(committed.document!.sketches[0].sketch);
+  TestBed.inject(HttpTestingController).verify();
 });
 
 it('retains a preview across annotation-only edits and rebuilds for geometry or scope changes', async () => {
@@ -341,6 +560,19 @@ it('retains a preview across annotation-only edits and rebuilds for geometry or 
   second.destroy();
 
   const sameGeometry = documents.snapshot();
+  const rotated = structuredClone(sameGeometry.document!);
+  rotated.sketches[0].sketch.plane = 'XZ';
+  documents.load({ document: rotated });
+  const rotatedWorkspace = TestBed.createComponent(SolidWorkspace);
+  rotatedWorkspace.detectChanges();
+  http.expectNone('/api/v1/geometry/inspect');
+  const changedPlane = http.expectOne('/api/v1/solids/model');
+  expect(changedPlane.request.body.sketches[0]).toMatchObject({
+    plane: 'XZ', revision: changed.request.body.sketches[0].revision,
+  });
+  changedPlane.flush(solidResult(changedPlane.request.body, 15_000));
+  rotatedWorkspace.destroy();
+
   storage.useProject('other-project');
   documents.load(sameGeometry);
   const third = TestBed.createComponent(SolidWorkspace);

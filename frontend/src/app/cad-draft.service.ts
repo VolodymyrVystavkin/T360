@@ -1,11 +1,13 @@
 import { computed, Injectable, inject, linkedSignal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
+import { map } from 'rxjs';
 import { AnalysisResult } from './analysis.service';
 import { Sketch, Entity } from './dxf/model';
 import type { Measurement } from './dxf/geometry-api';
 import { WorkspaceStorage } from './core/workspace-storage';
 import { CadDocumentStore } from './cad-document/store';
 import type { CadAnalysisDrawingSource } from './cad-document/release-one';
+import { xyWorkPlane, type WorkPlane } from './cad-document/work-plane';
 
 export interface CadFeature {
   id: string; entity_ids: string[]; source_handle: string | null; drawing_id: string;
@@ -14,7 +16,7 @@ export interface CadFeature {
   annotation_id: string | null; annotation_ids: string[]; displayed_value: string | null; source: 'geometry' | 'dimension';
   signature: string; status: string; geometry: Entity[];
 }
-export interface CadExtraction { drawing_id: string; revision: number; units: string | null; features: CadFeature[]; warnings: string[] }
+export interface CadExtraction { drawing_id: string; revision: number; plane?: WorkPlane; units: string | null; features: CadFeature[]; warnings: string[] }
 export interface CadRow { feature: CadFeature; selected: boolean; name: string; plus: number | null;
   minus: number | null; coefficient: number; reviewed: boolean; removed: boolean; changed: boolean }
 export interface CadDraft { extraction: CadExtraction; rows: CadRow[]; relationship: string;
@@ -47,9 +49,17 @@ export class CadDraftService {
 
   stale() {
     const draft = this.draft(), sketch = this.analysisDrawing()?.sketch;
-    return !!draft && (!sketch || draft.extraction.revision !== sketch.revision);
+    return !!draft && (!sketch || draft.extraction.revision !== sketch.revision ||
+      (draft.extraction.plane ?? xyWorkPlane) !== sketch.plane);
   }
-  extract(sketch: Sketch) { return this.http.post<CadExtraction>('/api/v1/analysis/import-drawing', sketch); }
+  extract(sketch: Sketch) {
+    return this.http.post<CadExtraction>('/api/v1/analysis/import-drawing', sketch).pipe(map((result) => {
+      if (result.drawing_id !== sketch.drawing_id || result.revision !== sketch.revision) {
+        throw new Error('Refresh the extraction from the current source sketch.');
+      }
+      return { ...result, plane: sketch.plane };
+    }));
+  }
   merge(extraction: CadExtraction) {
     extraction = structuredClone(extraction);
     const active = this.draft();

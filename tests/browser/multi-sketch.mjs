@@ -173,7 +173,7 @@ await withChromium(origin, async ({ page, cdp, check, go, click, focus, text, pr
     await text(name);
     await click(tree, 'Apply name');
     await check(name + ' in the sketch browser', (selector, name) =>
-      [...document.querySelectorAll(selector + ' button.tree-row[aria-pressed="true"]')].some((row) =>
+      [...document.querySelectorAll(selector + ' button[data-sketch-id][aria-pressed="true"]')].some((row) =>
         row.textContent.trim() === name), tree, name);
   }
   const selectSketch = (name) => click(tree, name);
@@ -317,7 +317,7 @@ await withChromium(origin, async ({ page, cdp, check, go, click, focus, text, pr
   await finish();
   await rename('Reference line');
   const sketchCount = (count) => check(count + ' committed sketch rows', (selector, count) =>
-    document.querySelectorAll(selector + ' .tree-row[aria-pressed]').length === count, tree, count);
+    document.querySelectorAll(selector + ' button[data-sketch-id]').length === count, tree, count);
   await sketchCount(3);
   await click(tree, 'Hide');
   await check('per-sketch visibility', () => window.cadProof.scene.getObjectByName('Committed sketches').children
@@ -412,6 +412,8 @@ await withChromium(origin, async ({ page, cdp, check, go, click, focus, text, pr
 
     const buildsBeforeDxf = modelRequests.length;
     await upload('solid-workspace input[accept=".dxf"]:not(t360-sketch-editor input)', dxf);
+    await mode('select-sketch-plane');
+    await click('.sketch-plane-picker', 'XY Plane');
     await mode('sketch');
     await click(sketchPane, 'Finish Sketch');
     await mode('model');

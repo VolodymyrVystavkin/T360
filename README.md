@@ -4,6 +4,8 @@ A full-stack engineering workspace built with **Angular 21 + Angular Material** 
 
 The engineering guidance is deterministic and based on calculation results. Sign in with a verified email to use CAD Workspace at `/cad` and save private multi-sketch parts, ordered 3D feature histories and tolerance studies in PostgreSQL. The existing viewport supports independent XY sketches and exact cross-sketch feature replay. [CAD workspace guide](docs/cad-workspaces.md) [Project compatibility and rollout](docs/accounts.md#project-compatibility-and-rollback)
 
+Version-3 projects and native part files preserve all three principal work planes. In CAD, select a saved XY, XZ or YZ feature in the Model Browser to display its exact solid and measurements. Standard builds offer XY sketch editing and aligned camera previews for XZ and YZ. [CAD workspace guide](docs/cad-workspaces.md) [Verification](docs/testing/step-08-verification.md#step-086-exact-backend-modeling)
+
 ## Run locally
 
 Prerequisites: Node.js 22.12+ (22 LTS recommended), npm 10+, Python 3.13, and Git. Docker Compose is optional. Angular's supported Node versions are documented at https://angular.dev/reference/versions.
@@ -62,11 +64,12 @@ node tests/browser/sketch-regeneration.mjs http://localhost:8080 http://localhos
 node tests/browser/multi-sketch.mjs http://localhost:8080 http://localhost:8025
 node tests/browser/step-07-hardening.mjs http://localhost:8080 http://localhost:8025
 node tests/browser/lazy-recovery.mjs http://localhost:8080 http://localhost:8025
+node tests/browser/step-08-persistence.mjs http://localhost:8080 http://localhost:8025
 ```
 
 The multi-sketch run checks cross-sketch holes, driving dimensions, failed rebuilds, save and reopen, and native JSON, DXF and STEP exchange. Supply a fourth argument ending in `.png` to capture the verified 1440 × 900 workspace.
 
-The hardening run verifies GD&T authoring and upgrades a legacy project with a historical study. Use `gdt` or `legacy` after the Mailpit URL to run one workflow. The lazy recovery run exercises missing bundles against the production Nginx configuration.
+The hardening run verifies GD&T authoring and upgrades a legacy project with a historical study. Use `gdt` or `legacy` after the Mailpit URL to run one workflow. The lazy recovery run exercises missing bundles against the production Nginx configuration. The STEP-08 persistence run covers v3 part import, save, format protection, reopen and export.
 
 Run the responsive review on the same disposable stack. It renders the requested desktop and touch viewports in Chromium and saves original PNGs and measured layout data. Run with `before` against the baseline build and `after` against the current build.
 

@@ -1,0 +1,52 @@
+{
+  "frames": {
+    "XY": {
+      "origin_mm": [0, 0, 0], "u": [1, 0, 0], "v": [0, 1, 0], "normal": [0, 0, 1],
+      "positive_extrusion_direction": [0, 0, 1]
+    },
+    "XZ": {
+      "origin_mm": [0, 0, 0], "u": [1, 0, 0], "v": [0, 0, 1], "normal": [0, -1, 0],
+      "positive_extrusion_direction": [0, -1, 0]
+    },
+    "YZ": {
+      "origin_mm": [0, 0, 0], "u": [0, 1, 0], "v": [0, 0, 1], "normal": [1, 0, 0],
+      "positive_extrusion_direction": [1, 0, 0]
+    }
+  },
+  "points": [
+    {
+      "name": "offset reference point", "unit": "mm", "local": [3, 4, 5],
+      "world_mm": {"XY": [3, 4, 5], "XZ": [3, -5, 4], "YZ": [5, 3, 4]}
+    },
+    {
+      "name": "planar reference point", "unit": "mm", "local": [3, 4],
+      "world_mm": {"XY": [3, 4, 0], "XZ": [3, 0, 4], "YZ": [0, 3, 4]}
+    },
+    {
+      "name": "signed fractional offsets", "unit": "mm", "local": [-2.5, 1.25, -0.5],
+      "world_mm": {"XY": [-2.5, 1.25, -0.5], "XZ": [-2.5, 0.5, 1.25], "YZ": [-0.5, -2.5, 1.25]}
+    },
+    {
+      "name": "large valid coordinates", "unit": "m", "local": [1000000000, -999999999.5, 70.25],
+      "world_mm": {
+        "XY": [1000000000000, -999999999500, 70250],
+        "XZ": [1000000000000, -70250, -999999999500],
+        "YZ": [70250, 1000000000000, -999999999500]
+      }
+    }
+  ],
+  "equivalent_points": {
+    "millimeters_per_unit": {"mm": 1, "cm": 10, "m": 1000, "in": 25.4, "ft": 304.8},
+    "local": {
+      "mm": [30.48, 60.96, 91.44],
+      "cm": [3.048, 6.096, 9.144],
+      "m": [0.03048, 0.06096, 0.09144],
+      "in": [1.2, 2.4, 3.6],
+      "ft": [0.1, 0.2, 0.3]
+    },
+    "world_mm": {
+      "XY": [30.48, 60.96, 91.44], "XZ": [30.48, -91.44, 60.96], "YZ": [91.44, 30.48, 60.96]
+    }
+  },
+  "render_origin_mm": [112.5, -53.25, 28]
+}

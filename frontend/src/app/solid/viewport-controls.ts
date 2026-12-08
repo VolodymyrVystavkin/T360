@@ -41,6 +41,7 @@ export interface SketchInput {
 /** Screen points use viewport-local CSS pixels and plane points use the sketch's drawing units. */
 export interface SketchViewport {
   readonly pixelsPerUnit: number;
+  readonly gridStep: number;
   attachSketch(input: SketchInput): () => void;
   setSketchTool(tool: SketchTool): void;
   drawActiveSketch(drawing: SketchDrawing | undefined): void;

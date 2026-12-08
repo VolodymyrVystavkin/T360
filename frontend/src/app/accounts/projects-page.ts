@@ -198,7 +198,10 @@ export class ProjectsPage implements OnInit {
 
   exportPart() {
     const document = this.part();
-    if (document) downloadText(JSON.stringify(partPayload(document)), document.name + '.t360-part.json', 'application/json');
+    if (document) {
+      const envelope = partPayload(document, this.workspace.partEnvelopeVersion());
+      downloadText(JSON.stringify(envelope), document.name + '.t360-part.json', 'application/json');
+    }
   }
 
   importPart(event: Event) {
@@ -215,7 +218,7 @@ export class ProjectsPage implements OnInit {
       const text = await file.text();
       if (this.documents.snapshot().scope !== scope) return;
       const part = readPartFile(JSON.parse(text));
-      if (!(await this.workspace.importPart(part.document))) return;
+      if (!(await this.workspace.importPart(part))) return;
       this.activeFields();
       this.notice.set('Part imported as a new project.');
       await this.refreshLists();

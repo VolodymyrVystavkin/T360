@@ -86,7 +86,7 @@ export class CadFeatures {
   source(row: CadRow) {
     const sketch = this.cad.getSketch(row.feature.drawing_id)?.sketch;
     if (
-      !sketch || sketch.revision !== row.feature.revision ||
+      !sketch || this.cad.stale() || sketch.revision !== row.feature.revision ||
       !row.feature.entity_ids.every((id) => sketch.entities.some((e) => e.id === id))
     ) {
       this.error.set(

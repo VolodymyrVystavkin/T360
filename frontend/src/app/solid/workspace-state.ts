@@ -1,5 +1,5 @@
 import { computed, linkedSignal, type Signal } from '@angular/core';
-import { xyWorkPlane, type WorkPlane } from '../cad-document/work-plane';
+import type { WorkPlane } from '../cad-document/work-plane';
 
 export interface CadWorkspaceEntry {
   readonly mode: 'model' | 'sketch';
@@ -9,28 +9,33 @@ export interface CadWorkspaceEntry {
 type CadWorkspaceView =
   | { mode: 'model' }
   | { mode: 'inspect' }
-  | { mode: 'select-sketch-plane' }
+  | { mode: 'select-sketch-plane'; preview?: WorkPlane }
   | { mode: 'sketch'; plane: WorkPlane }
   | { mode: 'feature-configuration' }
   | { mode: 'feature-preview' };
 
 export class CadWorkspaceState {
-  private readonly view = linkedSignal((): CadWorkspaceView => this.entry().mode === 'sketch'
-    ? { mode: 'sketch', plane: xyWorkPlane }
-    : { mode: 'model' });
+  private readonly view = linkedSignal<CadWorkspaceEntry, CadWorkspaceView>({
+    source: () => this.entry(),
+    computation: () => ({ mode: 'model' }),
+  });
   readonly mode = computed(() => this.view().mode);
   readonly sketchPlane = computed(() => {
     const view = this.view();
     return view.mode === 'sketch' ? view.plane : undefined;
   });
+  readonly previewPlane = computed(() => {
+    const view = this.view();
+    return view.mode === 'select-sketch-plane' ? view.preview : undefined;
+  });
 
   constructor(private readonly entry: Signal<CadWorkspaceEntry>) {}
 
-  selectSketchPlane() {
-    this.view.set({ mode: 'select-sketch-plane' });
+  selectSketchPlane(preview?: WorkPlane) {
+    this.view.set({ mode: 'select-sketch-plane', preview });
   }
 
-  openSketch(plane = this.sketchPlane() ?? xyWorkPlane) {
+  openSketch(plane: WorkPlane) {
     this.view.set({ mode: 'sketch', plane });
   }
 

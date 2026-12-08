@@ -1,6 +1,8 @@
 import { LineSegments, OrthographicCamera, PerspectiveCamera, Vector3 } from 'three';
+import planeFixture from '../../../../tests/fixtures/step-08-work-planes.json';
 import { EngineeringReferences } from './engineering-references';
 import { defaultViewportDisplay } from './viewport-display-settings';
+import { createPlaneRotation } from './work-plane-three';
 
 function references() {
   return new EngineeringReferences({
@@ -59,6 +61,38 @@ describe('Engineering references', () => {
       expect(end.getComponent(index)).toBeGreaterThan(0);
       expect(end.toArray().filter((value) => value === 0)).toHaveLength(2);
       expect(end.distanceTo(guides.axisTips[index].clone().add(origin))).toBeLessThan(1e-5);
+    }
+    guides.dispose();
+  });
+
+  it('swaps the grid frame without moving the origin, axes or local millimeter increments', () => {
+    const guides = references();
+    const origin = new Vector3(112.5, -53.25, 28);
+    const camera = topCamera();
+    const fixed = { ...defaultViewportDisplay, adaptiveSpacing: false };
+    for (const id of ['XZ', 'YZ', 'XY'] as const) {
+      const basis = planeFixture.frames[id];
+      const u = new Vector3().fromArray(basis.u);
+      const v = new Vector3().fromArray(basis.v);
+      const normal = new Vector3().fromArray(basis.normal);
+      const target = u.clone().multiplyScalar(25).addScaledVector(v, -30).sub(origin);
+      camera.position.copy(target).addScaledVector(normal, 100);
+      camera.quaternion.copy(createPlaneRotation(id));
+      guides.update(camera, target, origin, 600, fixed, id);
+      expect(guides.spacing).toEqual({ minor: 10, major: 50 });
+      for (const [name, spacing] of [['Minor grid', 10], ['Major grid', 50]] as const) {
+        const points = guidePoints(layer(guides, name), origin);
+        expect(points.length).toBeGreaterThan(0);
+        expect(points.every((point) => Math.abs(point.dot(normal)) < 1e-7)).toBe(true);
+        for (let index = 0; index < points.length; index += 2) {
+          const [start, end] = points.slice(index, index + 2);
+          const axis = start.dot(u) === end.dot(u) ? u : v;
+          expect(start.dot(axis) % spacing).toBeCloseTo(0, 7);
+        }
+      }
+      for (const name of ['X axis', 'Y axis', 'Z axis']) {
+        expect(guidePoints(layer(guides, name), origin)[0].toArray()).toEqual([0, 0, 0]);
+      }
     }
     guides.dispose();
   });

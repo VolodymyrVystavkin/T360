@@ -113,6 +113,37 @@ def plate_request(width=100, diameter=20, center=(50, 30), scale=1):
     return request
 
 
+@pytest.mark.parametrize('endpoint', ['model', 'export-step'])
+@pytest.mark.parametrize('plane,center,length', [('XZ', (50, 5), 60), ('YZ', (30, 5), 100)])
+def test_part_worker_replays_and_exports_the_selected_non_xy_hole(plane, center, length, endpoint):
+    request = plate_request(center=center, diameter=4)
+    request['sketches'][1]['plane'] = plane
+    request['display_id'] = 'cut'
+    result = client.post(f'/api/v1/solids/{endpoint}', json=request)
+    assert result.status_code == 200, result.text
+    if endpoint == 'export-step':
+        result = client.post('/api/v1/solids/import-step', content=result.content)
+        assert result.status_code == 200, result.text
+    else:
+        model = result.json()
+        assert model['display_id'] == 'cut'
+        assert model['source_sketches'] == [{'drawing_id': 'base', 'revision': 1}, {'drawing_id': 'drill', 'revision': 2}]
+        assert model['features'][-1]['sketch_id'] == 'drill'
+    body = result.json()['features'][-1]
+    assert body['volume'] == pytest.approx(60_000 - 4*pi*length, rel=1e-8, abs=1e-5)
+    assert body['minimum'] == pytest.approx([0, 0, 0], rel=0, abs=1e-7)
+    assert body['maximum'] == pytest.approx([100, 60, 10], rel=0, abs=1e-7)
+
+
+@pytest.mark.parametrize('endpoint', ['model', 'export-step'])
+@pytest.mark.parametrize('plane', ['XZ', 'YZ'])
+def test_legacy_model_request_keeps_the_xy_wire_contract(plane, endpoint):
+    request = {'sketch': {**sketch(), 'plane': plane}, 'features': [extrusion()]}
+    response = client.post(f'/api/v1/solids/{endpoint}', json=request)
+    assert response.status_code == 422, response.text
+    assert any(issue['loc'][-1] == 'plane' and issue['type'] == 'literal_error' for issue in response.json()['detail'])
+
+
 @pytest.mark.parametrize('width,diameter,volume', [
     (100, 20, 56858.407346), (120, 20, 68858.407346), (120, 30, 64931.416529),
 ])

@@ -21,6 +21,8 @@ import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
 import { CadDraftService } from '../cad-draft.service';
 import type { CadDocumentVersion } from '../cad-document/store';
+import { isWorkPlane } from '../cad-document/work-plane';
+import { dxfImportMessage, dxfImportName, localDxfExport, placeLocalDxf } from './dxf-exchange';
 import { activeFeatures, singleSketchDrawing, untitledDrawing } from '../cad-document/release-one';
 import { InlineLoader } from '../loading/inline-loader';
 import { trackLoading } from '../loading/loading-operation';
@@ -53,6 +55,7 @@ import {
   entitiesInWindow,
   findSnap,
   orthogonalPoint,
+  radialBoundsPoints,
   SnapCandidate,
   snapPriority,
 } from './snapping';
@@ -303,6 +306,11 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
   get canAssignUnits() {
     return this.canEdit && (!this.editSession?.current()?.sketchId || !this.sketch.units);
   }
+  private get canImportDxf() {
+    const draft = this.editSession?.current();
+    return !draft?.sketchId || (this.editSession!.hasCurrentBase() && !draft.base.document?.sketches
+      .some(({ sketch }) => sketch.drawing_id === draft.sketchId) && !this.sketch.entities.length);
+  }
   get ribbonState(): RibbonState {
     return {
       tool: this.tool,
@@ -321,7 +329,7 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
       canUndo: this.canUndo,
       canRedo: this.canRedo,
       hasUnits: !!this.sketch.units,
-      importInEditor: !this.editSession?.current()?.sketchId,
+      importInEditor: this.canImportDxf,
     };
   }
   ribbonAction(action: RibbonAction) {
@@ -565,6 +573,7 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
     this.cursor = [0, 0];
     this.skipClick = false;
     this.setTool('select');
+    if (this.sketch.import_report) this.message = dxfImportMessage(this.sketch);
     this.modelChanged();
     this.resumeDrawing();
     this.render();
@@ -664,6 +673,7 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
 
   async finishSketch() {
     if (!this.validateSketch('finishing')) return;
+    const plane = this.sketch.plane;
     if (this.editSession?.current()?.sketchId) {
       if (!(await this.publishSketch(true))) return;
     } else {
@@ -672,7 +682,7 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
     }
     this.setTool('select');
     this.modelChanged();
-    this.message = 'Sketch finished on XY. Select Edit Sketch to change geometry.';
+    this.message = `Sketch finished on ${plane}. Select Edit Sketch to change geometry.`;
     this.sketchFinished.emit();
   }
 
@@ -701,9 +711,12 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
     const session = this.editSession!;
     const current = session.current();
     const stale = 'The CAD document changed during editing. Cancel Sketch and reopen it to continue.';
+    const changed = 'The sketch or CAD document changed during validation. Review the current edit before retrying.';
+    let candidate: SketchEditCandidate | null = null;
     try {
       const proposed = session.prepare(finish);
       if (!proposed) throw new Error(stale);
+      candidate = proposed;
       this.busy = true;
       const check = this.constraints.length
         ? this.http.post<ConstraintResult>('/api/v1/sketches/solve', {
@@ -715,7 +728,10 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
           }))
         : of(undefined);
       const display = await firstValueFrom(check.pipe(
-        switchMap(() => this.validatePartEdit()?.(proposed) ?? of(undefined)),
+        switchMap(() => {
+          if (!proposed.isCurrent()) throw new Error(changed);
+          return this.validatePartEdit()?.(proposed) ?? of(undefined);
+        }),
         trackLoading(this.loading, {
           scope: 'sketch', type: 'sketch-commit', variant: 'sketch',
           message: 'Validating the sketch and its dependent features…', blocking: false,
@@ -723,13 +739,14 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
         takeUntil(this.sessionEnded),
         takeUntilDestroyed(this.destroyRef),
       ));
-      if (!proposed.commit()) throw new Error(stale);
+      if (!proposed.commit()) throw new Error(changed);
       display?.();
       return true;
     } catch (error) {
       if (!this.destroyRef.destroyed && current === session.current()) {
-        this.publishError = cadError(error as Parameters<typeof cadError>[0],
-          error instanceof Error ? error.message : 'Could not commit this sketch. Review its geometry and try again.');
+        this.publishError = candidate && !candidate.isCurrent() ? changed :
+          cadError(error as Parameters<typeof cadError>[0],
+            error instanceof Error ? error.message : 'Could not commit this sketch. Review its geometry and try again.');
       }
       return false;
     } finally {
@@ -750,7 +767,7 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
     this.finishErrors = [];
     this.setTool('select');
     this.modelChanged();
-    this.message = 'Editing sketch on XY.';
+    this.message = `Editing sketch on ${this.sketch.plane}.`;
   }
   private requireEditing() {
     if (this.canEdit) return true;
@@ -812,7 +829,9 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
     this.render();
   }
   world(point: Point, applySnap = true): Point | null {
-    let value = this.viewport()?.screenToPlane(point);
+    const viewport = this.viewport();
+    if (!viewport) return null;
+    let value = viewport.screenToPlane(point);
     if (!value) return null;
     const ortho = this.orthogonal && ['line', 'polyline'].includes(this.tool) && this.start;
     const hidden = this.hidden;
@@ -825,7 +844,7 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
             this.zoom,
             this.snapTolerance,
             this.gridSnap ? snapPriority : snapPriority.filter((k) => k !== 'grid'),
-            1,
+            viewport.gridStep,
             this.start && (this.tool === 'line' || this.tool === 'polyline')
               ? this.start
               : undefined,
@@ -1408,7 +1427,7 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
   fresh() {
     if (this.busy) return;
     const opened = this.transactions.drawing()
-      ? this.transactions.replace({ name: untitledDrawing, sketch: emptySketch() })
+      ? this.transactions.replace({ name: untitledDrawing, sketch: emptySketch(this.sketch.plane) })
       : this.transactions.createSketch(untitledDrawing);
     if (!opened) return;
     this.drawingPoints = [];
@@ -1435,6 +1454,7 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
     ]);
     border.closed = true;
     const sketch = normalizeSketch({
+      plane: this.sketch.plane,
       units: 'mm',
       entities: [
         border,
@@ -1467,11 +1487,8 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
       maximum[1] = Math.max(maximum[1], y);
     };
     for (const item of sketch.entities) {
-      if (item.type === 'circle' || item.type === 'arc') {
-        const [[x, y]] = item.points;
-        add(x - item.radius, y - item.radius);
-        add(x + item.radius, y + item.radius);
-      } else for (const [x, y] of item.points) add(x, y);
+      const points = item.type === 'circle' || item.type === 'arc' ? radialBoundsPoints(item) : item.points;
+      for (const [x, y] of points) add(x, y);
     }
     for (const annotation of sketch.annotations) {
       const [left, top, right, bottom] = textBounds(annotation);
@@ -1740,16 +1757,19 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
     this.modelChanged();
   }
   importFile(event: Event) {
-    if (this.busy) return;
     const input = event.target as HTMLInputElement,
       file = input.files?.[0];
-    if (!file) return;
+    input.value = '';
+    if (!file || this.busy || !this.canImportDxf) return;
     if (!file.name.toLowerCase().endsWith('.dxf') || file.size > 5 * 1024 * 1024) {
       this.message = 'Choose a DXF file up to 5 MB.';
-      input.value = '';
       return;
     }
     const version = this.transactions.version();
+    const current = () => this.transactions.isCurrent(version) &&
+      (!this.editSession || this.editSession.hasCurrentBase());
+    const plane = this.sketch.plane;
+    const partUnits = this.editSession?.current()?.base.document?.units;
     this.busy = true;
     this.http
       .post<Sketch>('/api/v1/drawings/import-dxf', file, {
@@ -1772,20 +1792,20 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
       )
       .subscribe({
         next: (sketch) => {
-          const drawing = normalizeSketch({
-            ...sketch,
-            entities: sketch.entities.map((e) => ({ ...entity(e.type, e.points), ...e })),
-          });
-          if (!this.openSketch(drawing, file.name.replace(/\.dxf$/i, ''), version)) return;
-          this.message = !sketch.entities.length
-            ? sketch.warnings[0] || 'This DXF contains no editable geometry.'
-            : sketch.units
-              ? 'DXF imported. Review interchange warnings.'
-              : 'Units are unspecified. Choose drawing units before exporting.';
+          this.busy = false;
+          this.changeDetector.markForCheck();
+          if (!current()) return;
+          try {
+            const drawing = placeLocalDxf(sketch, plane, partUnits);
+            if (this.openSketch(drawing, dxfImportName(file), version)) this.message = dxfImportMessage(drawing);
+          } catch (error) {
+            this.message = error instanceof Error ? error.message : 'Could not place the DXF drawing.';
+          }
         },
         error: (error) => {
           this.changeDetector.markForCheck();
           this.busy = false;
+          if (!current()) return;
           this.message =
             error.status === 0
               ? 'Cannot reach the DXF service. Start or rebuild the backend and try again.'
@@ -1796,19 +1816,23 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
                   : 'Import failed. Use a supported ASCII 2D DXF (maximum 5 MB).';
         },
       });
-    input.value = '';
   }
   private openSketch(sketch: Sketch, name: string, version: CadDocumentVersion): boolean {
     this.busy = false;
     if (!this.transactions.isCurrent(version)) return false;
+    if (sketch.plane !== this.sketch.plane) {
+      this.message = `The file uses ${sketch.plane}. Start a sketch on that plane to import it.`;
+      return false;
+    }
     const session = this.editSession?.current();
     if (session?.sketchId) {
       if (session.base.document?.sketches.some(({ sketch }) => sketch.drawing_id === session.sketchId)) {
         this.message = 'Finish or cancel this edit, then start a new sketch to import geometry.';
         return false;
       }
-      if (sketch.units !== this.sketch.units) {
-        this.message = `Use a sketch in ${this.sketch.units ?? 'the part units'} to match this part.`;
+      const partUnits = session.base.document?.units;
+      if (partUnits && sketch.units !== partUnits) {
+        this.message = `Use a sketch in ${partUnits} to match this part.`;
         return false;
       }
       sketch = { ...sketch, drawing_id: session.sketchId, edit_state: 'editing' };
@@ -1908,6 +1932,11 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
       this.message = 'Resolve or delete orphan/invalid annotations before DXF export.';
       return;
     }
+    const version = this.transactions.version();
+    const current = () => this.transactions.isCurrent(version) &&
+      (!this.editSession || this.editSession.hasCurrentBase());
+    if (!current()) return;
+    const name = this.name;
     this.busy = true;
     this.http
       .post('/api/v1/drawings/export-dxf', this.sketch, { responseType: 'blob' })
@@ -1924,17 +1953,15 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
       .subscribe({
         next: (blob) => {
           this.changeDetector.markForCheck();
-          this.download(blob, `${this.name}.dxf`);
           this.busy = false;
-          this.message =
-            this.constraints.length || this.sketch.gdt?.length
-              ? 'DXF exported. Keep the native sketch for driving constraints and GD&T records.'
-              : 'DXF exported. Only supported sketch geometry is included.';
+          if (!current()) return;
+          this.download(blob, `${name}.dxf`);
+          this.message = localDxfExport;
         },
         error: () => {
           this.changeDetector.markForCheck();
           this.busy = false;
-          this.message = 'Export failed. Check geometry values and the backend connection.';
+          if (current()) this.message = 'Export failed. Check geometry values and the backend connection.';
         },
       });
   }
@@ -2009,6 +2036,10 @@ export class SketchEditor implements AfterViewInit, OnDestroy {
         return;
       }
       if (data.sketch.schema_version !== 1 || !Array.isArray(data.sketch.entities)) throw Error();
+      if (isWorkPlane(data.sketch.plane) && data.sketch.plane !== this.sketch.plane) {
+        this.message = `The saved sketch is on ${data.sketch.plane}. Restore a version on ${this.sketch.plane}.`;
+        return;
+      }
       const savedFeatures = data.sketch.drawing_id !== this.sketch.drawing_id
         ? activeFeatures(projectDrawing ? saved : base?.document ?? null)
         : undefined;

@@ -13,7 +13,8 @@ from .models import Sketch
 
 def worker(payload):
     try:
-        process = subprocess.run([sys.executable, str(Path(__file__).with_name('service.py'))],
+        process = subprocess.run([sys.executable, '-m', 'app.dxf.service'],
+                                 cwd=Path(__file__).resolve().parents[2],
                                  input=json.dumps(payload), capture_output=True, text=True, timeout=15)
         response = json.loads(process.stdout)
         if 'error' in response:
@@ -50,6 +51,7 @@ def validate_native(sketch: Sketch):
 
 @router.post('/export-dxf')
 def export_dxf(sketch: Sketch):
+    """Write exact sketch-local coordinates into a planar DXF drawing."""
     if not sketch.units:
         raise HTTPException(422, 'Assign drawing units before export.')
     if any(a.status != 'valid' for a in sketch.annotations):

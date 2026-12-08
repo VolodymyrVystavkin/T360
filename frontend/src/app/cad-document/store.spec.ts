@@ -145,9 +145,49 @@ describe('shared CAD document', () => {
 
     const before = store.snapshot();
     const wrong = structuredClone(before);
-    Reflect.set(wrong.document!.sketches[0].sketch, 'plane', 'XZ');
-    expect(() => store.load(wrong)).toThrow('XY sketch plane');
+    Reflect.set(wrong.document!.sketches[0].sketch, 'plane', 'ZX');
+    expect(() => store.load(wrong)).toThrow('supported sketch plane');
     expect(store.snapshot()).toBe(before);
+  });
+
+  it('preserves a plane-aware browser draft when an older client writes to the legacy key', () => {
+    const original = fromLegacyProject(legacyProject());
+    storage.write('t360-cad-document', original);
+    const id = store.createSketch({ plane: 'XZ' })!;
+    expect(store.getSketch(id)?.sketch).toMatchObject({ plane: 'XZ', units: 'in' });
+    expect(storage.read('t360-cad-document')).toEqual(original);
+    expect(storage.read('t360-cad-document-v3')).toEqual({ document: store.document() });
+    storage.write('t360-cad-document', { document: null });
+    const reopened = TestBed.runInInjectionContext(() => new CadDocumentStore());
+    expect(reopened.document()).toEqual(store.document());
+    expect(reopened.deleteSketch(id)).toBe(true);
+    expect(storage.read('t360-cad-document-v3')).toEqual({ document: reopened.document() });
+    storage.useAccount('other-account');
+    expect(reopened.document()).toBeNull();
+  });
+
+  it('retains planes and sketch-local references through duplicate, selection, visibility and rename', () => {
+    const base = normalizeSketch({ ...legacyProject().sketch!, plane: 'YZ' });
+    const id = store.createSketch({ sketch: base })!;
+    const copy = store.duplicateSketch(id)!;
+    const duplicated = store.getSketch(copy)!.sketch;
+    const newCircleId = duplicated.entities[1].id;
+    expect(newCircleId).not.toBe(base.entities[1].id);
+    expect(duplicated).toMatchObject({
+      plane: 'YZ', units: 'in', annotations: [{ refs: [newCircleId] }],
+      constraints: [{ refs: [{ entity_id: newCircleId }] }],
+      gdt: [{ entity_id: newCircleId }, { annotation_id: duplicated.annotations[0].id }],
+    });
+    expect(store.selectSketch(id)).toBe(true);
+    expect(store.renameSketch(id, 'Side profile')).toBe(true);
+    expect(store.setSketchVisible(id, false)).toBe(true);
+    const before = store.snapshot();
+    expect(store.getSketch(id)).toMatchObject({ name: 'Side profile', visible: false, sketch: { plane: 'YZ' } });
+    expect(() => store.editSketchById(id, (draft) => { draft.plane = 'XY'; })).toThrow('different work plane');
+    expect(() => store.replaceSketch({ name: 'Side profile', sketch: { ...base, plane: 'XZ' } }))
+      .toThrow('different work plane');
+    expect(store.snapshot()).toBe(before);
+    expect(() => toLegacyProject(store.snapshot())).toThrow('visible XY sketch');
   });
 
   it('ignores legacy solid history for a different drawing', () => {
@@ -185,7 +225,7 @@ describe('shared CAD document', () => {
     expect(reopened.document()).toEqual(document);
     expect(reopened.drawing()!.sketch.edit_state).toBe('finished');
     expect(reopened.features().map((feature) => feature.id)).toEqual(['plate-extrude', 'hole-cut']);
-    expect(() => toLegacyProject(reopened.snapshot())).toThrow('one sketch');
+    expect(() => toLegacyProject(reopened.snapshot())).toThrow('one visible XY sketch');
   });
 
   it('creates and selects three independent sketches without rebuilding the part history', () => {
@@ -229,7 +269,7 @@ describe('shared CAD document', () => {
     expect(renamed.sketch).toBe(original.sketch);
     expect(store.document()).toMatchObject({ document_id: 'part', name: before.name, units: 'in', revision: before.revision + 2 });
     expect(store.partFeatures()).toBe(before.features);
-    expect(() => toLegacyProject(store.snapshot())).toThrow('visible sketch');
+    expect(() => toLegacyProject(store.snapshot())).toThrow('visible XY sketch');
   });
 
   it('duplicates all native references while leaving dependent recipes on the source sketch', () => {
@@ -420,7 +460,7 @@ describe('shared CAD document', () => {
     expect(store.features()).toEqual(data.features);
     expect(store.document()?.document_id).toBe(before.document!.document_id);
     store.replaceSketch({ name: 'Other sketch', sketch: emptySketch() });
-    const edited = { ...data.sketch!, warnings: ['New import warning'] };
+    const edited = normalizeSketch({ ...data.sketch!, warnings: ['New import warning'] });
     store.replaceSketch({ name: data.drawing_name, sketch: edited });
     expect(store.drawing()?.sketch.revision).toBe(10);
   });
@@ -490,7 +530,7 @@ describe('shared CAD document', () => {
       project_data: legacyProject(),
     } satisfies Project;
     const opening = projects.open(project.id);
-    http.expectOne({ method: 'GET', url: '/api/v1/projects/project-1?payload_version=2' }).flush(project);
+    http.expectOne({ method: 'GET', url: '/api/v1/projects/project-1?payload_version=3' }).flush(project);
     await opening;
     expect(store.document()?.document_id).toBe(project.id);
     expect(projects.hasUnsavedWork()).toBe(false);
@@ -577,7 +617,7 @@ describe('shared CAD document', () => {
     expect(store.drawing()?.sketch.warnings).toEqual(['Scratch edit during creation']);
     expect(studies.items()).toEqual([study]);
     const opening = projects.open(saved.id);
-    http.expectOne({ method: 'GET', url: projectsPath + '/copy?payload_version=2' }).flush(saved);
+    http.expectOne({ method: 'GET', url: projectsPath + '/copy?payload_version=3' }).flush(saved);
     await opening;
     expect(projects.statusLabel()).toBe('Unsaved changes');
     expect(store.drawing()?.sketch.warnings).toEqual(['Edited in project']);
@@ -591,7 +631,7 @@ describe('shared CAD document', () => {
     const original = savedProject('assembly');
     const path = projectsPath + '/assembly';
     const opening = projects.open(original.id);
-    http.expectOne({ method: 'GET', url: path + '?payload_version=2' }).flush(original);
+    http.expectOne({ method: 'GET', url: path + '?payload_version=3' }).flush(original);
     await opening;
     projects.editDetails({ name: 'Working assembly' });
     expect(projects.statusLabel()).toBe('Unsaved changes');
@@ -618,14 +658,14 @@ describe('shared CAD document', () => {
     projects.openScratch();
     const newer = { ...original, revision: 2, name: 'New server name' };
     const reopening = projects.open(original.id);
-    http.expectOne({ method: 'GET', url: path + '?payload_version=2' }).flush(newer);
+    http.expectOne({ method: 'GET', url: path + '?payload_version=3' }).flush(newer);
     await reopening;
     expect(projects.statusLabel()).toBe('Revision conflict');
     expect(projects.details()?.name).toBe('Working assembly');
     expect(store.drawing()?.sketch.warnings).toEqual(['Local change']);
 
     const reloading = projects.open(original.id, true);
-    http.expectOne({ method: 'GET', url: path + '?payload_version=2' }).flush(newer);
+    http.expectOne({ method: 'GET', url: path + '?payload_version=3' }).flush(newer);
     await reloading;
     expect(projects.details()?.name).toBe('New server name');
     expect(projects.active()?.revision).toBe(2);
@@ -640,7 +680,7 @@ describe('shared CAD document', () => {
     const original = savedProject('assembly');
     const path = projectsPath + '/assembly';
     const opening = projects.open(original.id);
-    http.expectOne({ method: 'GET', url: path + '?payload_version=2' }).flush(original);
+    http.expectOne({ method: 'GET', url: path + '?payload_version=3' }).flush(original);
     await opening;
 
     projects.editDetails({ name: 'First edit' });
@@ -672,7 +712,7 @@ describe('shared CAD document', () => {
     store.load(fromLegacyProject(legacyProject()));
     studies.record({ kind: 'stack', name: 'Private study', input: {} });
     const opening = projects.open(saved.id);
-    http.expectOne({ method: 'GET', url: path + '?payload_version=2' }).flush(saved);
+    http.expectOne({ method: 'GET', url: path + '?payload_version=3' }).flush(saved);
     await opening;
     projects.editDetails({ name: 'Private title' });
     const saving = projects.save();
@@ -700,7 +740,7 @@ describe('shared CAD document', () => {
     const original = savedProject('project-1');
     const path = projectsPath + '/project-1';
     const opening = projects.open(original.id);
-    http.expectOne(path + '?payload_version=2').flush(original);
+    http.expectOne(path + '?payload_version=3').flush(original);
     await opening;
     const second = store.createSketch({ name: 'Reference holes' })!;
     const third = store.createSketch({ name: 'Construction' })!;
@@ -713,7 +753,7 @@ describe('shared CAD document', () => {
     const data: PartProjectData = write.request.body.project_data;
     expect(data).toEqual(partPayload(draft.document!));
     expect(readPartFile(JSON.parse(JSON.stringify(data)))).toEqual(data);
-    expect(() => readPartFile({ ...data, schema_version: 3 })).toThrow('schema version 2');
+    expect(() => readPartFile({ ...data, schema_version: 4 })).toThrow('schema version 2 or 3');
     expect(() => readPartFile({ ...data, document: { ...data.document, active_sketch_id: 'missing' } }))
       .toThrow('active sketch');
     const saved = { ...original, project_data: data, revision: 2 };
@@ -724,7 +764,7 @@ describe('shared CAD document', () => {
     expect(projects.status()).toBe('saved');
     projects.openScratch();
     const reopening = projects.open(original.id, true);
-    http.expectOne(path + '?payload_version=2').flush(saved);
+    http.expectOne(path + '?payload_version=3').flush(saved);
     await reopening;
     expect(store.document()).toEqual(draft.document);
     expect(store.document()?.active_sketch_id).toBe(third);
@@ -734,5 +774,70 @@ describe('shared CAD document', () => {
       sketch_revision: store.sketches()[0].sketch.revision,
     });
     expect(() => projects.studySource({ ...store.sketches()[0].sketch, revision: 73 })).toThrow('source sketch');
+  });
+
+  it('saves, reopens, copies and exports a project with independent principal planes', async () => {
+    storage.useAccount('engineer');
+    const projects = TestBed.inject(ProjectWorkspace);
+    const http = TestBed.inject(HttpTestingController);
+    const original = savedProject('principal-planes');
+    const path = projectsPath + '/' + original.id;
+    const opening = projects.open(original.id);
+    http.expectOne(path + '?payload_version=3').flush(original);
+    await opening;
+
+    const xz = store.createSketch({ plane: 'XZ' })!;
+    const yz = store.createSketch({ plane: 'YZ' })!;
+    const saving = projects.save();
+    const write = http.expectOne({ method: 'PUT', url: path });
+    const envelope: PartProjectData = write.request.body.project_data;
+    expect(envelope.schema_version).toBe(3);
+    expect(envelope.document.features.map(({ recipe }) => recipe)).toEqual(legacyProject().features);
+    expect(() => readPartFile({ ...envelope, schema_version: 2 })).toThrow('require part JSON schema version 3');
+    expect(readPartFile(JSON.parse(JSON.stringify(envelope)))).toEqual(envelope);
+    const saved = { ...original, revision: 2, project_data: envelope };
+    write.flush(saved);
+    await saving;
+
+    projects.openScratch();
+    const reopening = projects.open(original.id, true);
+    http.expectOne(path + '?payload_version=3').flush(saved);
+    await reopening;
+    expect(store.document()).toEqual(envelope.document);
+    expect(store.sketches().map(({ sketch }) => sketch.plane)).toEqual(['XY', 'XZ', 'YZ']);
+    const copying = projects.create('Principal copy', '', 'draft');
+    const create = http.expectOne({ method: 'POST', url: projectsPath });
+    const copied: PartProjectData = create.request.body.project_data;
+    expect(copied.schema_version).toBe(3);
+    expect(copied.document.document_id).not.toBe(envelope.document.document_id);
+    expect(copied.document.sketches).toEqual(envelope.document.sketches);
+    create.flush(savedProject('copied-principal-planes', copied));
+    await copying;
+
+    expect(store.deleteSketch(xz)).toBe(true);
+    expect(store.deleteSketch(yz)).toBe(true);
+    const savingCopy = projects.save();
+    const updateCopy = http.expectOne({ method: 'PUT', url: projectsPath + '/copied-principal-planes' });
+    const trimmed: PartProjectData = updateCopy.request.body.project_data;
+    expect(trimmed.schema_version).toBe(3);
+    expect(readPartFile(JSON.parse(JSON.stringify(trimmed)))).toEqual(trimmed);
+    updateCopy.flush({ ...savedProject('copied-principal-planes', trimmed), revision: 2 });
+    await savingCopy;
+  });
+
+  it('negotiates an XY project with a version-2 server that rejects the version-3 query', async () => {
+    storage.useAccount('engineer');
+    const projects = TestBed.inject(ProjectWorkspace);
+    const http = TestBed.inject(HttpTestingController);
+    const original = savedProject('legacy-server');
+    const path = projectsPath + '/' + original.id;
+    const opening = projects.open(original.id);
+    http.expectOne(path + '?payload_version=3').flush({
+      detail: { code: 'invalid_input', fields: [{ field: ['payload_version'], code: 'literal_error' }] },
+    }, { status: 422, statusText: 'Unprocessable Content' });
+    await vi.waitFor(() => http.expectOne(path + '?payload_version=2').flush(original));
+    await expect(opening).resolves.toBe(true);
+    expect(store.drawing()!.sketch.plane).toBe('XY');
+    expect(projects.partEnvelopeVersion()).toBe(2);
   });
 });

@@ -1,9 +1,10 @@
 """Exact OCCT feature replay and conversion to an independent display mesh."""
 from hashlib import sha256
 from io import BytesIO
+from itertools import product
 from math import dist
 
-from build123d import Axis, Face, GeomType, Part, Plane, Shape, Solid, Wire, export_step, extrude, revolve
+from build123d import Axis, Face, GeomType, Part, Shape, Solid, Vector, Wire, export_step, extrude, revolve
 from OCP.STEPControl import STEPControl_Reader
 from OCP.IFSelect import IFSelect_RetDone
 from pint import UnitRegistry
@@ -15,13 +16,10 @@ from app.solid_models import (
     Boolean, DisplayEdge, Extrusion, FaceMesh, Hole, ModelRequest, ModelResult, OwnedFeature,
     PartModelResult, PartSolidSummary, Revolution, SolidModelRequest, SolidSummary,
 )
+from app.work_planes import WorkPlane, create_kernel_plane, get_work_plane_frame, local_to_world, world_to_local
 
 KERNEL = 'build123d 0.13.0 / Open CASCADE 8.0.1'
 UNITS = UnitRegistry()
-
-
-def _point(p, scale, z=0):
-    return p[0]*scale, p[1]*scale, z
 
 
 def _valid(shape):
@@ -30,13 +28,14 @@ def _valid(shape):
     return shape
 
 
-def _circular_wire(entity: Entity, scale):
-    return Wire.make_circle(entity.radius*scale, Plane(_point(entity.points[0], scale)))
+def _circular_wire(entity: Entity, plane: WorkPlane, scale: float):
+    center = local_to_world(plane, entity.points[0], scale)
+    return Wire.make_circle(entity.radius * scale, create_kernel_plane(plane, center))
 
 
-def _face(boundary: Boundary, holes: list[Entity], scale):
-    outer = (_circular_wire(boundary.circle, scale) if boundary.circle else
-             Wire.make_polygon([_point(p, scale) for p in boundary.vertices]))
+def _face(boundary: Boundary, holes: list[Entity], plane: WorkPlane, scale: float):
+    outer = (_circular_wire(boundary.circle, plane, scale) if boundary.circle else
+             Wire.make_polygon([local_to_world(plane, point, scale) for point in boundary.vertices]))
     validated = []
     for hole in holes:
         center, radius = hole.points[0], hole.radius
@@ -45,7 +44,7 @@ def _face(boundary: Boundary, holes: list[Entity], scale):
         if any(dist(center, old.points[0]) <= radius + old.radius + EPSILON for old in validated):
             raise GeometryError('overlapping_holes', 'Extrusion holes must be disjoint circles.')
         validated.append(hole)
-    face = Face(outer, [_circular_wire(h, scale) for h in validated])
+    face = Face(outer, [_circular_wire(hole, plane, scale) for hole in validated])
     if not face.is_valid:
         raise GeometryError('invalid_face', 'The selected profile does not form a valid planar CAD face.')
     return face
@@ -95,27 +94,43 @@ def _circle(entities, entity_id):
     return entity
 
 
-def _revolve_profile(feature, boundary, scale):
-    a, b = (_point(p, scale) for p in feature.axis)
-    direction = (b[0]-a[0], b[1]-a[1], 0)
-    dx, dy, _ = direction
+def _revolve_profile(feature: Revolution, boundary: Boundary, plane: WorkPlane, scale: float):
+    a, b = feature.axis
     axis_length = dist(a, b)
-    if axis_length <= EPSILON:
+    local_tolerance = EPSILON / scale
+    if axis_length <= local_tolerance:
         raise GeometryError('invalid_axis', 'The revolution axis is too short.')
 
     def offset(point):
-        x, y, _ = _point(point, scale)
-        return (dx*(y-a[1]) - dy*(x-a[0])) / axis_length
+        return ((b[0]-a[0]) * (point[1]-a[1]) - (b[1]-a[1]) * (point[0]-a[0])) / axis_length
 
-    offsets = ([offset(boundary.circle.points[0]) - boundary.circle.radius*scale,
-                offset(boundary.circle.points[0]) + boundary.circle.radius*scale] if boundary.circle
+    offsets = ([offset(boundary.circle.points[0]) - boundary.circle.radius,
+                offset(boundary.circle.points[0]) + boundary.circle.radius] if boundary.circle
                else [offset(p) for p in boundary.vertices])
-    if min(offsets) < -EPSILON and max(offsets) > EPSILON:
+    if min(offsets) < -local_tolerance and max(offsets) > local_tolerance:
         raise GeometryError('profile_crosses_axis', 'The revolve profile must stay on one side of the axis.')
-    return revolve(_face(boundary, [], scale), axis=Axis(a, direction), revolution_arc=feature.angle)
+    start, end = (Vector(local_to_world(plane, point, scale)) for point in feature.axis)
+    return revolve(_face(boundary, [], plane, scale), axis=Axis(start, end - start), revolution_arc=feature.angle)
 
 
-def _apply_feature(feature, shapes, profiles, entities, scale):
+def _through_hole(base, circle: Entity, plane: WorkPlane, scale: float):
+    bounds = base.bounding_box()
+    corners = product(*zip(bounds.min, bounds.max))
+    offsets = [world_to_local(plane, corner)[2] for corner in corners]
+    lower, upper = min(offsets), max(offsets)
+    span = upper - lower
+    margin = max(.01, 1e-6 * span)
+    center = Vector(local_to_world(plane, circle.points[0], scale))
+    start = center + Vector(get_work_plane_frame(plane).normal) * (lower - margin)
+    cutter_plane = create_kernel_plane(plane, tuple(start))
+    tool = Solid.make_cylinder(circle.radius * scale, span + 2 * margin, cutter_plane)
+    shape = base.cut(tool)
+    if shape is not None and base.volume - shape.volume <= EPSILON:
+        raise GeometryError('hole_misses_solid', 'Move the source circle so the through hole cuts the base solid.')
+    return shape
+
+
+def _apply_feature(feature, shapes, profiles, entities, plane: WorkPlane, scale: float):
     if isinstance(feature, (Extrusion, Revolution)):
         boundary = profiles.get(feature.boundary_id)
         if boundary is None:
@@ -123,22 +138,15 @@ def _apply_feature(feature, shapes, profiles, entities, scale):
         sources = list(boundary.entity_ids)
         if isinstance(feature, Extrusion):
             holes = [_circle(entities, eid) for eid in feature.hole_ids]
-            shape = extrude(_face(boundary, holes, scale), amount=feature.depth*scale, dir=(0, 0, 1))
+            shape = extrude(_face(boundary, holes, plane, scale), amount=feature.depth * scale,
+                            dir=get_work_plane_frame(plane).normal)
             return shape, [], [*sources, *feature.hole_ids]
-        return _revolve_profile(feature, boundary, scale), [], sources
+        return _revolve_profile(feature, boundary, plane, scale), [], sources
 
     base = shapes[feature.base_id]
     if isinstance(feature, Hole):
         circle = _circle(entities, feature.circle_id)
-        bounds = base.bounding_box()
-        height = bounds.max.Z - bounds.min.Z
-        margin = max(.01, 1e-6*height)
-        tool = Solid.make_cylinder(circle.radius*scale, height+2*margin,
-                                   Plane(_point(circle.points[0], scale, bounds.min.Z-margin)))
-        shape = base.cut(tool)
-        if shape is not None and base.volume-shape.volume <= EPSILON:
-            raise GeometryError('hole_misses_solid', 'Move the source circle so the through hole cuts the base solid.')
-        return shape, [feature.base_id], [circle.id]
+        return _through_hole(base, circle, plane, scale), [feature.base_id], [circle.id]
     if isinstance(feature, Boolean):
         tool = shapes[feature.tool_id]
         shape = {'union': base.fuse, 'subtract': base.cut, 'intersect': base.intersect}[feature.kind](tool)
@@ -161,12 +169,13 @@ def replay(request: SolidModelRequest):
     for owned in history:
         sketch_id, feature = owned.sketch_id, owned.recipe
         try:
+            sketch = by_id[sketch_id]
             if isinstance(feature, (Extrusion, Revolution)) and sketch_id not in profiles:
-                profiles[sketch_id] = boundaries(by_id[sketch_id])[0]
+                profiles[sketch_id] = boundaries(sketch)[0]
             if isinstance(feature, (Extrusion, Hole)) and sketch_id not in entities:
-                entities[sketch_id] = {entity.id: entity for entity in by_id[sketch_id].entities}
+                entities[sketch_id] = {entity.id: entity for entity in sketch.entities}
             shape, parents, sources = _apply_feature(feature, shapes, profiles.get(sketch_id),
-                                                      entities.get(sketch_id), scale)
+                                                      entities.get(sketch_id), sketch.plane, scale)
             if isinstance(shape, (list, tuple)):
                 shape = Part(children=shape)
             shapes[feature.id] = _valid(shape)

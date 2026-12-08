@@ -1,6 +1,7 @@
 import { millimetersPerUnit, normalizeSketch, type Sketch } from '../dxf/model';
 import { operations, type SolidFeature } from '../solid/model';
 import { newId } from '../core/id';
+import { isWorkPlane, xyWorkPlane } from './work-plane';
 
 export const untitledDrawing = 'Untitled drawing';
 
@@ -54,6 +55,10 @@ export function normalizeDocumentSketch(sketch: Sketch, name: string, visible: b
 
 export function activeSketch(document: CadDocument | null): DocumentSketch | undefined {
   return document?.sketches.find(({ sketch }) => sketch.drawing_id === document.active_sketch_id);
+}
+
+export function hasNonXYSketches(document: CadDocument | null): boolean {
+  return !!document?.sketches.some(({ sketch }) => sketch.plane !== xyWorkPlane);
 }
 
 function checkFeatureOrder(features: readonly DocumentFeature[], sketchIds: Set<string>) {
@@ -118,6 +123,7 @@ export function checkCadDocument(document: CadDocument) {
       throw new Error('Sketch IDs must be nonempty and unique in the part.');
     }
     sketchIds.add(sketch.drawing_id);
+    if (!isWorkPlane(sketch.plane)) throw new Error(`Sketch "${entry.name}" requires a supported work plane.`);
     if (sketch.units !== units) {
       throw new Error(`Sketch "${entry.name}" uses ${sketch.units ?? 'unspecified units'}. Choose geometry in ${units ?? 'the part units'}.`);
     }

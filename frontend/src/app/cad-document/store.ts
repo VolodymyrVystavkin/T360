@@ -10,6 +10,7 @@ import {
   checkCadDocument,
   checkDocumentUnits,
   emptyPart,
+  hasNonXYSketches,
   loadCadDocument,
   normalizeDocumentSketch,
   type CadDocument,
@@ -27,9 +28,17 @@ import {
   type LegacyBrowserDraft,
   type SingleSketchDrawing,
 } from './release-one';
+import type { WorkPlane } from './work-plane';
 
 const documentKey = 't360-cad-document';
+const planeDocumentKey = 't360-cad-document-v3';
 const emptyRecords = Object.freeze([]);
+
+export interface NewSketchOptions {
+  name?: string;
+  sketch?: Sketch;
+  plane?: WorkPlane;
+}
 
 export interface CadDocumentVersion extends CadDocumentDraft {
   readonly scope: WorkspaceScope;
@@ -159,15 +168,18 @@ export class CadDocumentState implements CadAnalysisDrawingSource {
     return current.scope === expected.scope && current.content === expected.content;
   }
 
-  createSketch(drawing: Partial<SingleSketchDrawing> = {}, expected = this.snapshot()): string | null {
+  createSketch(drawing: NewSketchOptions = {}, expected = this.snapshot()): string | null {
     if (!this.hasCurrentContent(expected)) return null;
     const current = this.snapshot();
     const part = current.document ?? emptyPart(drawing.sketch ? drawing.sketch.units : 'mm');
     if (part.units === null && part.sketches.length) {
       throw new Error('Assign part units before adding another sketch.');
     }
-    const sketch = drawing.sketch ?? { ...emptySketch(), units: part.units };
+    const sketch = drawing.sketch ?? emptySketch(drawing.plane, part.units);
     const entry = normalizeDocumentSketch(sketch, drawing.name ?? this.nextSketchName(), true);
+    if (drawing.plane !== undefined && entry.sketch.plane !== drawing.plane) {
+      throw new Error('The imported sketch must use its saved work plane.');
+    }
     const next = { ...part, sketches: [...part.sketches, entry], active_sketch_id: sketch.drawing_id };
     return this.commit(next, current) ? sketch.drawing_id : null;
   }
@@ -376,6 +388,7 @@ export class CadDocumentState implements CadAnalysisDrawingSource {
         const { sketch } = entry;
         const old = oldSketches.get(sketch.drawing_id) ?? revisions.drawings.get(sketch.drawing_id);
         if (!old || old === sketch) return entry;
+        if (old.plane !== sketch.plane) throw new Error('Create a new sketch to use a different work plane.');
         const changed = !sameJsonValue({ ...sketch, revision: old.revision }, old);
         const revision = Math.max(sketch.revision, old.revision + Number(changed));
         if (!changed && revision === old.revision) return { ...entry, sketch: old };
@@ -419,7 +432,12 @@ export class CadDocumentStore extends CadDocumentState {
     super({
       scope: storage.scope,
       read: (scope) => readDraft(storage, scope),
-      write: (draft) => storage.write(documentKey, draft),
+      write: (draft) => {
+        // Write plane-capable drafts where a cached XY-only client cannot replace them.
+        const key = hasNonXYSketches(draft.document) || storage.read<CadDocumentDraft>(planeDocumentKey)
+          ? planeDocumentKey : documentKey;
+        storage.write(key, draft);
+      },
     });
   }
 
@@ -434,7 +452,8 @@ export class CadDocumentStore extends CadDocumentState {
 
 function readDraft(storage: WorkspaceStorage, scope: WorkspaceScope): StoreState {
   try {
-    const saved = storage.read<CadDocumentDraft | LegacyBrowserDraft>(documentKey);
+    const saved = storage.read<CadDocumentDraft>(planeDocumentKey) ??
+      storage.read<CadDocumentDraft | LegacyBrowserDraft>(documentKey);
     if (saved) return scopedVersion(readBrowserDraft(saved), scope);
     const drawing = storage.read<SingleSketchDrawing>('t360-working-drawing');
     const history = storage.read<{ drawing_id: string; features: SolidFeature[] }>(

@@ -603,9 +603,11 @@ def test_part_projects_upgrade_on_save_without_downgrading_or_rewriting_on_read(
         assert owner.get(path + '?payload_version=2').json() == versioned
 
 
-def test_legacy_driven_project_upgrades_without_rewriting_the_original_or_its_study(accounts):
+@pytest.mark.parametrize('version', [2, 3])
+def test_legacy_driven_project_upgrades_without_rewriting_the_original_or_its_study(accounts, version):
     db_session, mailbox = accounts
     data = json.loads((Path(__file__).resolve().parents[1] / 'fixtures/step-07-legacy-project.json').read_text())
+    del data['sketch']['plane']  # Exercise a row written before the legacy plane field existed.
     with browser() as owner, browser() as other:
         verified_user(owner, mailbox)
         verified_user(other, mailbox, 'unrelated@example.com')
@@ -613,7 +615,7 @@ def test_legacy_driven_project_upgrades_without_rewriting_the_original_or_its_st
         assert created.status_code == 201, created.text
         project = created.json()
         path = f'{PROJECTS}/{project["id"]}'
-        supported = path + '?payload_version=2'
+        supported = path + f'?payload_version={version}'
         original = project['project_data']
         sketch = original['sketch']
 
@@ -640,6 +642,7 @@ def test_legacy_driven_project_upgrades_without_rewriting_the_original_or_its_st
             row = db.scalar(select(Project).where(Project.id == project['id']))
             assert row.project_data == data and row.revision == project['revision'] and row.updated_at == original_updated_at
         assert sketch['drawing_id'] == data['sketch']['drawing_id'] and sketch['revision'] == 7
+        assert 'plane' not in data['sketch'] and sketch['plane'] == 'XY'
         assert sketch['gdt'] == data['sketch']['gdt']
         legacy_solid = change(owner, 'POST', '/api/v1/solids/model', {'sketch': sketch, 'features': original['features']})
         assert legacy_solid.status_code == 200, legacy_solid.text
@@ -647,7 +650,13 @@ def test_legacy_driven_project_upgrades_without_rewriting_the_original_or_its_st
 
         second = {'drawing_id': 'new-reference-sketch', 'revision': 1, 'units': 'mm', 'edit_state': 'finished',
                   'entities': [{'id': 'reference-line', 'type': 'line', 'points': [[0, 0], [10, 0]]}]}
-        payload = part_payload(project['id'], [sketch, second], [(sketch['drawing_id'], original['features'][0])])
+        sketches = [sketch, second]
+        if version == 3:
+            second['plane'] = 'XZ'
+            sketches.append({'drawing_id': 'side-reference', 'revision': 1, 'units': 'mm', 'plane': 'YZ',
+                             'entities': [{'id': 'side-gage', 'type': 'circle', 'points': [[2, 3]], 'radius': 3}]})
+        owned_features = [(sketch['drawing_id'], original['features'][0])]
+        payload = {**part_payload(project['id'], sketches, owned_features), 'schema_version': version}
         write = {'name': project['name'], 'revision': project['revision'], 'project_data': payload}
         assert other.get(supported).status_code == 404
         assert other.get(study_path).status_code == 404
@@ -657,8 +666,11 @@ def test_legacy_driven_project_upgrades_without_rewriting_the_original_or_its_st
         saved = owner.get(supported).json()
         assert saved == updated.json()
         part = saved['project_data']['document']
+        assert saved['project_data']['schema_version'] == version
         assert part['sketches'][0]['sketch'] == sketch
         assert part['sketches'][1]['sketch']['entities'][0]['id'] == 'reference-line'
+        expected_planes = ['XY', 'XZ', 'YZ'] if version == 3 else ['XY', 'XY']
+        assert [entry['sketch']['plane'] for entry in part['sketches']] == expected_planes
         assert owner.get(study_path).json() == study
 
         model = {'schema_version': 2, 'document_id': part['document_id'], 'document_revision': part['revision'],
@@ -671,6 +683,47 @@ def test_legacy_driven_project_upgrades_without_rewriting_the_original_or_its_st
         old_write = change(owner, 'PUT', path, {**write, 'revision': saved['revision'], 'project_data': original})
         assert old_write.status_code == 409 and old_write.json()['detail']['code'] == 'project_payload_version_conflict'
         assert owner.get(supported).json() == saved
+
+        if version == 3:
+            assert owner.get(path).json()['detail']['code'] == 'project_payload_version_conflict'
+            old_read = owner.get(path + '?payload_version=2')
+            assert old_read.status_code == 409 and old_read.json()['detail']['code'] == 'project_payload_version_conflict'
+            xy_only = part_payload(project['id'], [sketch], owned_features)
+            current_write = {**write, 'revision': saved['revision']}
+            rejected = change(owner, 'PUT', path, {**current_write, 'project_data': xy_only})
+            assert rejected.status_code == 409 and rejected.json()['detail']['code'] == 'project_payload_version_conflict'
+            moved = {**part_payload(project['id'], [{**sketch, 'plane': 'XZ'}, *sketches[1:]], owned_features),
+                     'schema_version': 3}
+            rejected = change(owner, 'PUT', path, {**current_write, 'project_data': moved})
+            assert rejected.status_code == 422 and rejected.json()['detail']['code'] == 'sketch_plane_changed'
+            with db_session() as db:
+                row = db.scalar(select(Project).where(Project.id == project['id']))
+                assert row.project_data == saved['project_data'] and row.revision == saved['revision']
+
+            side = part['sketches'][2]['sketch']
+            study_write = {
+                'name': 'Side gage', 'project_revision': saved['revision'], 'kind': 'geometry',
+                'source': {'document_id': part['document_id'], 'sketch_id': side['drawing_id'], 'sketch_revision': side['revision']},
+                'input': {'sketch': side, 'recipe': {'kind': 'diameter', 'entity_ids': ['side-gage']},
+                          'variations': [{'entity_id': 'side-gage', 'parameter': 'diameter',
+                                          'distribution': {'kind': 'uniform', 'minimum': -.1, 'maximum': .1}}]},
+            }
+            wrong_source = {**study_write, 'input': {**study_write['input'], 'sketch': {**side, 'plane': 'XZ'}}}
+            rejected = change(owner, 'POST', path + '/studies', wrong_source)
+            assert rejected.status_code == 409 and rejected.json()['detail']['code'] == 'drawing_changed'
+            side_study = change(owner, 'POST', path + '/studies', study_write)
+            assert side_study.status_code == 201, side_study.text
+            assert side_study.json()['input']['sketch']['plane'] == 'YZ'
+            assert side_study.json()['result']['measurement']['value'] == 6
+
+            removed = change(owner, 'PUT', path, {**current_write, 'project_data': {**xy_only, 'schema_version': 3}})
+            assert removed.status_code == 200, removed.text
+            trimmed = removed.json()
+            assert trimmed['project_data']['schema_version'] == 3
+            rejected = change(owner, 'PUT', path, {**current_write, 'revision': trimmed['revision'], 'project_data': xy_only})
+            assert rejected.status_code == 409 and rejected.json()['detail']['code'] == 'project_payload_version_conflict'
+            assert owner.get(supported).json() == trimmed
+            assert owner.get(study_path).json() == study
 
 
 @pytest.mark.parametrize('invalid', ['schema', 'active', 'units', 'owner', 'mixed', 'plane', 'nonfinite', 'size'])

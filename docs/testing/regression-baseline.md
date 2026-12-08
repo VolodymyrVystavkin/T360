@@ -142,3 +142,9 @@ The test repeated the Dashboard failure against the fixed build and verified a s
 Kernel fixtures reconfirmed the base plate **60,000 mm³**, the Ø20 through-hole **56,858.407346 mm³**, the widened plate **68,858.407346 mm³**, the enlarged hole **64,931.416529 mm³**, union **18,000 mm³**, intersection **6,000 mm³**, subtraction **56,000 mm³**, and original sketch edit **12,000 → 15,000 mm³**. Comparisons retained the existing relative `1e-8` and absolute `1e-5 mm³` tolerances where used by the analytic fixtures. GD&T coverage is structural. Physical conformance and behavior at the external deployment remain outside this verification. [Solid fixtures](../../tests/backend/test_solids.py)
 
 Repeated Chromium runs on one temporary database reached the normal signup limit and returned HTTP `429 rate_limited`. The complete combined hardening run passed on a fresh disposable stack using the same authentication policy.
+
+## STEP-08.1 work-plane audit
+
+On 2026-12-07 the clean `c9ede32cdc7429bad869728d659f3fda6f1ca478` baseline passed 247 frontend tests across 32 files, the production build and 189 PostgreSQL-backed tests with 92 dependency deprecation warnings. A fresh disposable Compose stack passed image build and startup, HTTP smoke and all four required Chromium workflows. The unchanged application verified an exact 12,000 → 15,000 mm³ driven edit and preserved a legacy project, its sketch data and historical study through explicit upgrade. The first frontend install attempt hit registry DNS isolation. A retry with registry access installed the locked dependencies. [Executed commands, warnings and baseline evidence](step-08-verification.md#step-081-baseline-run)
+
+The STEP-08 baseline establishes XY regression results. See the release fixtures for the planned XZ/YZ and L-bracket tests. [Work-plane audit](../roadmap/step-08-work-plane-audit.md) [STEP-08 acceptance fixtures](step-08-verification.md#step-08-acceptance-fixtures)
