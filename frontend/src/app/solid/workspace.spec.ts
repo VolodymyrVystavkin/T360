@@ -2,6 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
+import { AccountSession, type AccountConfig } from '../accounts/session';
 import { CadDocumentStore } from '../cad-document/store';
 import { WorkspaceStorage } from '../core/workspace-storage';
 import type { SketchConstraint } from '../dxf/constraint-types';
@@ -13,6 +14,11 @@ import { ModelResult, type SolidFeature } from './model';
 import type { PartModelRequest } from './part-model';
 import { SOLID_VIEWPORT_RENDERER } from './viewport';
 import { SolidWorkspace } from './workspace';
+
+const accountConfig: AccountConfig = {
+  enabled: true, email_enabled: true, development_mail_inbox: null,
+  providers: [], terms_version: null, terms_url: null,
+};
 
 function solidResult(request: PartModelRequest, volume = 12_000): ModelResult {
   return {
@@ -465,7 +471,7 @@ it('keeps the last solid after a failed sketch replay and allows sketch cancella
   http.verify();
 });
 
-it('uses a stored non-XY plane for a camera-only entry and stages only the chosen XY sketch', async () => {
+it.each([{}, { principal_work_planes: false }])('stages only an XY sketch with server capability %j', async (capability) => {
   TestBed.configureTestingModule({
     imports: [SolidWorkspace],
     providers: [
@@ -473,6 +479,7 @@ it('uses a stored non-XY plane for a camera-only entry and stages only the chose
       { provide: SOLID_VIEWPORT_RENDERER, useValue: () => { throw new Error('No WebGL in jsdom'); } },
     ],
   });
+  TestBed.inject(AccountSession).config.set({ ...accountConfig, ...capability });
   TestBed.inject(WorkspaceStorage).useAccount('plane-selection-test');
   const documents = TestBed.inject(CadDocumentStore);
   documents.assignPartUnits('cm');
@@ -509,6 +516,61 @@ it('uses a stored non-XY plane for a camera-only entry and stages only the chose
   expect(documents.sketches().map(({ sketch }) => [sketch.plane, sketch.units])).toEqual([['YZ', 'cm'], ['XY', 'cm']]);
   expect(documents.getSketch(side)?.sketch).toBe(committed.document!.sketches[0].sketch);
   TestBed.inject(HttpTestingController).verify();
+});
+
+it('edits saved non-XY sketches and stages new principal-plane sketches in assigned part units', async () => {
+  TestBed.configureTestingModule({
+    imports: [SolidWorkspace],
+    providers: [provideHttpClient(), provideHttpClientTesting(),
+      { provide: SOLID_VIEWPORT_RENDERER, useValue: () => { throw new Error('No WebGL in jsdom'); } }],
+  });
+  const http = TestBed.inject(HttpTestingController);
+  const config = TestBed.inject(AccountSession).loadConfig();
+  http.expectOne('/api/auth/config').flush({ ...accountConfig, principal_work_planes: true });
+  await config;
+  TestBed.inject(WorkspaceStorage).useAccount('principal-plane-authoring');
+  const documents = TestBed.inject(CadDocumentStore);
+  const base = emptySketch('XY', null);
+  documents.replaceSketch({ name: 'Imported base', sketch: base });
+  const fixture = TestBed.createComponent(SolidWorkspace);
+  const root: HTMLElement = fixture.nativeElement;
+  const command = (name: string) => root.querySelector<HTMLButtonElement>(`[data-command="${name}"]`)!;
+  const editSession = fixture.debugElement.injector.get(SketchEditSession);
+  const mode = () => root.querySelector('main')?.dataset['mode'];
+  fixture.detectChanges();
+  expect(command('start-sketch').disabled).toBe(true);
+
+  expect(documents.assignPartUnits('cm')).toBe(true);
+  const side = documents.createSketch({ plane: 'YZ' })!;
+  const committed = documents.snapshot();
+  fixture.detectChanges();
+  expect(command('edit-sketch').disabled).toBe(false);
+  command('edit-sketch').click();
+  await fixture.whenStable();
+  expect(mode()).toBe('sketch');
+  expect(editSession.current()?.working.drawing()?.sketch).toMatchObject({ drawing_id: side, plane: 'YZ', units: 'cm' });
+  command('cancel').click();
+  await fixture.whenStable();
+  expect(mode()).toBe('model');
+  expect(documents.snapshot()).toBe(committed);
+
+  command('start-sketch').click();
+  fixture.detectChanges();
+  const planes = root.querySelectorAll<HTMLButtonElement>('.sketch-plane-picker .primary');
+  expect([...planes].map((button) => button.textContent?.trim())).toEqual(['XY Plane', 'XZ Plane', 'YZ Plane']);
+  planes[1].click();
+  await fixture.whenStable();
+  expect(mode()).toBe('sketch');
+  expect(editSession.current()?.working.drawing()?.sketch).toMatchObject({ plane: 'XZ', units: 'cm' });
+  expect(documents.snapshot()).toBe(committed);
+  command('finish').click();
+  await fixture.whenStable();
+  expect(mode()).toBe('model');
+  expect(documents.sketches().map(({ sketch }) => [sketch.plane, sketch.units])).toEqual([
+    ['XY', 'cm'], ['YZ', 'cm'], ['XZ', 'cm'],
+  ]);
+  expect(documents.getSketch(side)?.sketch).toBe(committed.document!.sketches[1].sketch);
+  http.verify();
 });
 
 it('retains a preview across annotation-only edits and rebuilds for geometry or scope changes', async () => {

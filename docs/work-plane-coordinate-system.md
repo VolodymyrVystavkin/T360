@@ -1,6 +1,6 @@
 # Principal work-plane coordinate system
 
-Version-3 projects and part files store XY, XZ and YZ sketches in their local coordinates. The viewport and the exact part worker use the same signed bases to place geometry in world millimeters. The standard sketch authoring workflow uses XY. [Architecture decision](../ADR.md#adr-013--principal-work-plane-frames-and-safe-persistence) [Stage gates](../PROJECT_PLAN.md#step-08--principal-xy-xz-and-yz-work-planes)
+Version-3 projects and part files store XY, XZ and YZ sketches in their local coordinates. The viewport and the exact part worker use the same signed bases to place geometry in world millimeters. The standard build supports authoring on all three principal planes with a compatible backend. [Architecture decision](../ADR.md#adr-013--principal-work-plane-frames-and-safe-persistence) [Stage gates](../PROJECT_PLAN.md#step-08--principal-xy-xz-and-yz-work-planes)
 
 ## World and sketch coordinates
 
@@ -46,7 +46,7 @@ Use `w = 0` for entities, dimension witnesses and annotation placements. Unit di
 
 The viewport keeps one scene and renderer. It uses the displayed solid's world bounds center as a floating render origin. Convert all exact world millimeter positions to scene positions by subtracting `renderOrigin` once before filling display buffers. Add it once when converting back to engineering coordinates. Sketch origin, camera target and render origin are independent. A solid mesh is already in world millimeters.
 
-The viewport places each principal-plane mesh using the canonical frame and aligns the camera to the selected plane. Each committed sketch has a stable group keyed by drawing ID. Its strokes, construction curves, dimensions and engineering marks use its stored plane and units. The active sketch owns snapping, commands and annotation dragging. The standard build offers XZ and YZ camera previews. The isolated STEP-08.5 build exercises all three editing frames.
+The viewport places each principal-plane mesh using the canonical frame and aligns the camera to the selected plane. Each committed sketch has a stable group keyed by drawing ID. Its strokes, construction curves, dimensions and engineering marks use its stored plane and units. The active sketch owns snapping, commands and annotation dragging. The standard build offers editing on all three planes with a compatible backend. Older backends keep XZ and YZ available as camera previews.
 
 For a viewport-local CSS pixel `(x,y)` and size `(width,height)`, the camera ray starts at normalized device coordinates `(2x/width − 1, 1 − 2y/height)`. Device pixel ratio changes the rendering buffer. The pointer mapping continues to use CSS pixels. With a ray `A + tD` in world coordinates, use `t = ((O − A) · N) / (D · N)`. The equivalent scene-space calculation uses `O − renderOrigin` and the ray's scene origin. Normalize `D` for the angular threshold, reject nonfinite or degenerate inputs and hits behind the ray, and return an explicit invalid result for a parallel ray or unknown plane. Convert a valid hit to local `(u,v)` with the inverse transform. Reverse projection takes a local point through the same scene transform and active camera.
 

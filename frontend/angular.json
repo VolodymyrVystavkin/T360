@@ -23,9 +23,6 @@
             "browser": "src/main.ts",
             "tsConfig": "tsconfig.app.json",
             "inlineStyleLanguage": "scss",
-            "define": {
-              "T360_VERIFY_WORK_PLANE_SKETCHES": "false"
-            },
             "assets": [
               {
                 "glob": "**/*",

@@ -45,6 +45,15 @@ await withChromium(origin, async ({ cdp, page, check, go, click, focus, text, pr
     document.querySelector('solid-workspace main')?.dataset.mode === name, name);
   const projectStatus = (status) => check(status + ' project status', (status) =>
     document.querySelector('[aria-label="Project save status"]')?.textContent.trim() === status, status);
+  const emptyModel = (label, { projectName, orientation } = {}) => check(label, (projectName, orientation) => {
+    const workspace = document.querySelector('solid-workspace');
+    const browser = workspace?.querySelector('t360-model-browser');
+    return workspace?.querySelector('main')?.dataset.mode === 'model' && browser &&
+      !browser.querySelector('[data-sketch-id], ol li') &&
+      !workspace.querySelector('.sketch-plane-picker, t360-sketch-editor, [aria-label="Solid measurements"]') &&
+      (!projectName || browser.querySelector('.part-name')?.textContent.trim() === projectName) &&
+      (!orientation || workspace.querySelector('.view-status')?.textContent.includes(orientation));
+  }, projectName, orientation);
 
   async function rememberCadViewport() {
     await check('native CAD renderer and scene', (selectors) => {
@@ -225,9 +234,8 @@ await withChromium(origin, async ({ cdp, page, check, go, click, focus, text, pr
     menu.open = false;
     return true;
   });
-  await check('Top changes only the model camera', () =>
-    document.querySelector('.view-status')?.textContent.includes('Top · Orthographic') &&
-    document.querySelector('t360-model-browser')?.textContent.includes('Start a sketch on the XY plane.'));
+  await emptyModel('Top changes only the model camera', { orientation: 'Top · Orthographic' });
+  await projectStatus('No project open');
   await mode('model');
   await click(modelPane, 'Start 2D Sketch');
   await click('.sketch-plane-picker', 'XY Plane');
@@ -319,11 +327,7 @@ await withChromium(origin, async ({ cdp, page, check, go, click, focus, text, pr
     document.querySelector('.dashboard')?.textContent.includes('Open and save private CAD projects in Projects.'));
 
   await createProject('Empty project', 'New empty project');
-  await check('new project has no sketch or extrusion', () => {
-    const tree = document.querySelector('t360-model-browser')?.textContent;
-    return tree?.includes('Start a sketch on the XY plane.') && tree.includes('No features yet.') &&
-      !document.querySelector('[aria-label="Solid measurements"]');
-  });
+  await emptyModel('new project has no sketch or extrusion', { projectName: 'Empty project' });
   await click('workspace-nav', 'Projects');
   await click('personal-projects', 'Open scratch workspace');
   await mode('model');

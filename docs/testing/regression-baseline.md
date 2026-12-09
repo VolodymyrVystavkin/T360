@@ -152,3 +152,7 @@ The STEP-08 baseline establishes XY regression results. See the release fixtures
 ## STEP-08.8 regression checkpoint
 
 The engineering interoperability checkpoint passed 322 frontend tests in 35 files, both Angular builds, 311 PostgreSQL-backed tests, and Compose build, startup and HTTP smoke. The five standard Chromium workflows passed, including the legacy 12,000 → 15,000 mm³ driven edit and v3 replay of saved XZ and YZ projects. Work-plane workflows and engineering exchange have a separate evidence record. [Commands and stage evidence](step-08-verification.md#step-088-engineering-interoperability)
+
+## STEP-08.9 release regression
+
+The release verification repeated 322 frontend tests, 311 PostgreSQL-backed tests, both frontend builds and Compose smoke. The Chromium mechanical benchmark built the bracket from an empty project, checked the exact 90,000 → 110,000 → 120,000 mm³ replay and reimported the selected final STEP at 120,000 mm³ and 28,400 mm². The seeded recovery, three-plane sketch, engineering and five standard browser results are recorded alongside the release benchmark. [Release evidence](step-08-verification.md#step-089-mechanical-benchmark-and-release-verification)

@@ -27,6 +27,7 @@ import { CadDraftService } from '../cad-draft.service';
 import { checkCadDocument, type CadDocument, type DocumentFeature } from '../cad-document/model';
 import { principalWorkPlanes, xyWorkPlane, type WorkPlane } from '../cad-document/work-plane';
 import { ProjectWorkspace } from '../accounts/projects';
+import { AccountSession } from '../accounts/session';
 import { newId } from '../core/id';
 import { downloadBlob } from '../core/download';
 import { dxfImportMessage, dxfImportName, localDxfExport, placeLocalDxf } from '../dxf/dxf-exchange';
@@ -56,7 +57,6 @@ import { CadWorkspaceState, type CadWorkspaceEntry } from './workspace-state';
 const projectOperations: Operation[] = ['extrude', 'revolve'];
 const booleanOperations: Operation[] = ['union', 'subtract', 'intersect'];
 const compactWorkspace = '(max-width: 1100px)';
-declare const T360_VERIFY_WORK_PLANE_SKETCHES: boolean;
 type CadPanel = 'browser' | 'properties';
 interface ModelOperationContext {
   version: CadDocumentVersion;
@@ -104,6 +104,7 @@ export class SolidWorkspace {
   private http = inject(HttpClient);
   private destroy = inject(DestroyRef);
   private readonly documents = inject(CadDocumentStore);
+  private readonly accountSession = inject(AccountSession);
   private readonly previewCache = inject(PartPreviewCache);
   private readonly cad = inject(CadDraftService);
   private readonly sketchEdit = inject(SketchEditSession);
@@ -132,11 +133,9 @@ export class SolidWorkspace {
   protected readonly canStartSketch = computed(() => this.sketches().length < 32 &&
     (!this.sketches().length || !!this.document()?.units));
   protected readonly workPlanes = principalWorkPlanes;
-  // The isolated browser build exercises principal-plane authoring before the release gate.
-  protected readonly editableSketchPlanes: readonly WorkPlane[] =
-    typeof T360_VERIFY_WORK_PLANE_SKETCHES !== 'undefined' && T360_VERIFY_WORK_PLANE_SKETCHES
-      ? principalWorkPlanes : [xyWorkPlane];
-  private readonly supportsSelectedPlane = computed(() => this.editableSketchPlanes.includes(this.sketch()?.plane ?? xyWorkPlane));
+  protected readonly editableSketchPlanes = computed<readonly WorkPlane[]>(() =>
+    this.accountSession.config()?.principal_work_planes === true ? principalWorkPlanes : [xyWorkPlane]);
+  private readonly supportsSelectedPlane = computed(() => this.editableSketchPlanes().includes(this.sketch()?.plane ?? xyWorkPlane));
   readonly entry = input<CadWorkspaceEntry>({ mode: 'model' });
   readonly analyze = output<void>();
   protected readonly workspaceState = new CadWorkspaceState(this.entry);
@@ -322,7 +321,7 @@ export class SolidWorkspace {
             group: 'Sketch',
             tooltip: 'Open the current sketch for editing.',
             visible: !!sketch,
-            enabled: idle && !!sketch && this.editableSketchPlanes.includes(sketch.plane),
+            enabled: idle && !!sketch && this.supportsSelectedPlane(),
             action: () => this.editSketch(),
           },
           featureCommand(
@@ -525,7 +524,7 @@ export class SolidWorkspace {
     });
     effect((onCleanup) => {
       if (!this.modelVisible() || untracked(this.documents.snapshot).scope !== this.scope) return;
-      const sketch = this.sketch();
+      const sketch = this.supportsSelectedPlane() ? this.sketch() : undefined;
       untracked(() => onCleanup(this.inspectSketch(sketch)));
     });
     effect(() => {
@@ -543,7 +542,7 @@ export class SolidWorkspace {
   protected choosePlane(plane: WorkPlane) {
     if (this.workspaceState.mode() !== 'select-sketch-plane' || this.busy() || this.modelPending()) return;
     const pending = this.pendingDxfImport();
-    if (this.editableSketchPlanes.includes(plane) && this.canStartSketch()) {
+    if (this.editableSketchPlanes().includes(plane) && this.canStartSketch()) {
       if (pending) this.loadDxf(pending, plane);
       else this.openNewSketch(plane);
     } else if (!pending) this.workspaceState.selectSketchPlane(plane);
@@ -568,7 +567,7 @@ export class SolidWorkspace {
   private openNewSketch(plane: WorkPlane, name?: string, sketch?: Sketch) {
     this.error.set('');
     try {
-      if (!this.editableSketchPlanes.includes(plane)) throw new Error(`Editing ${plane} sketches requires plane-aware CAD support.`);
+      if (!this.editableSketchPlanes().includes(plane)) throw new Error(`Editing ${plane} sketches requires plane-aware CAD support.`);
       if (!this.sketchEdit.beginNewSketch({ name, sketch, plane })) return;
       this.activePanel.set(null);
       this.workspaceState.openSketch(plane);
@@ -582,7 +581,7 @@ export class SolidWorkspace {
     if (!id || this.busy()) return;
     const sketch = this.documents.getSketch(id)?.sketch;
     if (!sketch) return;
-    if (!this.editableSketchPlanes.includes(sketch.plane)) {
+    if (!this.editableSketchPlanes().includes(sketch.plane)) {
       this.showPlanePicker(sketch.plane);
       return;
     }
@@ -679,7 +678,7 @@ export class SolidWorkspace {
     this.profileId = '';
     this.circleId = this.circles().at(0)?.id ?? '';
     this.inspectedSketch = undefined;
-    if (!sketch?.entities.length || !this.editableSketchPlanes.includes(sketch.plane)) return () => {};
+    if (!sketch?.entities.length) return () => {};
     const inspection = this.http.post<GeometryInspection>('/api/v1/geometry/inspect', sketch).subscribe({
       next: (report) => {
         if (this.sketch() !== sketch || this.documents.snapshot().scope !== this.scope) return;

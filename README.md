@@ -4,7 +4,7 @@ A full-stack engineering workspace built with **Angular 21 + Angular Material** 
 
 The engineering guidance is deterministic and based on calculation results. Sign in with a verified email to use CAD Workspace at `/cad` and save private multi-sketch parts, ordered 3D feature histories and tolerance studies in PostgreSQL. The existing viewport supports independent XY sketches and exact cross-sketch feature replay. [CAD workspace guide](docs/cad-workspaces.md) [Project compatibility and rollout](docs/accounts.md#project-compatibility-and-rollback)
 
-Version-3 projects and native part files preserve all three principal work planes. In CAD, select a saved XY, XZ or YZ feature in the Model Browser to display its exact solid and world bounds. Export a selected sketch as local 2D DXF or a selected solid as exact STEP in world coordinates. Standard builds offer XY sketch editing and aligned camera previews for XZ and YZ. [CAD workspace guide](docs/cad-workspaces.md) [Coordinate contract](docs/work-plane-coordinate-system.md)
+Version-3 projects and native part files preserve all three principal work planes. The standard CAD workspace supports sketching and modeling on XY, XZ and YZ with a compatible backend. Select a saved feature in the Model Browser to display its exact solid and world bounds. Export a selected sketch as local 2D DXF or a selected solid as exact STEP in world coordinates. [CAD workspace guide](docs/cad-workspaces.md) [Coordinate contract](docs/work-plane-coordinate-system.md)
 
 ## Run locally
 
@@ -70,6 +70,14 @@ node tests/browser/step-08-persistence.mjs http://localhost:8080 http://localhos
 The multi-sketch run checks cross-sketch holes, driving dimensions, failed rebuilds, save and reopen, and native JSON, DXF and STEP exchange. Supply a fourth argument ending in `.png` to capture the verified 1440 × 900 workspace.
 
 The hardening run verifies GD&T authoring and upgrades a legacy project with a historical study. Use `gdt` or `legacy` after the Mailpit URL to run one workflow. The lazy recovery run exercises missing bundles against the production Nginx configuration. The STEP-08 persistence run covers v3 part import, save, format protection, reopen and export.
+
+With the standard application build running on the disposable stack, run the principal-plane mechanical benchmark and its seeded recovery case.
+
+```bash
+node tests/browser/work-planes.mjs http://localhost:8080 http://localhost:8025
+```
+
+Pass `benchmark` or `seeded` after the Mailpit URL to run one case. Use the same stack for `work-plane-sketches.mjs` and `step-08-engineering.mjs`. [Release verification](docs/testing/step-08-verification.md#standard-build-authoring-release)
 
 Run the responsive review on the same disposable stack. It renders the requested desktop and touch viewports in Chromium and saves original PNGs and measured layout data. Run with `before` against the baseline build and `after` against the current build.
 
@@ -139,7 +147,7 @@ See the [CAD workspace guide](docs/cad-workspaces.md) and
 Sketch and Model share the persistent Three.js viewport. **Dimensions & GD&T** links structured annotations and datum
 records to sketch entities. **Reports** opens completed geometry studies and CAD tolerance results.
 
-Open **http://localhost:4200/cad** (development) or **http://localhost:8080/cad** (Docker) for the CAD workspace. Start an XY sketch from the Model ribbon or open an existing drawing in Sketch. Import and export supported DXF geometry, draw lines, circles and rectangles, edit numeric properties, measure, manage layers, undo and redo, and save to your project. Open the tolerance workspace from the navigation.
+Open **http://localhost:4200/cad** (development) or **http://localhost:8080/cad** (Docker) for the CAD workspace. Start an XY, XZ or YZ sketch from the Model ribbon or open an existing drawing in Sketch. Import and export supported DXF geometry, draw lines, circles and rectangles, edit numeric properties, measure, manage layers, undo and redo, and save to your project. Open the tolerance workspace from the navigation.
 
 Install the updated backend requirements and run `npm ci` in `frontend`, or rebuild with `docker compose up --build`. See [DXF support, API and deployment limits](docs/dxf-editor.md). Public hosting has not been configured; the complete app needs both the UI and Python API.
 

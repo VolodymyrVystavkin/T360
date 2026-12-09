@@ -54,7 +54,7 @@ def configuration(request: Request, response: Response, settings: Config):
     email_enabled = enabled and bool(settings.smtp_host)
     if enabled:
         issue_csrf(request, response, settings)
-    return PublicConfig(enabled=enabled, email_enabled=email_enabled,
+    return PublicConfig(enabled=enabled, principal_work_planes=enabled, email_enabled=email_enabled,
                         development_mail_inbox=settings.development_mail_inbox if email_enabled else None,
                         providers=[p for p in ('google', 'microsoft') if enabled and getattr(settings, p)],
                         terms_version=settings.terms_version, terms_url=settings.terms_url)

@@ -23,6 +23,7 @@ export interface Account {
 
 export interface AccountConfig {
   enabled: boolean;
+  principal_work_planes?: boolean;
   email_enabled: boolean;
   development_mail_inbox: string | null;
   providers: Provider[];

@@ -54,14 +54,14 @@
             <p>{{ pending.file.name }} · drawing coordinates become sketch-local coordinates.</p>
           }
           @for (plane of workPlanes; track plane) {
-            <button class="ui-button" [class.primary]="editableSketchPlanes.includes(plane)" type="button"
-              [disabled]="busy() || (!!pendingDxfImport() && !editableSketchPlanes.includes(plane))"
+            <button class="ui-button" [class.primary]="editableSketchPlanes().includes(plane)" type="button"
+              [disabled]="busy() || (!!pendingDxfImport() && !editableSketchPlanes().includes(plane))"
               [attr.aria-pressed]="workspaceState.previewPlane() === plane"
               (click)="choosePlane(plane)">{{ plane }} Plane</button>
           }
           <button class="ui-button" type="button" (click)="returnToModel()">Cancel</button>
           @if (workspaceState.previewPlane(); as plane) {
-            <p role="status">{{ plane }} plane preview. @if (canStartSketch()) { Choose XY to start a sketch. }</p>
+            <p role="status">{{ plane }} plane preview. @if (canStartSketch() && !editableSketchPlanes().includes(plane)) { Choose XY to start a sketch. }</p>
           }
         </section>
       }
@@ -133,7 +133,7 @@
         [features]="partFeatures()"
         [canStart]="canStartSketch()"
         [canChoosePlane]="modelVisible() && !busy() && !modelPending()"
-        [editablePlanes]="editableSketchPlanes"
+        [editablePlanes]="editableSketchPlanes()"
         [previewPlane]="workspaceState.previewPlane()"
         [model]="model()"
         [busy]="busy() || workspaceState.mode() === 'select-sketch-plane' || !modelVisible()"

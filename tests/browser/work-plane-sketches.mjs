@@ -16,7 +16,6 @@ const renderOrigin = [20, 15, 5]; // Center of the exact 40 × 30 × 10 mm XY fi
 
 const close = (a, b, tolerance) => a.length === b.length && a.every((value, i) => Math.abs(value - b[i]) <= tolerance);
 
-// Run against the isolated frontend built with T360_VERIFY_WORK_PLANE_SKETCHES=true.
 await withChromium(origin, async (browser) => {
   const { cdp, check, page, click, press, text, go, events } = browser;
   const resize = (width, height, deviceScaleFactor) =>
@@ -34,10 +33,16 @@ await withChromium(origin, async (browser) => {
       });
     }).toString() + ')()',
   });
-  await cdp('Network.enable');
+  await cdp('Network.enable', { maxPostDataSize: 100_000 });
   const modelRequests = [];
-  events.on('Network.requestWillBeSent', ({ request }) => {
-    if (new URL(request.url).pathname === '/api/v1/solids/model') modelRequests.push(request);
+  let lastSolve;
+  events.on('Network.requestWillBeSent', ({ request, requestId }) => {
+    const path = new URL(request.url).pathname;
+    if (path === '/api/v1/solids/model') modelRequests.push(request);
+    if (path === '/api/v1/sketches/solve') lastSolve = { requestId, request };
+  });
+  events.on('Network.responseReceived', ({ requestId, response }) => {
+    if (lastSolve?.requestId === requestId) lastSolve.status = response.status;
   });
   await go('/login');
   await check('login document', () => !!document.querySelector('account-auth'));
@@ -183,9 +188,23 @@ await withChromium(origin, async (browser) => {
     await tap(await canvasPoint(plane, [20, 0]));
     await groupSize('Sketch selections', 1);
     await expandConstraints();
+    lastSolve = undefined;
     await click(constraints, 'Drive rectangle width and height');
-    await driving('Width', 40);
-    await driving('Height', 30);
+    try {
+      await driving('Width', 40);
+      await driving('Height', 30);
+    } catch (error) {
+      const fields = await page((selector) => [...document.querySelectorAll(selector + ' label:has(input)')]
+        .map((label) => ({ label: label.textContent.trim(), value: label.querySelector('input').value,
+          disabled: label.querySelector('input').disabled })), constraints);
+      const request = lastSolve?.request.postData && JSON.parse(lastSolve.request.postData);
+      const selected = request?.sketch.entities.find(({ id }) => id === request.rectangle_id)?.points;
+      const response = lastSolve?.status && await cdp('Network.getResponseBody', { requestId: lastSolve.requestId })
+        .then(({ body }) => body, (failure) => failure.message);
+      throw new Error(`${plane} rectangle driving constraints: ${JSON.stringify({
+        selected, status: lastSolve?.status, response, fields,
+      })}`, { cause: error });
+    }
     await enterValue(constraints, 'Driving Width', 50);
     await driving('Width', 50);
     await driving('Height', 30);
@@ -260,7 +279,7 @@ await withChromium(origin, async (browser) => {
     const id = await check('committed sketch ID', (tree) =>
       document.querySelector(tree + ' button[data-sketch-id][aria-pressed="true"]')?.dataset.sketchId, tree);
     records.push({ id, plane, annotation: label.id, endpointTolerance: 1 / end.scale });
-    await check('the verification build offers extrusion for ' + plane, () =>
+    await check('the Model ribbon offers extrusion for ' + plane, () =>
       document.querySelector('.model-pane button[data-command="extrude"]')?.disabled === false);
     await volume();
     console.log(plane + ' sketch authored and committed over the existing solid.');

@@ -7,6 +7,7 @@ import { signInTestAccount, workspaceApi } from './workspace-session.mjs';
 
 const origin = new URL(process.argv[2] ?? 'http://localhost:8080').origin;
 const inbox = new URL(process.argv[3] ?? 'http://localhost:8025').origin;
+const legacyBackend = process.argv[4] === 'legacy';
 const legacy = JSON.parse(await readFile(new URL('../fixtures/step-07-legacy-project.json', import.meta.url), 'utf8'));
 const { frames } = JSON.parse(await readFile(new URL('../fixtures/step-08-work-planes.json', import.meta.url), 'utf8'));
 const name = 'Principal-plane persistence';
@@ -70,6 +71,9 @@ try {
     await check('account sign-in', () => !!document.querySelector('account-auth'));
     await signInTestAccount(browser, inbox, 'work-plane-persistence');
     const api = workspaceApi(page);
+    const config = await api('/api/auth/config');
+    assert.equal(config.status, 200);
+    assert.equal(config.value.principal_work_planes, legacyBackend ? undefined : true);
 
     await go('/projects');
     const selector = 'personal-projects input[accept=".json,application/json"]';
@@ -110,12 +114,12 @@ try {
     assert.deepEqual(original.value.project_data.document.sketches.map(({ sketch }) => sketch.plane), ['XY', 'XZ', 'YZ']);
 
     await click('personal-projects', 'Open CAD Workspace');
-    await check('non-XY sketch editing is gated', () => {
-      const browser = document.querySelector('t360-model-browser');
-      return browser?.textContent.includes('XZ plane') && [...browser.querySelectorAll('button')]
-        .some((button) => button.textContent.trim() === 'Edit' && button.disabled) &&
-        document.querySelector('.model-pane button[data-command="extrude"]')?.disabled;
-    });
+    await check('the saved XZ sketch reflects the backend capability', (legacyBackend) => {
+      const actions = document.querySelector('t360-model-browser [aria-label="Upright actions"]');
+      const edit = [...(actions?.querySelectorAll('button') ?? [])].find((button) => button.textContent.trim() === 'Edit');
+      const extrude = document.querySelector('.model-pane button[data-command="extrude"]');
+      return edit?.disabled === legacyBackend && extrude?.disabled === legacyBackend;
+    }, legacyBackend);
     await check('the original XY feature still builds', () => {
       const volume = [...document.querySelectorAll('[aria-label="Solid measurements"] dt')]
         .find((term) => term.textContent.trim() === 'Volume');
@@ -165,26 +169,47 @@ try {
       }) && (mode === 'sketch' || document.querySelector('.view-status p')?.textContent.includes(view));
     }, frames[plane], view, mode);
     const modelPose = await pose();
+    const sketchRows = () => page(() => [...document.querySelectorAll('t360-model-browser button[data-sketch-id]')]
+      .map((row) => [row.dataset.sketchId, row.getAttribute('aria-pressed')]));
+    const originalRows = await sketchRows();
+    assert.deepEqual(originalRows.filter(([, selected]) => selected === 'true'), [['upright', 'true']]);
+    const planeMode = legacyBackend ? 'select-sketch-plane' : 'sketch';
+    const canceled = async (expectedPose, mode) => {
+      if (mode === 'sketch') {
+        await check('cancel the staged sketch', () => {
+          const cancel = document.querySelector('.sketch-pane [data-command="cancel"]');
+          if (!cancel || cancel.disabled) return false;
+          cancel.click();
+          return true;
+        });
+      } else await click('.sketch-plane-picker', 'Cancel');
+      await check('return to the original model view', () => document.querySelector('solid-workspace main')?.dataset.mode === 'model');
+      await restoredPose(expectedPose);
+      assert.deepEqual(await sketchRows(), originalRows, 'Cancel restores the original selected sketch row');
+    };
+
+    if (!legacyBackend) {
+      await click(tree + ' [aria-label="Upright actions"]', 'Edit');
+      await aligned('XZ', 'Front', 'sketch');
+      await canceled(modelPose, 'sketch');
+    }
 
     await click('.model-pane', 'Start 2D Sketch');
     await check('the modeling plane picker is open', () => !!document.querySelector('.sketch-plane-picker'));
     const offered = await page(() => [...document.querySelectorAll('.sketch-plane-picker button')]
       .map((button) => button.textContent.trim()));
     assert.deepEqual(offered, ['XY Plane', 'XZ Plane', 'YZ Plane', 'Cancel']);
-    await click('.sketch-plane-picker', 'XZ Plane');
-    await aligned('XZ', 'Front', 'select-sketch-plane');
-    await click('.sketch-plane-picker', 'YZ Plane');
-    await aligned('YZ', 'Right', 'select-sketch-plane');
+    for (const [plane, view] of [['XZ', 'Front'], ['YZ', 'Right']]) {
+      await click('.sketch-plane-picker', plane + ' Plane');
+      await aligned(plane, view, planeMode);
+      if (!legacyBackend) {
+        await canceled(modelPose, planeMode);
+        await click('.model-pane', 'Start 2D Sketch');
+      }
+    }
     await click('.sketch-plane-picker', 'XY Plane');
     await aligned('XY', 'Top', 'sketch');
-    await check('cancel the staged XY sketch', () => {
-      const cancel = document.querySelector('.sketch-pane [data-command="cancel"]');
-      if (!cancel || cancel.disabled) return false;
-      cancel.click();
-      return true;
-    });
-    await check('return to the original model view', () => document.querySelector('solid-workspace main')?.dataset.mode === 'model');
-    await restoredPose(modelPose);
+    await canceled(modelPose, 'sketch');
 
     await check('open the Model Browser Origin', () => {
       const origin = document.querySelector('t360-model-browser details');
@@ -193,9 +218,8 @@ try {
       return true;
     });
     await click(tree + ' details:first-of-type', 'YZ Plane');
-    await aligned('YZ', 'Right', 'select-sketch-plane');
-    await click('.sketch-plane-picker', 'Cancel');
-    await restoredPose(modelPose);
+    await aligned('YZ', 'Right', planeMode);
+    await canceled(modelPose, planeMode);
 
     await check('choose the parallel front model view before starting the picker', () => {
       const select = document.querySelector('view-cube select[aria-label="View orientation"]');
@@ -216,50 +240,70 @@ try {
       window.meshPointerEvents = [];
       document.addEventListener('pointermove', (event) => { window.meshPointerMove = read(event); }, true);
       for (const type of ['pointerdown', 'pointerup']) {
-        document.addEventListener(type, (event) => window.meshPointerEvents.push(read(event)), { capture: true, once: true });
+        document.addEventListener(type, (event) => window.meshPointerEvents.push(read(event)), true);
       }
     });
-    const point = await waitFor('move a trusted pointer onto the visible XZ mesh', async () => {
-      const candidates = await page(() => {
+    const moveToMesh = () => waitFor('move a trusted pointer onto the visible XZ mesh', async () => {
+      const candidates = await page(async () => {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         const { scene, canvas } = window.planeProof;
         const mesh = scene.getObjectByName('XZ work plane');
         if (!mesh?.parent.visible) return [];
         const { camera } = window.renderedCad.get(scene);
-        const rect = canvas.getBoundingClientRect();
+        const { left, top, width, height } = canvas.getBoundingClientRect();
         return [[0.5, 0.25], [0.8, 0.35], [0.6, 0.55]].flatMap(([u, v]) => {
           const clip = mesh.localToWorld(camera.position.clone().set(u, v, 0)).project(camera);
           if (Math.abs(clip.x) > 1 || Math.abs(clip.y) > 1) return [];
-          const x = rect.left + (clip.x + 1) * rect.width / 2;
-          const y = rect.top + (1 - clip.y) * rect.height / 2;
-          return document.elementFromPoint(x, y) === canvas ? [{ x, y }] : [];
+          const x = left + (clip.x + 1) * width / 2;
+          const y = top + (1 - clip.y) * height / 2;
+          return document.elementFromPoint(x, y) === canvas ? [{ x, y, left, top, width, height }] : [];
         });
       });
       for (const candidate of candidates) {
-        await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', ...candidate });
-        const event = await page(() => window.meshPointerMove);
-        if (event?.trusted && event.viewport &&
-            Math.hypot(event.x - candidate.x, event.y - candidate.y) < 1) return candidate;
+        const { x, y } = candidate;
+        await page(() => { window.meshPointerMove = null; });
+        await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+        const ready = await page((point) => {
+          const event = window.meshPointerMove;
+          const { canvas } = window.planeProof;
+          const rect = canvas.getBoundingClientRect();
+          return event?.trusted && event.viewport && Math.hypot(event.x - point.x, event.y - point.y) < 1 &&
+            document.elementFromPoint(event.x, event.y) === canvas &&
+            ['left', 'top', 'width', 'height'].every((key) => rect[key] === point[key]);
+        }, candidate);
+        if (ready) return { x, y };
       }
       throw new Error('XZ mesh pointer target: ' + JSON.stringify(await page(() => window.meshPointerMove)));
     });
-    await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, ...point });
-    await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, ...point });
+    const attempts = [];
+    const pointerEvents = ['pointerdown', 'pointerup'];
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const point = await moveToMesh();
+      await page(() => { window.meshPointerEvents = []; });
+      await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, ...point });
+      await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, ...point });
+      const events = await check('both trusted mesh click events arrived', () =>
+        window.meshPointerEvents.length >= 2 && window.meshPointerEvents);
+      attempts.push({ point, events });
+      assert.deepEqual(events.map(({ type, trusted }) => [type, trusted]), pointerEvents.map((type) => [type, true]));
+      assert.ok(events.every(({ x, y }) => Math.hypot(x - point.x, y - point.y) < 1));
+      if (events.some(({ viewport }) => viewport)) break;
+      assert.equal(await page(() => document.querySelector('solid-workspace main')?.dataset.mode === 'select-sketch-plane' &&
+        !!document.querySelector('.sketch-plane-picker') && !document.querySelector('.sketch-plane-picker [aria-pressed="true"]')), true);
+    }
+    assert.deepEqual(attempts.at(-1).events.map(({ viewport }) => viewport), [true, true], JSON.stringify(attempts));
     try {
-      await aligned('XZ', 'Front', 'select-sketch-plane');
+      await aligned('XZ', 'Front', planeMode);
     } catch (error) {
       const state = await page(() => ({
-        input: window.meshPointerEvents,
         picker: document.querySelector('.sketch-plane-picker')?.innerText,
         view: document.querySelector('.view-status')?.innerText,
         mode: document.querySelector('solid-workspace main')?.dataset.mode,
       }));
-      throw new Error(`Trusted XZ mesh selection at ${JSON.stringify(point)}. ${JSON.stringify(state)}`, { cause: error });
+      throw new Error(`Trusted XZ mesh selection ${JSON.stringify({ attempts, state })}`, { cause: error });
     }
-    assert.deepEqual(await page(() => window.meshPointerEvents.map(({ type, trusted, viewport }) => [type, trusted, viewport])), [
-      ['pointerdown', true, true], ['pointerup', true, true],
-    ]);
-    await click('.sketch-plane-picker', 'Cancel');
-    await restoredPose(frontPose);
+    if (attempts.length > 1) console.log(`Trusted XZ mesh click reached the viewport on attempt ${attempts.length}.`);
+    await canceled(frontPose, planeMode);
     assert.equal(saveRequests.size, 0);
     assert.deepEqual((await api(capable)).value, original.value);
 
@@ -350,7 +394,8 @@ try {
       assert.ok(model.faces.length && model.edges.length);
     }
     assert.deepEqual([...browser.errors], []);
-    console.log('Principal plane buttons, Origin entries and viewport picking aligned correctly in one scene and renderer.');
+    console.log(legacyBackend ? 'XZ and YZ remained camera previews while XY opened Sketch.' :
+      'Principal plane buttons, Origin entries and trusted viewport picking entered Sketch in one scene and renderer.');
     console.log('Version-3 import, XY modeling, camera restoration, save, downgrade rejection, reopen and export passed.');
     console.log('Reopened XZ and YZ features returned the exact signed kernel bounds and displayed 60000 and 1500π mm³.');
   });

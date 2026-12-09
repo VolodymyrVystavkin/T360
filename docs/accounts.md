@@ -16,9 +16,13 @@ Part envelopes use the existing PostgreSQL `project_data` JSONB column. Clients 
 
 The first save with an XZ or YZ sketch uses a version-3 envelope. A v3 project keeps that format after its last non-XY sketch is removed. To use a different plane for a sketch, create a new sketch. An existing drawing ID keeps its saved plane. You can import, save, reopen and export a version-3 part in Projects. The CAD viewport displays saved sketches on all three planes. Replaying an XZ or YZ feature requires the STEP-08.6 worker or later. Retain that worker during a frontend rollback if projects contain these features. [Plane persistence decision](../ADR.md#compatibility-and-rollback)
 
+The standard frontend enables XZ and YZ authoring when `GET /api/auth/config` advertises `principal_work_planes: true`. An older backend that omits the field keeps sketch authoring on XY and offers XZ and YZ camera previews. Deploy the compatible backend before updating the frontend. [Release verification](testing/step-08-verification.md#standard-build-authoring-release)
+
 ### Rollback after version-3 writes
 
 Deploy the version-3-aware backend before the frontend, retaining a verified database backup and the previous frontend artifact. During frontend rollback, keep the compatible backend running. It rejects v1 and v2 clients opening or saving v3 parts and still serves the older formats those clients support. Before recovering with a pre-STEP-08.3 backend, block project writes or use a separately restored database. That older backend can accept a current-revision v2 save over a v3 row. Rehearse recovery on a separate copy and verify the saved rows and historical studies after rejected writes. [Work-plane persistence audit](roadmap/step-08-work-plane-audit.md#persistence-and-mixed-version-safety)
+
+The STEP-08.9 rehearsal ran against a restored PostgreSQL copy with the retained backend. It confirmed live v1 and v2 operations on their compatible XY projects, rejection of older-envelope writes to the v3 project at its current revision, and intact v3 geometry, feature history and saved studies. It also confirmed exact cross-plane replay after the restore. [Release verification](testing/step-08-verification.md#step-089-mechanical-benchmark-and-release-verification)
 
 ## Start with Compose and a local inbox
 

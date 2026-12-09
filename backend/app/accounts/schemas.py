@@ -119,6 +119,7 @@ class SessionView(BaseModel):
 
 class PublicConfig(BaseModel):
     enabled: bool
+    principal_work_planes: bool
     email_enabled: bool
     development_mail_inbox: str | None = None
     providers: list[Provider]

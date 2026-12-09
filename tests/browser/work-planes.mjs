@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { waitFor, withChromium } from './chromium.mjs';
+import { runBracket } from './work-plane-bracket.mjs';
 import { signInTestAccount, workspaceApi } from './workspace-session.mjs';
 
 const origin = new URL(process.argv[2] ?? 'http://localhost:8080').origin;
 const inbox = new URL(process.argv[3] ?? 'http://localhost:8025').origin;
+const scenario = process.argv[4] ?? 'all';
+assert.ok(['all', 'benchmark', 'seeded'].includes(scenario), 'Choose all, benchmark, or seeded.');
 const modelPane = '.model-pane';
 const sketchPane = '.sketch-pane';
 const tree = 't360-model-browser';
@@ -65,16 +68,17 @@ const projectData = {
   },
 };
 
-// Run against the isolated frontend built with T360_VERIFY_WORK_PLANE_SKETCHES=true.
-await withChromium(origin, async (browser) => {
-  const { cdp, check, click, page, press, text, go, events } = browser;
+async function runScenario(browser, run) {
+  const { cdp, check, press, text, events } = browser;
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   await cdp('Page.addScriptToEvaluateOnNewDocument', {
     source: '(' + (() => {
       window.cadScenes = new Map();
+      window.cadRenderers = new Set();
       window.__THREE_DEVTOOLS__ = new EventTarget();
       window.__THREE_DEVTOOLS__.addEventListener('observe', ({ detail }) => {
+        if (detail.isWebGLRenderer) window.cadRenderers.add(detail);
         if (detail.isScene) {
           detail.onBeforeRender = (renderer, scene, camera) => window.cadScenes.set(scene, { renderer, camera });
         }
@@ -124,23 +128,36 @@ await withChromium(origin, async (browser) => {
     return value;
   };
   const fieldSelector = 'sketch-constraint-panel [aria-label="Sketch constraints"] label:has(input)';
-  const driving = (label, value, focus = false) => check('driving ' + label + ' at ' + value, (selector, label, value, focus) => {
+  const driving = (label, value, focus = false) => check('driving ' + label + ' at ' + value, async (selector, label, value, focus) => {
     const field = [...document.querySelectorAll(selector)].find((item) =>
       item.textContent.trim().startsWith('Driving ' + label + ' ('))?.querySelector('input');
     if (field?.disabled || !field?.getClientRects().length || field.valueAsNumber !== value) return false;
     if (!focus) return true;
     field.scrollIntoView({ block: 'nearest' });
     field.focus({ preventScroll: true });
-    return document.activeElement === field;
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    if (!field.isConnected || field.disabled || document.activeElement !== field) return false;
+    window.trustedDimensionSelection = false;
+    field.addEventListener('select', (event) => {
+      window.trustedDimensionSelection = event.isTrusted && document.activeElement === field;
+    }, { once: true });
+    return true;
   }, fieldSelector, label, value, focus);
   async function drive(label, from, to) {
     await driving(label, from, true);
     await press('a', 'KeyA', 65, 2);
+    await check('trusted driving dimension selection', () => window.trustedDimensionSelection);
     await text(String(to));
     await check('new driving value entered', (to) => document.activeElement?.value === String(to), to);
     await press('Tab', 'Tab', 9);
     await driving(label, to);
   }
+
+  await run(browser, { requests, response, mode, volume, driving, drive, model });
+}
+
+async function runSeeded(browser, { requests, response, mode, volume, driving, drive, model }) {
+  const { check, click, page, go } = browser;
   async function edit(title) {
     await click(tree, title);
     await click(modelPane, 'Edit Sketch');
@@ -177,7 +194,7 @@ await withChromium(origin, async (browser) => {
   assert.equal(bracket.volumes, 1);
   bounds(bracket.minimum, [0, -60, 0]);
   bounds(bracket.maximum, [100, 0, 40]);
-  await check('XZ profile commands enabled in the verification build', () =>
+  await check('XZ profile commands enabled in the Model ribbon', () =>
     document.querySelector('.model-pane [data-command="extrude"]')?.disabled === false);
   await click(tree, 'Intersect 3 Base');
   await model(1, 'overlap', 10_000);
@@ -280,4 +297,8 @@ await withChromium(origin, async (browser) => {
   assert.equal(after.sketches.find(({ sketch }) => sketch.drawing_id === 'unused').sketch.constraints.at(-1).value, 30);
   assert.deepEqual([...browser.errors], []);
   console.log('90,000 → 110,000 → 120,000 mm³, 10,000 mm³ intersection, exact YZ bore, failed Finish, Cancel, correction and unused-sketch mesh reuse passed.');
-});
+}
+
+if (scenario !== 'seeded') await withChromium(origin, (browser) =>
+  runScenario(browser, (session, cad) => runBracket(session, cad, inbox)));
+if (scenario !== 'benchmark') await withChromium(origin, (browser) => runScenario(browser, runSeeded));

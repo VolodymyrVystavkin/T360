@@ -128,6 +128,20 @@ def test_development_loopback_aliases_preserve_the_configured_port():
     assert Settings(public_origin=ORIGIN).browser_origins == (ORIGIN,)
 
 
+@pytest.mark.parametrize('enabled', [True, False])
+def test_config_advertises_principal_work_planes_with_account_storage(monkeypatch, enabled):
+    url = make_url('postgresql+psycopg://t360@localhost/t360') if enabled else None
+    settings = Settings(database_url=url, public_origin=ORIGIN)
+    monkeypatch.setitem(app.dependency_overrides, get_settings, lambda: settings)
+    with TestClient(app, base_url=ORIGIN) as client:
+        response = client.get(f'{AUTH}/config')
+    assert response.status_code == 200
+    assert response.json()['enabled'] is enabled
+    assert response.json()['principal_work_planes'] is enabled
+    assert ('XSRF-TOKEN' in response.cookies) is enabled
+    assert response.headers['Cache-Control'] == 'no-store'
+
+
 @pytest.mark.parametrize('method,path', [
     ('POST', TOLERANCE),
     ('POST', '/api/v1/drawings/import-dxf'),

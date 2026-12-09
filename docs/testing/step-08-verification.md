@@ -250,6 +250,51 @@ The implementation developer used `gpt-6.2-sol` with high reasoning. After remov
 
 The standard build offers XY authoring and local DXF export for saved sketches on any principal plane. The all-plane authoring tests used the isolated build. GD&T validation is structural, and CAD tolerance analysis uses one sketch per study. STEP-08.9 covers the full bracket creation and release rehearsal. The coordinator took the temporary stack down after the final engineering pass. `git diff --check c9ede32` and `node --check tests/browser/step-08-engineering.mjs` passed.
 
+## STEP-08.9 mechanical benchmark and release verification
+
+The mechanical benchmark starts in a new empty project and builds independent XY and XZ plates with the existing sketch tools. The base keeps its edge at world Y = 0 when its depth increases to 80 mm. The upright keeps its bottom at world Z = 0 when its height increases to 50 mm. The solids overlap by 10,000 mm³ throughout the edit sequence.
+
+The final union has a 1,200 mm² L-shaped cross-section in YZ. Its 260 mm perimeter includes the two inside edges, and this section extends through 100 mm in X. The expected exact volume is 120,000 mm³ and the surface area is 2 × 1,200 + 100 × 260 = 28,400 mm². World bounds distinguish the negative-Y base and XZ extrusion from a reflected solid with the same volume. [Coordinate contract](../work-plane-coordinate-system.md#exact-solid-construction)
+
+The release check ran on 2026-12-08 against `3697121` plus the benchmark changes. It used Node 22.22.0, npm 10.9.4, Python 3.13.13, Chromium 158, Docker Compose 5.1.2 through Podman and PostgreSQL 18.7. The disposable Compose project `t360-step08-9` used a temporary database, application port 18419 and Mailpit port 18437. Evidence is under `dist/t360-step-08-9/`.
+
+| Check | Command and result |
+| --- | --- |
+| Frontend | In `frontend`, `npm ci --offline` installed 485 packages. `npm test -- --watch=false` passed 322 tests across 35 files. `npm run build` passed, as did the separate build with `--define T360_VERIFY_WORK_PLANE_SKETCHES=true` and output in `dist/t360-step-08-9/verify-build`. A repeat of the install for logging hit a sandbox `EPERM` when starting esbuild. The offline install output does not provide a fresh advisory audit. |
+| Backend | `.venv/bin/python -m pytest -q` using `T360_TEST_DATABASE_URL` on disposable PostgreSQL passed 311 tests, with 146 dependency deprecation warnings. |
+| Compose and smoke | `docker compose build` and `docker compose up -d --no-build --wait` passed with the test override. `python3 tests/smoke.py http://localhost:18419` passed. |
+| Standard Chromium | `node tests/browser/<script>.mjs http://localhost:18419 http://localhost:18437` passed for `sketch-regeneration`, `multi-sketch`, `step-07-hardening`, `lazy-recovery` and `step-08-persistence`. The standard build retains XY authoring and reopens supported XZ and YZ parts. |
+| Mechanical Chromium | `node tests/browser/work-planes.mjs http://localhost:18419 http://localhost:18437 benchmark` and the same command with `seeded` passed at 1440 × 900. The empty-project case retained one scene, renderer and canvas through CAD modes and recorded zero runtime errors. The seeded case also checked a YZ through-hole, failed Finish Sketch, Cancel, correction and solid preview reuse. |
+| Sketch and engineering Chromium | `work-plane-sketches.mjs` and `step-08-engineering.mjs` passed against the three-plane build. The tests verified drawing, snapping, zoom, resize, annotations, tolerance, source revision guards and file exchange. The seeded tolerance study again measured 0.50 mm nominal and 86.53% simulated yield. |
+| Rollback rehearsal | `bash dist/t360-step-08-9/test-stack.sh rollback-release` passed. It used `pg_dump -Fc` and `pg_restore --exit-on-error` to restore the temporary source database into a separate disposable database. The retained v3-aware backend accepted v1 and v2 reads and updates on compatible XY rows. Both older formats received `409 project_payload_version_conflict` for reads and current-revision writes against the v3 row, and a second account received 404. The v3 project and its saved YZ study survived, with the source rows unchanged. The restored v3 part replayed at 90,000 mm³ with bounds `(0,−60,0)` to `(100,0,40)` mm. |
+
+The model-pinned developer (`gpt-6.2-sol`, high) implemented the empty-project scenario in `tests/browser/work-plane-bracket.mjs`, wired it into `tests/browser/work-planes.mjs` and ran both scenarios. The model-pinned tester (`gpt-6-luna`, low) ran the locked install, both builds, the full suites and the release verification. The coordinator reviewed the analytic part properties, test assertions and rollout boundary. `git diff --check` and `node --check` on both browser files passed.
+
+The rehearsal needed corrections to its synthetic SMTP settings, old payload fixtures and second account's CSRF initialization. The final run restored a fresh database and compared the source project and study rows after the checks. It used v1 and v2 requests against the retained backend. The disposable containers and temporary databases were removed after verification. A rollback to a pre-v3 backend still requires a write block or an isolated database. [Rollback procedure](../accounts.md#rollback-after-version-3-writes)
+
+The verified three-plane build can create and edit XY, XZ and YZ sketches. The standard build offers XY authoring while the owner reviews the release. The tests verify matching right-handed frames, signed exact solid orientation, cross-plane extrusion, Booleans and through-holes, parametric replay, save and reopen, legacy XY compatibility, and continued GD&T and tolerance analysis. The verification gate passed. Release approval and a smoke check of the enabled standard build precede STEP-09.
+
+### Standard-build authoring release
+
+After owner approval, the standard Angular build uses the account configuration returned by the backend. The additive `principal_work_planes` field on `GET /api/auth/config` enables XZ and YZ authoring only when it is `true`. A backend that omits the field or returns `false` keeps XY authoring and the XZ/YZ camera previews. The test-only Angular define was removed. The existing project envelopes, exact geometry, authentication and database schema apply to both modes. [Workspace guide](../cad-workspaces.md) [Compatibility decision](../../ADR.md#compatibility-and-rollback)
+
+Release verification used Node 22.22.0, npm 10.9.4, Python 3.13.13, PostgreSQL 18.7, Chrome 158 and Compose 5.1.2 through Podman. It ran against the standard production images on the disposable `t360-step08-release` stack at `localhost:18420`, with Mailpit on port 18438. Logs are under `dist/t360-step-08-release/`.
+
+| Check | Command and observed result |
+| --- | --- |
+| Frontend | The cached `npm ci --offline` install completed. `npm test -- --watch=false` passed 324 tests across 35 files and plain `npm run build` passed. |
+| Backend | `.venv/bin/python -m pytest -q` with `T360_TEST_DATABASE_URL` pointing to disposable PostgreSQL passed 313 tests with 146 dependency deprecation warnings. |
+| Compose and smoke | `docker compose build` and `docker compose up -d --no-build --wait` passed with the disposable override. `python3 tests/smoke.py http://localhost:18420` passed. Escalated execution resolved local network and Chrome startup restrictions. |
+| Standard CAD browser | `step-08-persistence.mjs` verified that the plane picker, Model Browser Origin and trusted viewport picking enter the correctly aligned sketch on the updated backend. Cancel restored the original camera, selection and saved data. `work-planes.mjs` passed the empty-project and seeded bracket scenarios on the standard build. `work-plane-sketches.mjs` and `step-08-engineering.mjs` passed three-plane editing, constraints and interoperability. |
+| Remaining browser regressions | `sketch-regeneration.mjs`, `multi-sketch.mjs`, `step-07-hardening.mjs` and `lazy-recovery.mjs` passed, for nine standard-build scenarios in total. |
+| Previous-backend fallback | `node tests/browser/step-08-persistence.mjs http://localhost:18420 http://localhost:18438 legacy` passed with the current production frontend and the pre-capability v3-aware backend image. Its config omitted `principal_work_planes`. XY opened Sketch while XZ and YZ opened camera previews. Reopen, accepted legacy operations, downgrade protection and saved XZ/YZ solid replay passed. |
+
+Two previous assertions in `sketch-regeneration.mjs` depended on the old XY-only empty hint. The test now checks the CAD mode, empty browser and visible project state directly. The first sketch run also timed out waiting for the exact YZ driving width of 40 mm. The same timeout had occurred before release, and the instrumented rerun passed without changing the dimension targets or production geometry code. The root cause of that intermittent timeout remains unconfirmed.
+
+The first previous-backend run delivered the trusted mouse press and release to the page outside the viewport. The persistence test now checks the canvas bounds after rendering and retries only when both events miss the viewport and the picker remains untouched. The final run required real canvas input and the exact XZ preview camera frame.
+
+The implementation and browser corrections were assigned to the model-pinned developer (`gpt-6.2-sol`, high). The separate verifier (`gpt-6-luna`, low) ran the host frontend suite and build and reviewed the integration evidence. The coordinator reviewed the capability boundary and ran the isolated Docker and Chromium commands that required approved local access. Both final persistence runs and `git diff --check` passed, and the disposable stack was removed.
+
 ## STEP-08 acceptance fixtures
 
 The table lists the analytical targets for STEP-08. The dated stage reports above record which checks have run. [Stage sequence](../../PROJECT_PLAN.md#step-08--principal-xy-xz-and-yz-work-planes) [Numerical tolerances](../work-plane-coordinate-system.md#numerical-gates)
@@ -274,13 +319,13 @@ The table lists the analytical targets for STEP-08. The dated stage reports abov
 
 ### Mechanical L-bracket
 
-| Phase | Exact target | STEP-08.1 evidence |
+| Phase | Exact target | STEP-08.9 Chromium evidence |
 | --- | --- | --- |
-| XY base | Local X `0…100`, local Y `−60…0`, depth 10 mm. Volume 60,000 mm³ and world bounds `(0,−60,0)` to `(100,0,10)`. | Baseline verified a 60,000 mm³ XY pad in the existing multi-sketch fixture. L-bracket placement is a planned assertion. |
-| XZ upright | Local `(0,0)` to `(100,40)`, depth 10 mm toward −Y. Volume 40,000 mm³ and bounds `(0,−10,0)` to `(100,0,40)`. | Planned. |
-| Union | Overlap 10,000 mm³. One valid solid of 90,000 mm³, area 21,800 mm² and bounds `(0,−60,0)` to `(100,0,40)`. | Planned. |
-| Base and upright edits | Anchor the base edge at `Y=0` and upright edge at `Z=0`, with both extrusions 10 mm deep. Set the base sketch depth to 80 mm and verify 110,000 mm³. Then set upright height to 50 mm and verify 120,000 mm³ and bounds `(0,−80,0)` to `(100,0,50)`. | Planned. |
-| YZ, Cancel and reopen | Finish an unrelated YZ reference sketch, cancel a proposed upright height of 70 mm, then save/refresh/reopen. Check committed height 50 mm, unchanged 120,000 mm³, all plane IDs, constraints, sketch IDs and ordered recipes. | Planned. |
-| STEP and DXF | Reimport the exact selected bracket STEP and check validity, volume, area and world orientation. Export the selected XZ sketch's local DXF and round-trip it as a new sketch on an explicitly selected plane. | Planned. |
+| XY base | Local X `0…100`, local Y `−60…0`, depth 10 mm. Volume 60,000 mm³ and world bounds `(0,−60,0)` to `(100,0,10)`. | Passed from an empty project through trusted pointer input and exact-point entry. |
+| XZ upright | Local `(0,0)` to `(100,40)`, depth 10 mm toward −Y. Volume 40,000 mm³ and bounds `(0,−10,0)` to `(100,0,40)`. | Passed and retained independent sketch and feature IDs. |
+| Union | Overlap 10,000 mm³. One valid solid of 90,000 mm³, area 21,800 mm² and bounds `(0,−60,0)` to `(100,0,40)`. | Passed exact intersection and union checks. |
+| Base and upright edits | Anchor the base edge at `Y=0` and upright edge at `Z=0`, with both extrusions 10 mm deep. Set the base sketch depth to 80 mm and verify 110,000 mm³. Then set upright height to 50 mm and verify 120,000 mm³ and bounds `(0,−80,0)` to `(100,0,50)`. | Passed trusted selection and replacement of the driving values. Each replay preserved feature ownership and order. |
+| YZ, Cancel and reopen | Finish an unrelated YZ reference sketch, cancel a proposed upright height of 70 mm, then save/refresh/reopen. Check committed height 50 mm, unchanged 120,000 mm³, all plane IDs, constraints, sketch IDs and ordered recipes. | Passed. The YZ sketch and Cancel issued no additional model requests. A post-reopen edit to 55 mm and return to 50 mm both replayed successfully. |
+| STEP and DXF | Reimport the exact selected bracket STEP and check validity, volume, area and world orientation. Export the selected XZ sketch's local DXF and round-trip it as a new sketch on an explicitly selected plane. | Passed. STEP reimport gave one valid solid at 120,000 mm³ and 28,400 mm² with signed bounds intact. The local XZ DXF imported as an independent YZ sketch. |
 
-The STEP-08.7 Chromium workflow starts from a saved bracket and exercises cross-plane edits and recovery. STEP-08.9 extends it to create the bracket through the UI and exercise the complete release sequence, including exchange and reopen. Run that gate on the disposable stack with the legacy CAD browser suites, hardening and lazy-recovery suites, full frontend and PostgreSQL-backed tests, production build and smoke. Record measured results, failures, warnings and environment before enabling standard non-XY authoring. [Browser workflow](../../tests/browser/work-planes.mjs) [Chromium harness](../../tests/browser/chromium.mjs)
+The STEP-08.7 Chromium scenario starts from a saved bracket and exercises cross-plane edits and recovery. The STEP-08.9 benchmark adds empty-project creation, exchange and reopen. Both scenarios use the shared Chromium harness and the isolated three-plane bundle. [Browser entry point](../../tests/browser/work-planes.mjs) [Empty-project implementation](../../tests/browser/work-plane-bracket.mjs) [Release evidence](#step-089-mechanical-benchmark-and-release-verification)

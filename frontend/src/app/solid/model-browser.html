@@ -18,7 +18,7 @@
       <span>{{ entry.name }}</span>
     </button>
   } @empty {
-    <p class="empty">Start a sketch on the XY plane.</p>
+    <p class="empty">Choose a work plane to start a sketch.</p>
   }
   <button type="button" class="tree-action" [disabled]="busy() || !canStart()" (click)="startSketch.emit()">New sketch</button>
   @if (selected(); as entry) {
