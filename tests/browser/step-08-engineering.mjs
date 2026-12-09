@@ -13,6 +13,7 @@ const sketchPane = '.sketch-pane';
 const tree = 't360-model-browser';
 const projects = '/api/v1/projects';
 const name = 'Principal-plane engineering';
+const partName = 'Principal-plane engineering part';
 const sheets = [
   { id: 'base', plane: 'XY', name: 'Base', height: -60, label: 'A' },
   { id: 'wall', plane: 'XZ', name: 'Upright', height: 40, label: 'B' },
@@ -41,7 +42,7 @@ const features = sheets.map(({ id }) => ({ sketch_id: id, recipe: {
   depth: id === 'side' ? 15 : 10, hole_ids: [],
 } }));
 const fixture = { schema_version: 3, document: {
-  schema_version: 2, document_id: 'step-08-engineering', name, revision: 1, units: 'mm',
+  schema_version: 2, document_id: 'step-08-engineering', name: partName, revision: 1, units: 'mm',
   sketches: requestedPlanes, active_sketch_id: 'side', features, parameters: {},
 } };
 const near = (actual, expected, tolerance = 1e-5) =>
@@ -50,7 +51,7 @@ const near = (actual, expected, tolerance = 1e-5) =>
 const downloads = await mkdtemp(join(tmpdir(), 't360-plane-engineering-'));
 try {
   await withChromium(origin, async (browser) => {
-    const { cdp, check, page, click, focus, press, text, go, events } = browser;
+    const { cdp, check, page, click, press, text, go, events } = browser;
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     await cdp('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
@@ -62,18 +63,31 @@ try {
           detail.onBeforeRender = (renderer, scene, camera) => window.cadScenes.set(scene, { renderer, camera });
         }
       });
+      window.cadStepImports = [];
+      const open = XMLHttpRequest.prototype.open;
+      XMLHttpRequest.prototype.open = function (method, url, ...args) {
+        open.call(this, method, url, ...args);
+        if (method !== 'POST' || new URL(url, location.href).pathname !== '/api/v1/solids/import-step') return;
+        this.addEventListener('load', () => {
+          if (this.status !== 200) return;
+          // Read the actual UI response before Chromium can evict its display mesh from the CDP cache.
+          const { unit, features } = typeof this.response === 'string' ? JSON.parse(this.response) : this.response;
+          window.cadStepImports.push({ unit, features });
+        }, { once: true });
+      };
     }).toString() + ')()' });
     await cdp('Network.enable', { maxPostDataSize: 200_000 });
-    const modelRequests = [], extractionRequests = [], dxfRequests = [], stepExports = [], stepImports = [];
+    const modelRequests = [], extractionRequests = [], dxfRequests = [], stepExports = [], projectReads = [];
     events.on('Network.requestWillBeSent', ({ request }) => {
-      const path = new URL(request.url).pathname;
+      const url = new URL(request.url);
+      const path = url.pathname;
       if (path === '/api/v1/solids/model') modelRequests.push(request);
       if (path === '/api/v1/analysis/import-drawing' && request.postData) extractionRequests.push(JSON.parse(request.postData));
       if (path === '/api/v1/drawings/export-dxf' && request.postData) dxfRequests.push(JSON.parse(request.postData));
       if (path === '/api/v1/solids/export-step' && request.postData) stepExports.push(JSON.parse(request.postData));
-    });
-    events.on('Network.responseReceived', ({ requestId, response }) => {
-      if (new URL(response.url).pathname === '/api/v1/solids/import-step' && response.status === 200) stepImports.push(requestId);
+      if (request.method === 'GET' && path.startsWith(projects + '/') && url.searchParams.get('payload_version') === '3') {
+        projectReads.push(path);
+      }
     });
     const mode = (value) => check('CAD mode ' + value, (value) =>
       location.pathname === '/cad' && document.querySelector('solid-workspace main')?.dataset.mode === value, value);
@@ -110,18 +124,35 @@ try {
       return true;
     }, selector, key, fieldLabel);
     const type = async (field, value) => {
-      await focus(annotations + ' input[name="' + field + '"]');
-      await press('a', 'KeyA', 65, 2);
-      await text(value);
+      const selector = annotations + ' input[name="' + field + '"]';
+      await waitFor('enter ' + value + ' in ' + field, async () => {
+        const focused = await page(async (selector) => {
+          const input = document.querySelector(selector);
+          if (!input?.getClientRects().length || input.matches(':disabled') || input.closest('[inert]')) return false;
+          input.focus({ preventScroll: true });
+          await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          return input.isConnected && !input.matches(':disabled') && document.activeElement === input;
+        }, selector);
+        if (!focused) return false;
+        await press('a', 'KeyA', 65, 2);
+        await text(value);
+        return page((selector, value) => document.activeElement?.matches(selector) &&
+          document.activeElement.value === value, selector, value);
+      });
       await press('Tab', 'Tab', 9);
     };
     const labels = () => page(() =>
       [...document.querySelectorAll('annotation-workspace [aria-label="Engineering annotations"] strong')]
         .map((item) => item.textContent.trim()));
-    const add = async (field, label, source = true) => {
-      if (source) await select(annotations + ' select[name="source"]', 'gage');
-      await type(field, label);
+    const expectRecords = (expected) => waitFor('annotation records ' + (expected.join(', ') || '(empty)'), async () => {
+      assert.deepEqual(await labels(), expected);
+      return true;
+    });
+    const addDatum = async (label) => {
+      await select(annotations + ' select[name="source"]', 'gage');
+      await type('datumLabel', label);
       await click(annotations, 'Add record');
+      await expectRecords(['Datum ' + label]);
     };
     const newDownload = async (suffix, trigger) => {
       const prior = new Set(await readdir(downloads));
@@ -218,20 +249,25 @@ try {
       await check('annotation plane ' + plane, (plane) =>
         document.querySelector('annotation-workspace section h2')?.textContent.includes(plane + ' plane'), plane);
       await click(annotations, 'Edit annotations');
-      await add('datumLabel', 'Z');
+      await addDatum('Z');
       await click(annotations, 'Cancel annotation edits');
-      assert.deepEqual(await labels(), []);
+      await expectRecords([]);
       await click(annotations, 'Edit annotations');
-      await add('datumLabel', label);
+      await addDatum(label);
+      const datum = 'Datum ' + label;
+      const frame = plane + ' frame · ' + label;
+      const control = 'Position · 0.25 mm';
       await select(annotations + ' select[name="kind"]', 'datum_frame');
       await type('frameName', plane + ' frame');
       await select(annotations + ' form select', label, 'Primary datum');
       await click(annotations, 'Add record');
+      await expectRecords([datum, frame]);
       await select(annotations + ' select[name="kind"]', 'feature_control');
       await select(annotations + ' select[name="source"]', 'gage');
       await type('tolerance', '0.25');
       await select(annotations + ' select[name="frameId"]', plane + ' frame');
       await click(annotations, 'Add record');
+      await expectRecords([datum, frame, control]);
       await click(annotations, 'Apply annotations');
       await check(plane + ' annotation edits applied', () =>
         document.querySelectorAll('annotation-workspace [aria-label="Engineering annotations"] strong').length === 3 &&
@@ -240,25 +276,48 @@ try {
       await click(annotations + ' .record:first-child', 'Edit');
       await type('datumLabel', 'Z');
       await click(annotations, 'Update record');
-      assert.equal((await labels())[0], 'Datum Z');
+      await expectRecords(['Datum Z', plane + ' frame · Z', control]);
       await click(annotations, 'Cancel annotation edits');
-      assert.equal((await labels())[0], 'Datum ' + label);
+      await expectRecords([datum, frame, control]);
     }
     await click('workspace-nav', 'CAD Workspace');
     await mode('model');
     await volume(1500 * Math.PI);
-    await check('GD&T leaders attach to the exact feature on each world plane', () => {
-      const canvas = document.querySelector('solid-viewport .canvas > canvas');
-      const entry = [...window.cadScenes].find(([, { renderer }]) => renderer.domElement === canvas);
-      const leaders = entry?.[0].getObjectByName('Engineering annotations');
-      const points = leaders?.children.flatMap(({ geometry }) => {
-        const position = geometry.getAttribute('instanceStart');
-        return Array.from({ length: position.count }, (_, i) =>
-          [position.getX(i) + 7.5, position.getY(i) + 30, position.getZ(i) + 20]);
+    await waitFor('GD&T leaders attach to the exact feature on each world plane', async () => {
+      const points = await page(() => {
+        const canvas = document.querySelector('solid-viewport .canvas > canvas');
+        const entry = [...window.cadScenes].find(([, { renderer }]) => renderer.domElement === canvas);
+        const leaders = entry?.[0].getObjectByName('Engineering annotations');
+        return leaders?.children.flatMap(({ geometry }) => {
+          const position = geometry.getAttribute('instanceStart');
+          // Restore world coordinates using the center of the selected YZ solid's expected bounds.
+          return Array.from({ length: position.count }, (_, i) =>
+            [position.getX(i) + 7.5, position.getY(i) + 30, position.getZ(i) + 20]);
+        }) ?? [];
       });
-      return points?.length === 6 && [[40, 20, 0], [40, 0, 20], [0, 40, 20]].every((expected) =>
-        points.filter((point) => point.every((value, i) => Math.abs(value - expected[i]) <= 1e-6)).length === 2) &&
-        document.querySelectorAll('solid-viewport .sketch-label.engineering').length >= 3;
+      assert.equal(points.length, 6, JSON.stringify(points));
+      for (const expected of [[40, 20, 0], [40, 0, 20], [0, 40, 20]]) {
+        const matches = points.filter((point) => point.every((value, i) => Math.abs(value - expected[i]) <= 1e-6));
+        assert.equal(matches.length, 2, `Expected two leaders at ${expected}. Observed ${JSON.stringify(points)}`);
+      }
+      return true;
+    });
+    // The viewport initially fits the YZ solid. Widen the view to include the other sketches' marks.
+    const canvasCenter = await check('CAD viewport center', () => {
+      const rect = document.querySelector('solid-viewport .canvas > canvas')?.getBoundingClientRect();
+      return rect?.width && rect.height && { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    });
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', ...canvasCenter, deltaX: 0, deltaY: 1800 });
+    await waitFor('projected GD&T labels for each world plane', async () => {
+      const observed = await page(() => [...document.querySelectorAll('solid-viewport .sketch-label.engineering')]
+        .map((label) => [...label.children].map((cell) => cell.textContent.trim())));
+      for (const { label } of sheets) {
+        assert.ok(observed.some((cells) => cells.length === 1 && cells[0] === label),
+          `Missing datum ${label}. Observed ${JSON.stringify(observed)}`);
+        assert.ok(observed.some((cells) => cells.length === 3 && cells[1] === '0.25' && cells[2] === label),
+          `Missing position control for ${label}. Observed ${JSON.stringify(observed)}`);
+      }
+      return true;
     });
     assert.equal(modelRequests.length, builds, 'GD&T publication reuses the exact preview');
     await save();
@@ -290,14 +349,13 @@ try {
       const step = await newDownload('.step', () => toolsMenu('STEP files', 'Export STEP'));
       assert.equal(stepExports.at(-1).display_id, feature.id);
       assert.match(await readFile(step, 'utf8'), /^ISO-10303-21;/);
-      const expectedImports = stepImports.length + 1;
+      const expectedImports = (await page(() => window.cadStepImports.length)) + 1;
       await upload('solid-workspace input[accept=".step,.stp"]', step);
       await check('valid STEP is available as imported inspection body', () =>
         document.querySelector('t360-model-browser')?.textContent.includes('Imported STEP solid'));
-      const response = await waitFor('exact STEP result', async () => {
-        if (stepImports.length !== expectedImports) return false;
-        return JSON.parse((await cdp('Network.getResponseBody', { requestId: stepImports.at(-1) })).body);
-      });
+      const response = await check('exact STEP result', (expectedCount) =>
+        window.cadStepImports.length === expectedCount && window.cadStepImports.at(-1), expectedImports);
+      assert.equal(response.unit, 'mm');
       const [shape] = response.features;
       near(shape.volume, feature.volume);
       near(shape.surface_area, feature.area);
@@ -360,6 +418,7 @@ try {
       document.querySelector('personal-projects .account-status')?.textContent.includes('Part imported as a new project'));
     const copies = (await api(projects)).value.filter(({ id }) => id !== created.value.id);
     assert.equal(copies.length, 1);
+    assert.equal(copies[0].name, partName);
     const snapshot = (await api(projects + '/' + copies[0].id + '?payload_version=3')).value;
     assert.deepEqual(snapshot.project_data, saved.project_data);
     assert.deepEqual((await api(capable)).value, saved);
@@ -367,6 +426,7 @@ try {
 
     await go('/projects');
     await openProject(name);
+    assert.equal(projectReads.at(-1), path);
     await click('workspace-nav', 'Dimensions & GD&T');
     for (const { id, label } of sheets) {
       await select(annotations + ' header select', id);

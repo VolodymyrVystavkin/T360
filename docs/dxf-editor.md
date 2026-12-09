@@ -8,6 +8,8 @@ Use the root README setup. Install the updated backend requirements (`.venv/bin/
 
 Choose **Load example** for a synthetic mounting plate, or import an ASCII DXF up to 5 MB. Select a tool and click two points. Circle clicks specify center and radius; rectangle clicks specify opposite corners. Measurements use model coordinates. Select existing geometry to edit its point coordinates, layer, radius, or arc angles. Scroll zooms about the pointer; the pan tool moves the view. Snap rounds to one drawing unit.
 
+From Model, choose a drawing and a destination plane. From a new empty sketch, the selected sketch plane is already the destination. File X and Y become local U and V on that plane. Export reverses the mapping for the selected sketch. Use native part JSON to retain the plane, driving constraints and GD&T, or STEP to exchange the exact solid in world coordinates. Standard builds offer XY for new sketches and can export local geometry from saved sketches on any principal plane.
+
 Undo/redo retains up to 100 sketch snapshots in memory. Save/Restore keeps one native sketch in browser localStorage, distinct from DXF exports. This is not server project persistence or an append-only revision store. Unit assignment does not rescale geometry. Missing or unsupported DXF units require a user choice before export.
 
 ## Interchange support
@@ -18,7 +20,7 @@ Undo/redo retains up to 100 sketch snapshots in memory. Save/Restore keeps one n
 | CIRCLE | XY center and radius | Numeric center/radius |
 | ARC | XY center, radius, CCW angles | Numeric properties |
 | LWPOLYLINE / 2D POLYLINE | Straight vertices, closed flag | Numeric vertices |
-| Bulged or variable-width polylines | Omitted with report | Unsupported |
+| Bulged or wide polylines, entities with extrusion thickness | Omitted with report | Unsupported |
 | DIMENSION | Supported linear/aligned/radius/diameter/two-line angular; see annotation guide | Linked annotation properties |
 | INSERT | Supported XY geometry flattened with transforms; see CAD workflow guide | Numeric geometry |
 | TEXT, MTEXT, other entities | Omitted with report | Unsupported |
@@ -28,7 +30,7 @@ Unsupported geometry, non-XY entities, annotation types and appearance are not p
 ## API
 
 - `POST /api/v1/drawings/import-dxf`: raw ASCII DXF request body, normalized sketch response, warnings, nullable units.
-- `POST /api/v1/drawings/export-dxf`: native JSON sketch, DXF download response. Units and geometry validated with Pydantic.
+- `POST /api/v1/drawings/export-dxf` accepts a native XY, XZ or YZ sketch with assigned units and writes a planar DXF in the sketch's local coordinates.
 
 Import streams are limited to 5 MB, 10,000 supported entities, and a 15-second worker deadline. DXF processing runs in a separate process with CPU/address-space limits on Linux. This is bounded parsing, not a complete hostile-upload sandbox. Add authentication, rate limits, deployment isolation and concurrency quotas before shared public use.
 

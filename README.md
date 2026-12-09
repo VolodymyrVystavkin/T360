@@ -4,7 +4,7 @@ A full-stack engineering workspace built with **Angular 21 + Angular Material** 
 
 The engineering guidance is deterministic and based on calculation results. Sign in with a verified email to use CAD Workspace at `/cad` and save private multi-sketch parts, ordered 3D feature histories and tolerance studies in PostgreSQL. The existing viewport supports independent XY sketches and exact cross-sketch feature replay. [CAD workspace guide](docs/cad-workspaces.md) [Project compatibility and rollout](docs/accounts.md#project-compatibility-and-rollback)
 
-Version-3 projects and native part files preserve all three principal work planes. In CAD, select a saved XY, XZ or YZ feature in the Model Browser to display its exact solid and measurements. Standard builds offer XY sketch editing and aligned camera previews for XZ and YZ. [CAD workspace guide](docs/cad-workspaces.md) [Verification](docs/testing/step-08-verification.md#step-086-exact-backend-modeling)
+Version-3 projects and native part files preserve all three principal work planes. In CAD, select a saved XY, XZ or YZ feature in the Model Browser to display its exact solid and world bounds. Export a selected sketch as local 2D DXF or a selected solid as exact STEP in world coordinates. Standard builds offer XY sketch editing and aligned camera previews for XZ and YZ. [CAD workspace guide](docs/cad-workspaces.md) [Coordinate contract](docs/work-plane-coordinate-system.md)
 
 ## Run locally
 

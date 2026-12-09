@@ -2,7 +2,7 @@
 
 ## ADR-013 — Principal work-plane frames and safe persistence
 
-**Implemented through STEP-08.7.** The part worker replays saved features on XY, XZ and YZ in global feature order. Finish validates the staged snapshot and rebuilds its dependent features before publication. In the isolated build, driven edits to the XY base and XZ upright regenerate the solid and its YZ through-hole. The standard build offers XY sketch and profile authoring and displays saved principal-plane features. [Stage results](docs/testing/step-08-verification.md#step-087-cross-plane-operations-and-regeneration) [Stage gates](PROJECT_PLAN.md#step-08--principal-xy-xz-and-yz-work-planes)
+**Implemented through STEP-08.8.** The part worker replays saved features on XY, XZ and YZ in global feature order. Finish validates the staged snapshot and rebuilds its dependent features before publication. The engineering gate verifies local measurements, owned GD&T, explicit DXF placement, selected world STEP and native v3 exchange. The standard build offers XY sketch and profile authoring and displays saved principal-plane features. [Stage results](docs/testing/step-08-verification.md#step-088-engineering-interoperability) [Stage gates](PROJECT_PLAN.md#step-08--principal-xy-xz-and-yz-work-planes)
 
 ### Coordinate authority and scene placement
 
